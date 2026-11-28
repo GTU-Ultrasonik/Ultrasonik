@@ -1,4 +1,5 @@
 #include "m3_target_buffer.h"
+#include "m3_time.h"
 
 #include <string.h>
 
@@ -113,7 +114,7 @@ m3_target_t m3_tbuf_get(m3_tbuf_t *b, uint32_t now)
     bool have_off = m3_tbuf_offset(b, now, &off);
 
     if (!b->playing) {
-        bool settled = b->have_offset && (uint32_t)(now - b->first_sample_ms) >= M3_TBUF_SETTLE_MS;
+        bool settled = b->have_offset && m3_elapsed_ms(now, b->first_sample_ms) >= M3_TBUF_SETTLE_MS;
         if (!(have_off && settled && b->n > 0)) return b->out; /* keep holding */
         b->playing = true;
         b->blend_start_ms = now;
@@ -146,7 +147,7 @@ m3_target_t m3_tbuf_get(m3_tbuf_t *b, uint32_t now)
         tr.top_level = a < 0.5f ? p0->top_level : p1->top_level;
     }
 
-    uint32_t since = now - b->blend_start_ms;
+    uint32_t since = m3_elapsed_ms(now, b->blend_start_ms);
     if (since < M3_TBUF_BLEND_MS) {
         float a = (float)since / (float)M3_TBUF_BLEND_MS;
         tr.target_mm = lerp(b->blend_from.target_mm, tr.target_mm, a);

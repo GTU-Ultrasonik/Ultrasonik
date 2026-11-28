@@ -70,16 +70,35 @@ and refusals while flying; T3.10); failures `camera_loss`, `bridged_only`, `m1_f
 Every run starts the board with JSON Reset and Start commands, as M5 would. `--plot` needs matplotlib.
 
 ### HIL with the real board
-Same commands without `--virtual`. Copy `config/hil_config.example.json` to `config/hil_config.json`
-and set the ports and the board IP. Wiring (all 3.3 V, common ground):
-- board USB → computer: height link and flashing
-- USB–UART adapter TX → GPIO16 (RX2), RX ← GPIO17 (TX2), GND: M1 link (fan_cmd / fan_state)
+Wiring (all 3.3 V, common ground; on many DevKit boards the pins are printed D16, D17):
+- board USB → computer (directly, no hub): height link and flashing
+- USB–UART adapter TXD → GPIO16 (RX2), RXD → GPIO17 (TX2), GND → GND: M1 link (fan_cmd / fan_state)
 - second adapter on GPIO26/27: game-board link (firmware side not written yet)
 
-Do not connect the adapters' 3.3 V/5 V pins; the board is powered from its USB. Wi-Fi name and password:
-`src/firmware/wifi_secrets.h` (not committed), see `src/firmware/m3_config.h`.
+Do not connect the adapters' 3.3 V/5 V pins; the board is powered from its USB.
 
-Flash: `pio run -e esp32_simball -t upload` (simulated ball inside the board) or `pio run -e esp32 -t upload`.
+1. Wi-Fi (2.4 GHz only): create `src/firmware/wifi_secrets.h` (not committed) with
+   `#define M3_WIFI_SSID "name"` and `#define M3_WIFI_PASS "password"` (quotes required).
+   The computer must be on the same network, with the network profile set to Private and inbound
+   UDP 5010 allowed for Python in the firewall.
+2. Copy `config/hil_config.example.json` to `config/hil_config.json` and set `height_port` (board)
+   and `m1_port` (adapter). `board_ip: auto` takes the address from the board's status.
+3. First check, simulated ball inside the board:
+   ```
+   python -m platformio run -e esp32_simball -t upload --upload-port COM9
+   python standins/hil/board_console.py      # status once per second; type reset, start, set ..., stop
+   ```
+4. HIL: `python -m platformio run -e esp32 -t upload --upload-port COM9`, then
+   ```
+   python standins/hil/run_board_hil.py            # every scenario on the board (~5 min)
+   python standins/hil/run_board_hil.py --r33 600  # plus R3.3: 10 min with Wi-Fi traffic
+   ```
+   Every run restarts the board through its EN pin first, so it starts from power-up. Fault times are
+   measured on the M1 serial line (the board's fan_cmd loses its enable flag). The board's USB output is
+   saved, and a restart during a run is reported (`board_restarts`).
+
+Wi-Fi does not connect: `python -m platformio run -e esp32_wifidiag -t upload` prints the networks the
+board sees, the connection attempts and the disconnect reasons on its USB serial (115200).
 
 ## Network messages (UDP 5005, JSON; provisional field names)
 - in: `command` (M5) → checked, applied, one `ack` per command to the sender; `target_points` (M4) → target buffer
@@ -123,11 +142,16 @@ Flash: `pio run -e esp32_simball -t upload` (simulated ball inside the board) or
 - After a launch to 300 mm the ball rises to about 480 mm before settling (about 2 mm at 500 mm).
   First real flights: launch to a mid height (about 500 mm), keep targets within 400–600 mm, E-stop at
   hand; soften `launch_ramp_rpm_s` once M4's fitted hover speed is known (R3.12).
-- When the computer opens the board's USB port, the ESP32 may reset (DTR/RTS). It then starts in
-  Fault, as on any restart; Reset and Start bring it back.
+- The HIL tools open serial ports without toggling DTR/RTS, which on an ESP32 dev board would reset it.
+- **Brownout:** on the first board run the ESP32 restarted with "Brownout detector was triggered" when
+  Wi-Fi transmitted. Wi-Fi power is now 11 dBm (`M3_WIFI_TX_POWER`); use a direct USB port and a good
+  cable. On the rig the board gets its own 5 V branch (Section 3.2).
+- **Fixed after the first board run:** heights and fan_state reach the control task from two rx tasks,
+  so a message can be a few ms "newer" than the next call's time; plain unsigned differences then
+  looked like expired timeouts (false `fan_state_lost`). All elapsed times now go through
+  `m3_elapsed_ms()` (`src/core/m3_core/m3_time.h`); `test_R3_5_and_R3_11_receive_times_slightly_out_of_order_no_false_fault`.
 
 ## Next
-- Flash the board; HIL on the real board; R3.3: 10 min with Wi-Fi traffic, `lat_max_us` ≤ 5000, `heights_lost` = 0
 - Game-board link (Serial1): game_in at 30 Hz, game_out → `m3_command_game_out`; `fan_config`
 - HIL: repeated frame numbers, new M2 session, 10 bridged → only 5 used (native tests exist)
 - Adopt the frozen shared contract (issue #1) for payload layouts and JSON names

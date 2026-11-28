@@ -1,4 +1,5 @@
 #include "m3_fsm.h"
+#include "m3_time.h"
 
 static void enter(m3_fsm_t *f, m3_state_t s, m3_cause_t cause, uint32_t now)
 {
@@ -75,7 +76,7 @@ void m3_fsm_tick(m3_fsm_t *f, const m3_cond_t *c, uint32_t now)
         if (cause != CAUSE_NONE) { enter(f, ST_FAULT, cause, now); return; }
         if (f->state == ST_LAUNCH) {
             if (c->ball_mm > M3_LAUNCH_LIFT_MM) enter(f, ST_RUN, CAUSE_NONE, now);
-            else if ((uint32_t)(now - f->launch_start_ms) >= M3_LAUNCH_TIMEOUT_MS)
+            else if (m3_elapsed_ms(now, f->launch_start_ms) >= M3_LAUNCH_TIMEOUT_MS)
                 enter(f, ST_FAULT, CAUSE_LAUNCH_FAILED, now);
         }
         return;
@@ -84,7 +85,7 @@ void m3_fsm_tick(m3_fsm_t *f, const m3_cond_t *c, uint32_t now)
         if (!f->rearm_pending) return;
         if (c->estop || !c->height_fresh || !c->fan_state_fresh) { f->rearm_pending = false; return; }
         if (c->m1_armed && !c->m1_fault) { enter(f, ST_IDLE, CAUSE_NONE, now); return; }
-        if ((uint32_t)(now - f->rearm_start_ms) >= M3_REARM_TIMEOUT_MS) f->rearm_pending = false;
+        if (m3_elapsed_ms(now, f->rearm_start_ms) >= M3_REARM_TIMEOUT_MS) f->rearm_pending = false;
         return;
     case ST_IDLE:
     default:

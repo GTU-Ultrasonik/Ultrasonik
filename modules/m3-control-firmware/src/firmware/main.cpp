@@ -155,12 +155,45 @@ void net_task(void *)
 
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
+#if M3_WIFI_DIAG
+    // Diagnostic build only (env esp32_wifidiag): Wi-Fi details on the USB serial, which is
+    // otherwise the height link. Never in the esp32 / esp32_simball builds.
+    WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {
+        Serial.printf("[wifi] disconnected, reason %u\n", info.wifi_sta_disconnected.reason);
+    }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+    WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t) {
+        Serial.printf("[wifi] connected, IP %s\n", WiFi.localIP().toString().c_str());
+    }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
+    Serial.printf("[wifi] looking for \"%s\" (password %u characters)\n", M3_WIFI_SSID, (unsigned)strlen(M3_WIFI_PASS));
+    int found = WiFi.scanNetworks();
+    for (int i = 0; i < found; i++)
+        Serial.printf("[wifi] seen \"%s\" ch %d rssi %d auth %d\n", WiFi.SSID(i).c_str(), WiFi.channel(i),
+                      WiFi.RSSI(i), (int)WiFi.encryptionType(i));
+    Serial.printf("[wifi] %d networks seen\n", found);
+    uint32_t last_diag = 0;
+#endif
     WiFi.begin(M3_WIFI_SSID, M3_WIFI_PASS);
+    WiFi.setTxPower(M3_WIFI_TX_POWER); // lower current peaks (brownouts on weak USB power)
+    uint32_t last_try = now_ms();
     bool bound = false;
     for (;;) {
+#if M3_WIFI_DIAG
+        if ((uint32_t)(now_ms() - last_diag) > 2000) {
+            last_diag = now_ms();
+            Serial.printf("[wifi] status %d\n", (int)WiFi.status());
+        }
+#endif
         if (WiFi.status() != WL_CONNECTED) { // the rig keeps flying without the network
             if (bound) udp.stop();
             bound = false;
+            // Not connected for a while (hotspot not up yet, AP gone): start again. Auto-reconnect
+            // alone does not retry after a failed first connection.
+            if ((uint32_t)(now_ms() - last_try) > M3_WIFI_RETRY_MS) {
+                WiFi.disconnect();
+                WiFi.begin(M3_WIFI_SSID, M3_WIFI_PASS);
+                WiFi.setTxPower(M3_WIFI_TX_POWER);
+                last_try = now_ms();
+            }
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
         }

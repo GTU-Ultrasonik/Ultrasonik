@@ -36,6 +36,7 @@ import argparse
 import csv
 import json
 import math
+import os
 import platform
 import random
 import struct
@@ -58,6 +59,13 @@ if not CONFIG.exists():  # personal copy not made yet: the committed example
 STATE_NAMES = {0: "Idle", 1: "Launch", 2: "Run", 3: "Fault"}
 
 
+def new_session() -> int:
+    """Random session id, as every real sender picks at start. Never derived from --seed:
+    two runs with the same seed must still look like two restarts to the board, or it
+    ignores the second run's frames as old ones (same session, lower sequence numbers)."""
+    return int.from_bytes(os.urandom(4), "little")
+
+
 class SimM1:
     """Minimal blower controller: link timeout, latching, re-arm, state."""
 
@@ -72,6 +80,7 @@ class SimM1:
         self.last_seq = 0
         self.fault_code = 0
         self.cmds = 0
+        self.board_enable = False   # enable flag of the board's last fan_cmd
         self.fault_latched = False  # a blower fault: re-arm refused until the cause is cleared
         self.estop_pressed = False
 
@@ -95,6 +104,7 @@ class SimM1:
             return  # repeated frames never count as valid commands
         rpm, _top, flags = ct.unpack(ct.FAN_CMD, frame.payload)
         self.cmds += 1
+        self.board_enable = bool(flags & ct.FCMD_ENABLE)  # the board's own decision, whatever M1 does
         self.last_cmd_t, self.last_seq = now, frame.seq
         if self.estop_pressed or self.fault_latched:
             self.enabled, self.rpm_cmd = False, 0.0
@@ -150,8 +160,8 @@ class Rig:
         self.rng = random.Random(seed)
         self.noise_mm, self.drop, self.delay_s = noise_mm, drop, delay_s
         self.dec = ct.Decoder()
-        self.m2_session = self.rng.getrandbits(32)
-        self.m1_session = self.rng.getrandbits(32)
+        self.m2_session = new_session()  # a restarted sender always has a new session (Section 2.3)
+        self.m1_session = new_session()
         self.frame_no = self.fs_seq = 0
         self.next_frame = self.next_fs = 0.0
         self.history: deque[tuple[float, float]] = deque()
@@ -243,7 +253,11 @@ class VirtualBoard:
 
 
 class UdpLink:
-    """Real board: commands and target_points to board_ip:5005; acks and status come back here."""
+    """Real board: commands and target_points to board_ip:5005; acks and status come back here.
+
+    board_ip "auto" (or empty): the board's address is taken from its first status
+    datagram; anything to send before that waits.
+    """
 
     def __init__(self, board_ip: str, board_port: int, local_port: int) -> None:
         import socket
@@ -251,18 +265,100 @@ class UdpLink:
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.sock.bind(("0.0.0.0", local_port))
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
         self.sock.setblocking(False)
-        self.board = (board_ip, board_port)
+        self.send_dropped = 0  # datagrams dropped because the send buffer was full (slow Wi-Fi)
+        if hasattr(socket, "SIO_UDP_CONNRESET"):  # Windows: no error from an ICMP 'port unreachable'
+            self.sock.ioctl(socket.SIO_UDP_CONNRESET, False)
+        self.board_port = board_port
+        self.board_ip = None if board_ip in (None, "", "auto") else board_ip
+        self.pending: list[bytes] = []
 
     def exchange(self, datagrams: list[bytes]) -> list[bytes]:
-        for d in datagrams:
-            self.sock.sendto(d, self.board)
+        self.pending += datagrams
+        if self.board_ip:
+            for d in self.pending:
+                try:
+                    self.sock.sendto(d, (self.board_ip, self.board_port))
+                except BlockingIOError:  # Wi-Fi slower than our offered load: UDP drops it
+                    self.send_dropped += 1
+            self.pending = []
+        else:
+            self.pending = self.pending[-64:]  # keep the newest until the board is found
         got = []
         while True:
             try:
-                got.append(self.sock.recv(2048))
+                data, (ip, _port) = self.sock.recvfrom(2048)
+            except ConnectionResetError:
+                continue
             except (BlockingIOError, OSError):
                 return got
+            if self.board_ip is None and b'"type":"status"' in data:
+                self.board_ip = ip
+                print(f"board found at {ip}", file=sys.stderr)
+            got.append(data)
+
+
+def restart_board(h_port, udp: "UdpLink", timeout_s: float = 20.0) -> None:
+    """Restarts the real board through its EN pin (RTS of the USB serial) and waits until it
+    is back on Wi-Fi with a new session, so every run starts from power-up (Fault), as the
+    board does on the rig. A real board keeps its mode, gains and targets between runs."""
+    def first_status(limit_s: float) -> dict | None:
+        end = time.perf_counter() + limit_s
+        while time.perf_counter() < end:
+            for d in udp.exchange([]):
+                try:
+                    m = json.loads(d)
+                except ValueError:
+                    continue
+                if m.get("type") == "status":
+                    return m
+            time.sleep(0.01)
+        return None
+
+    before = first_status(3.0)
+    h_port.rts = True   # EN low: reset
+    time.sleep(0.15)
+    h_port.rts = False  # EN high, GPIO0 high (DTR off): normal boot
+    end = time.perf_counter() + timeout_s
+    while time.perf_counter() < end:
+        m = first_status(end - time.perf_counter())
+        if m and (before is None or m.get("session") != before.get("session")):
+            h_port.reset_input_buffer()  # boot messages of this intended restart
+            return
+    raise RuntimeError("the board did not come back after the restart (Wi-Fi?)")
+
+
+def open_serial(port: str):
+    """Opens a serial port WITHOUT toggling DTR/RTS: on an ESP32 dev board those lines
+    drive EN and GPIO0, and opening the port would reset the board (or hold it in the
+    bootloader)."""
+    import serial  # pyserial, only needed with a real board
+
+    s = serial.Serial()
+    s.port, s.baudrate, s.timeout = port, 115200, 0
+    s.dtr = False
+    s.rts = False
+    s.open()
+    return s
+
+
+class NetLoad:
+    """Extra Wi-Fi traffic for R3.3: valid JSON the board receives, parses and ignores."""
+
+    def __init__(self, rate_hz: float, size: int = 900) -> None:
+        self.period = 1.0 / rate_hz if rate_hz > 0 else None
+        self.next = 0.0
+        self.payload = "x" * max(0, size - 80)
+        self.sent = 0
+
+    def step(self, now: float) -> list[bytes]:
+        if self.period is None or now < self.next:
+            return []
+        self.next = now + self.period
+        self.sent += 1
+        return [json.dumps({"type": "load", "src": "hil", "session": 1, "t": int(now * 1000),
+                            "pad": self.payload}).encode()]
 
 
 class Operator:
@@ -271,7 +367,7 @@ class Operator:
     RETRY_S = 0.3
 
     def __init__(self, rng: random.Random) -> None:
-        self.session = rng.getrandbits(32)
+        self.session = new_session()
         self.next_id = 1
         self.sent: dict[int, str] = {}
         self.acks: list[dict] = []
@@ -339,7 +435,7 @@ class TargetSender:
     def __init__(self, rng: random.Random, start_s: float, center: float, amp: float, freq: float,
                  max_delay_s: float) -> None:
         self.rng = rng
-        self.session = rng.getrandbits(32)
+        self.session = new_session()
         self.clock_offset_ms = 1_000_000 + rng.randrange(100_000)  # sender clock != board clock
         self.start_s, self.center, self.amp, self.freq = start_s, center, amp, freq
         self.max_delay_s = max_delay_s
@@ -390,6 +486,11 @@ class Result:
     last_status: dict | None = None
     # targets (T3.7)
     targets_sent: int = 0
+    net_load_sent: int = 0
+    udp_send_dropped: int = 0         # real board: our datagrams dropped, send buffer full
+    net_delay_ms: dict | None = None  # real board: one-way Wi-Fi delay of status above the fastest one
+    board_diag: dict | None = None
+    board_restarts: int = 0           # real board: restarts seen on its USB serial    # status.diag at the end: R3.3 latency counters (real board)
     target_err_mean_mm: float | None = None  # board's target vs sent trajectory
     target_err_max_mm: float | None = None
     # step (T3.8)
@@ -434,6 +535,7 @@ def run(args: argparse.Namespace, on_sample=None) -> Result:
     if step_at is not None:
         op.schedule(args.move_at, "set", param="target_mm", value=args.step_from)
         op.schedule(step_at, "set", param="target_mm", value=args.step_to)
+    load = NetLoad(args.net_load)
     fault_at = args.fault_at if sc in FAULT_SCENARIOS else None
     clear_at = fault_at + 1.0 if fault_at is not None else None
     restart_at = fault_at + 2.0 if fault_at is not None else None
@@ -447,11 +549,12 @@ def run(args: argparse.Namespace, on_sample=None) -> Result:
     if args.virtual:
         board = VirtualBoard(Path(args.virtual), hold_mm)
     else:
-        import serial  # pyserial, only needed with a real board
-
-        h_port = serial.Serial(cfg["height_port"], 115200, timeout=0)
-        m1_port = serial.Serial(cfg["m1_port"], 115200, timeout=0)
-        udp = UdpLink(cfg["board_ip"], cfg.get("board_udp_port", 5005), cfg.get("hil_udp_port", 5010))
+        h_port = open_serial(cfg["height_port"])
+        m1_port = open_serial(cfg["m1_port"])
+        udp = UdpLink(cfg.get("board_ip", "auto"), cfg.get("board_udp_port", 5005), cfg.get("hil_udp_port", 5010))
+        if not args.no_restart:
+            restart_board(h_port, udp)
+            m1_port.reset_input_buffer()  # bytes on the M1 line while the board was in reset
         if sc == "step":
             op.schedule(0.02, "set", param="target_mm", value=hold_mm)
 
@@ -461,6 +564,7 @@ def run(args: argparse.Namespace, on_sample=None) -> Result:
         return op.status.get("state", "").capitalize() if op.status else ""
 
     errs: list[float] = []
+    usb_text = b""
     lo, hi = float("inf"), float("-inf")
     peak = float("-inf")
     last_out_of_band = None
@@ -506,7 +610,7 @@ def run(args: argparse.Namespace, on_sample=None) -> Result:
                 op.restart(now)
 
             usb, m1 = rig.step(now, dt, from_board)
-            datagrams = op.step(now) + (m4.step(now) if m4 else [])
+            datagrams = op.step(now) + (m4.step(now) if m4 else []) + load.step(now)
             if board:
                 from_board, replies = board.exchange(step_ms, usb, m1, datagrams)
             else:
@@ -515,6 +619,7 @@ def run(args: argparse.Namespace, on_sample=None) -> Result:
                 if m1:
                     m1_port.write(m1)
                 from_board = m1_port.read(4096)
+                usb_text += h_port.read(4096)  # the board's USB serial: boot messages, crash reports
                 replies = udp.exchange(datagrams)
                 time.sleep(0.0005)
             op.receive(now, replies)
@@ -526,7 +631,7 @@ def run(args: argparse.Namespace, on_sample=None) -> Result:
             h = rig.plant.h_mm
 
             if fault_at is not None and now >= fault_at:
-                if off_at is None and rig.m1.rpm_cmd == 0.0:
+                if off_at is None and not rig.m1.board_enable:  # the board commanded the blower off
                     off_at = now
                 if fault_seen_at is None and board_state() == "Fault":
                     fault_seen_at = now
@@ -556,6 +661,16 @@ def run(args: argparse.Namespace, on_sample=None) -> Result:
                     on_sample(sample)
 
     res.final_state = board_state()
+    if usb_text:
+        # The firmware writes nothing on its USB serial; anything there is from the ESP32 ROM
+        # or a crash: "rst:" = it restarted, "Guru Meditation" / "Backtrace" = a crash report.
+        usb_log = log_path.with_name(log_path.stem + "_board_usb.log")
+        usb_log.write_bytes(usb_text)
+        text = usb_text.decode("latin-1")
+        res.board_restarts = text.count("rst:")
+        if res.board_restarts or "Guru Meditation" in text or "Backtrace" in text:
+            res.notes.append(f"BOARD RESTARTED {res.board_restarts}x during the run; its USB output: {usb_log}")
+            print(f"WARNING: the board restarted, see {usb_log}", file=sys.stderr)
     if board:
         board.close()
     if errs:
@@ -577,12 +692,28 @@ def run(args: argparse.Namespace, on_sample=None) -> Result:
                  if k in a} for a in op.acks]
     res.status_msgs, res.bad_json, res.last_status = op.n_status, op.bad_json, op.status
     res.targets_sent = m4.sent if m4 else 0
+    res.net_load_sent = load.sent
+    if udp:
+        res.udp_send_dropped = udp.send_dropped
+        if op.status_log:
+            # one-way delay variation of the board's status: receive time minus board time,
+            # above the fastest status (whose delay is unknown but the smallest)
+            d = sorted(rx - st["t"] / 1000.0 for rx, st in op.status_log)
+            base = d[0]
+            ex = [(x - base) * 1000.0 for x in d]
+            res.net_delay_ms = {"p50": round(ex[len(ex) // 2], 1), "p99": round(ex[int(len(ex) * 0.99)], 1),
+                                "max": round(ex[-1], 1), "n": len(ex)}
+    res.board_diag = (op.status or {}).get("diag")
     if m4:
         # The board's own clock in status.t equals the simulated clock with the virtual
-        # board; with a real board the receive time is used (Wi-Fi delay, a few ms).
+        # board. With a real board it is mapped to the simulator's clock with the offset seen
+        # by the fastest status (smallest receive - send), as M3 does for target_points.
+        off = 0.0
+        if not board and op.status_log:
+            off = min(rx - st["t"] / 1000.0 for rx, st in op.status_log)
         errs_t = []
         for rx, st in op.status_log:
-            t_board = st["t"] / 1000.0 if board else rx
+            t_board = st["t"] / 1000.0 + off
             if t_board >= args.settle and st.get("target_mm") is not None:
                 errs_t.append(abs(st["target_mm"] - m4.target(t_board)))
         if errs_t:
@@ -612,6 +743,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--model-scale", type=float, default=1.0, help="R3.9 robustness factor")
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--realtime", action="store_true", help="virtual board: run at wall-clock speed")
+    ap.add_argument("--no-restart", action="store_true", help="real board: do not restart it before the run")
+    ap.add_argument("--net-load", type=float, default=0.0,
+                    help="extra UDP datagrams per second to the board (~900 bytes each), Wi-Fi traffic for R3.3")
     ap.add_argument("--plot", action="store_true", help="live plot (implies --realtime); needs matplotlib")
     return ap.parse_args(argv)
 
