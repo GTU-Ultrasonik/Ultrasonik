@@ -4,10 +4,11 @@
 
 **Stack:** C (hardware-free core) and C++ (ESP32 glue) with PlatformIO; Python for the HIL simulator and reports.
 
-**Status:** S-level requirements R3.1, R3.2 and R3.4–R3.11, R3.13 pass on Windows and Linux with the
-module's own stand-ins (native tests and HIL against a virtual board). **Not run yet:** R3.3 and every
-test on the real ESP32 board (board not delivered yet), all B and R tests (R3.12). Nothing in this
-folder has been flashed to a board.
+**Status:** all S-level requirements pass. R3.1–R3.11 and R3.13 pass on Windows and Linux with the
+module's own stand-ins (native tests and HIL against a virtual board). On the real ESP32 control board
+(HIL, 2026-11-28) every HIL scenario and **R3.3** pass: worst height → fan_cmd 2.08 ms over 10 min with
+Wi-Fi traffic, no height lost ([reports/2026-11-28_board](reports/2026-11-28_board/)).
+**Not run:** B and R tests (R3.12 needs the rig); the board HIL ran on Windows only.
 
 ## Interface
 - Inputs: height (serial, M2), fan_state (serial, M1), target_points (UDP, M4), game_out (serial, game board), command (UDP, M5).
@@ -112,15 +113,15 @@ board sees, the connection attempts and the disconnect reasons on its USB serial
 | Req | Level | Tests | Issue | State |
 |---|---|---|---|---|
 | R3.1 PID | S | `test_pid` | #13 | pass (native) |
-| R3.2 states, reset | S | `test_fsm`, HIL failure scenarios | #14 | pass (native, virtual board) |
-| R3.3 height → fan_cmd ≤ 5 ms with Wi-Fi | S (board) | — | #15 | **not run**, needs the board; instrumentation in `status.diag` |
-| R3.4 fan_cmd every 10 ms | S | `test_ctrl` | #15 | pass (native); board timing not run |
-| R3.5, R3.6 timeout, raw fallback, bridged | S | `test_height_gate`, `test_ctrl`, HIL | #16 | pass (native, virtual board) |
-| R3.7, R3.10 targets, commands | S | `test_target_buffer`, `test_command`, `test_net`, HIL | #17 | pass (native, virtual board) |
-| R3.8, R3.9 hold, step, robustness | S | `test_ctrl`, HIL, `standins/tuning` | #18 | pass (native, virtual board) |
-| R3.11 faults, stuck ball | S | `test_ctrl`, `test_stuck`, HIL | #19 | pass (native, virtual board) |
+| R3.2 states, reset | S | `test_fsm`, HIL failure scenarios | #14 | pass (native, virtual and real board) |
+| R3.3 height → fan_cmd ≤ 5 ms with Wi-Fi | S (board) | `run_board_hil.py --r33 600` | #15 | pass on the board: 2.08 ms max, 0 lost, 10 min |
+| R3.4 fan_cmd every 10 ms | S | `test_ctrl`, board run | #15 | pass (native; board ≈ 120 /s) |
+| R3.5, R3.6 timeout, raw fallback, bridged | S | `test_height_gate`, `test_ctrl`, HIL | #16 | pass (native, virtual and real board) |
+| R3.7, R3.10 targets, commands | S | `test_target_buffer`, `test_command`, `test_net`, HIL | #17 | pass (native, virtual and real board) |
+| R3.8, R3.9 hold, step, robustness | S | `test_ctrl`, HIL, `standins/tuning` | #18 | pass (native, virtual and real board) |
+| R3.11 faults, stuck ball | S | `test_ctrl`, `test_stuck`, HIL | #19 | pass (native, virtual and real board) |
 | R3.12 real ball | R | — | #21 | not run (rig) |
-| R3.13 Windows and Linux | S | `tests/run_all.py`, CI | #20 | pass locally on both; board HIL not run |
+| R3.13 Windows and Linux | S | `tests/run_all.py`, CI | #20 | pass on both; board HIL run on Windows only |
 
 ## Control decisions
 - **Gains** kp 1.8, ki 0.8, kd 0.5 (`standins/tuning/tune_gains.c`): R3.9 worst case over 27 model
