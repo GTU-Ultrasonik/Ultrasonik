@@ -120,10 +120,42 @@ def test_R3_11_hil_failure_puts_board_in_fault_and_reset_recovers(vboard, scenar
 def test_R3_8_hil_step_30_to_50_cm(vboard):
     # T3.8: the step as M5 would send it (target_mm command), 1 mm noise.
     r = _run(vboard, "--scenario", "step", "--duration", "30", "--settle", "15", "--seed", "13")
-    moves = [a for a in r.acks if a.get("param") == "target_mm"]  # launch 500 -> 300, then the step
-    assert [m["applied"] for m in moves] == [300.0, 500.0] and all(m["ok"] for m in moves), r.acks
+    # the hold levels (500 -> 300 -> 500) come from the M4 stand-in as target_points
+    assert r.targets_sent >= 30 * 29 and r.last_status["diag"]["targets"] >= 30 * 28
+    assert not [a for a in r.acks if a.get("param") == "target_mm"]  # no operator target command
     assert r.final_state == "Run"
     assert r.overshoot_mm < 50.0, r      # overshoot below 5 cm
     assert r.settle_s <= 4.0, r          # settled within 4 s
     assert r.mean_err_mm <= 20.0, r      # then mean error <= 2 cm
     assert r.p2p_mm <= 30.0, r           # oscillation within 3 cm
+
+
+def test_R3_13_control_panel_actions_drive_the_board(vboard):
+    # The panel's actions (manual scenario) without a window: M4 hold level, M1 fault,
+    # Reset/Start, camera loss. The level reaches the board as target_points.
+    import queue
+
+    q = queue.Queue()
+    plan = [(4, ("target", 650.0)), (7, ("fault", "m1_fault", True)), (9, ("fault", "m1_fault", False)),
+            (10, ("reset",)), (10.5, ("start",)), (16, ("fault", "camera_off", True)),
+            (17, ("fault", "camera_off", False)), (18, ("reset",)), (18.5, ("start",)), (24, ("quit",))]
+    seen = []
+
+    def on_sample(s):
+        seen.append((s["t"], s["state"], (s["status"] or {}).get("fault"), s["h"], s["board_target"]))
+        while plan and s["t"] >= plan[0][0]:
+            q.put(plan.pop(0)[1])
+
+    args = hil_sim.parse_args(["--virtual", str(vboard), "--scenario", "manual", "--seed", "14"])
+    r = hil_sim.run(args, on_sample=on_sample, control=q)
+
+    def at(t):
+        return min(seen, key=lambda x: abs(x[0] - t))
+
+    assert at(6.9)[1] == "Run" and at(6.9)[4] == 650.0 and abs(at(6.9)[3] - 650) < 40  # level from M4
+    assert at(7.5)[1] == "Fault" and at(7.5)[2] == "m1_fault"
+    assert at(9.9)[1] == "Fault"                      # cause cleared, still Fault until Reset
+    assert at(15.9)[1] == "Run"                       # Reset, re-arm, Start
+    assert at(16.5)[1] == "Fault" and at(16.5)[2] == "no_height"
+    assert r.final_state == "Run" and seen[-1][0] < 24.5  # flying again; "quit" ended the run
+    assert not [a for a in r.acks if a.get("param") == "target_mm"]

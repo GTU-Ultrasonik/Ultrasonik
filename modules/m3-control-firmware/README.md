@@ -64,11 +64,22 @@ python standins/hil/hil_sim.py --virtual ./vboard --scenario step --plot
 python standins/hil/live_plot.py reports/generated/hil_step_virtual_<time>.csv   # redraw a saved run
 ```
 
-Scenarios: `hold`; `step` (launch to 500 mm, down to 300 mm, measured 30 → 50 cm step; T3.8);
+Scenarios: `hold`; `step` (M4 stand-in holds 500 mm, moves to 300 mm, then the measured 30 → 50 cm step; T3.8);
 `targets` (M4 wave, clock offset, random network delay up to 150 ms; T3.7); `commands` (live changes
 and refusals while flying; T3.10); failures `camera_loss`, `bridged_only`, `m1_fault`, `estop`,
 `fan_state_lost` (failure at 10 s, cause cleared at 11 s, Reset/Start at 12 s; T3.2, T3.5, T3.6, T3.11).
 Every run starts the board with JSON Reset and Start commands, as M5 would. `--plot` needs matplotlib.
+
+### Control panel (demo)
+```
+python standins/hil/hil_sim.py --scenario manual --plot                    # real board
+python standins/hil/hil_sim.py --virtual ./vboard --scenario manual --plot # no board
+```
+Live plots on the left; on the right a panel that **stands in for the M5 operator and M4** (it is
+not the M5 dashboard): Reset / Start / Stop as JSON commands; the hold level as M4's `target_points`
+(slider, or Up/Down ±50 mm); failure switches for the simulated camera and M1 (camera off, bridged only,
+fan_state off, M1 fault, E-stop); the board's status (state, fault cause, target, R3.3 worst latency).
+Keys: Up/Down level, s Stop, g Start. Closing the window ends the run.
 
 ### HIL with the real board
 Wiring (all 3.3 V, common ground; on many DevKit boards the pins are printed D16, D17):
@@ -105,6 +116,9 @@ board sees, the connection attempts and the disconnect reasons on its USB serial
 - in: `command` (M5) → checked, applied, one `ack` per command to the sender; `target_points` (M4) → target buffer
 - out: `status` at 30 Hz to the gateway (5010) and M4 (5006), broadcast by default
 - a repeated `request_id` is answered with the same ack and not applied twice
+- the `target_mm` parameter (hold target by command) is a test convenience added by M3; in the
+  documented flow the target comes from M4's `target_points` (hold and wave) or the game board. The
+  HIL scenarios and the panel use `target_points`.
 - JSON is parsed on core 0; only structs reach the control task (R3.3)
 - `status.diag`: `lat_max_us` (height received → fan_cmd written, worst case), `lat_over_5ms`,
   `heights_lost`, `net_bad` — the R3.3 measurement uses these on the real board

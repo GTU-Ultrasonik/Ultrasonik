@@ -27,6 +27,8 @@ Scenarios:
                  after that: time to Fault, cause, Fault kept until Reset (R3.5, R3.6, R3.11)
     targets      M4 sends a wave as target_points (30 Hz, 200 ms ahead, own clock,
                  random network delay up to --max-delay); tracking error after --settle (R3.7)
+    manual       control panel (--plot): Reset/Start/Stop, hold level from the M4 stand-in
+                 (slider, Up/Down), failure switches; runs until the window is closed
     commands     hold, then live changes: a valid gain, a safety limit, an out-of-range
                  value and a mode change while flying; the acks are checked (R3.10)
 """
@@ -418,8 +420,8 @@ class Operator:
                 m["rx_s"] = round(now, 3)
                 self.acks.append(m)
                 cmd = self.sent.get(m.get("request_id"))
-                if cmd == "reset" and m.get("ok"):
-                    self._reset_ok = True
+                if cmd == "reset" and (m.get("ok") or m.get("reason") == "wrong_state"):
+                    self._reset_ok = True  # wrong_state: already Idle (after a Stop), Start is next
                 if cmd == "start" and m.get("ok") and self.started_at is None:
                     self.started_at = now
                     self.starts.append(now)
@@ -466,6 +468,31 @@ class TargetSender:
         return [p[1] for p in sorted(due)]
 
 
+class HoldTargets(TargetSender):
+    """Stands in for M4 holding a level: target_points for a constant height that the
+    operator (panel slider, Up/Down keys) or a scenario (step) can change. M3 sees exactly
+    what M4 would send; the level change is a step, which M3 turns into a ramp."""
+
+    def __init__(self, rng: random.Random, level_mm: float, max_delay_s: float = 0.0) -> None:
+        super().__init__(rng, 0.0, level_mm, 0.0, 0.0, max_delay_s)
+        self.changes: list[tuple[float, float]] = [(-1e9, level_mm)]  # (time from, level)
+
+    def set_level(self, at_s: float, level_mm: float) -> None:
+        self.changes.append((at_s, level_mm))
+        self.changes.sort()
+
+    @property
+    def level(self) -> float:
+        return self.changes[-1][1]
+
+    def target(self, t_s: float) -> float:
+        lv = self.changes[0][1]
+        for at, v in self.changes:
+            if at <= t_s:
+                lv = v
+        return lv
+
+
 @dataclass
 class Result:
     scenario: str
@@ -507,12 +534,17 @@ class Result:
 
 
 FAULT_SCENARIOS = ("camera_loss", "bridged_only", "m1_fault", "estop", "fan_state_lost")
-SCENARIOS = ("hold", "step", "targets", "commands") + FAULT_SCENARIOS
+SCENARIOS = ("hold", "step", "targets", "commands", "manual") + FAULT_SCENARIOS
 SETTLED_BAND_MM = 20.0
 
 
-def run(args: argparse.Namespace, on_sample=None) -> Result:
-    """Runs one scenario. on_sample(dict) is called every 10 ms (live plot)."""
+def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
+    """Runs one scenario. on_sample(dict) is called every 10 ms (live plot).
+
+    control: a queue.Queue of operator actions for the manual scenario (control panel):
+    ("target", mm) = M4 hold level, ("reset",), ("start",), ("stop",), ("go",) = Reset then
+    Start, ("fault", name, on) with name camera_off / bridged / fan_state_off / m1_fault /
+    estop, ("quit",)."""
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
     params = PlantParams.load(cfg.get("plant_params")).scaled(args.model_scale)
     rig = Rig(params, args.noise_mm, args.drop, cfg.get("camera_delay_s", 0.030), args.seed)
@@ -526,15 +558,19 @@ def run(args: argparse.Namespace, on_sample=None) -> Result:
     m4 = None
     if sc == "targets":
         m4 = TargetSender(rig.rng, args.settle - 5.0, args.target, args.amp, args.freq, args.max_delay)
+    elif sc in ("step", "manual"):
+        m4 = HoldTargets(rig.rng, args.target)  # hold levels come from M4 (Section 6.3)
+    if sc == "manual" and args.duration == 30.0:
+        args.duration = 3600.0  # until the window is closed
     if sc == "commands":
         op.schedule(args.settle, "set", param="kp", value=1.2)
         op.schedule(args.settle + 0.5, "set", param="abs_max_rpm", value=7000)   # safety limit: refused
         op.schedule(args.settle + 1.0, "set", param="kp", value=999)             # out of range: refused
         op.schedule(args.settle + 1.5, "mode", mode="game")                      # flying: refused
     step_at = args.settle if sc == "step" else None
-    if step_at is not None:
-        op.schedule(args.move_at, "set", param="target_mm", value=args.step_from)
-        op.schedule(step_at, "set", param="target_mm", value=args.step_to)
+    if step_at is not None:  # M4 moves the hold level: down to --step-from, then the measured step
+        m4.set_level(args.move_at, args.step_from)
+        m4.set_level(step_at, args.step_to)
     load = NetLoad(args.net_load)
     fault_at = args.fault_at if sc in FAULT_SCENARIOS else None
     clear_at = fault_at + 1.0 if fault_at is not None else None
@@ -555,8 +591,6 @@ def run(args: argparse.Namespace, on_sample=None) -> Result:
         if not args.no_restart:
             restart_board(h_port, udp)
             m1_port.reset_input_buffer()  # bytes on the M1 line while the board was in reset
-        if sc == "step":
-            op.schedule(0.02, "set", param="target_mm", value=hold_mm)
 
     def board_state() -> str:
         if board:
@@ -610,6 +644,29 @@ def run(args: argparse.Namespace, on_sample=None) -> Result:
                 op.restart(now)
 
             usb, m1 = rig.step(now, dt, from_board)
+            while control is not None and not control.empty():  # live plot keys (manual scenario)
+                act = control.get_nowait()
+                if act[0] == "target":
+                    m4.set_level(now, act[1])
+                elif act[0] in ("stop", "reset", "start"):
+                    op.schedule(now, act[0])
+                elif act[0] == "go":
+                    op.restart(now)
+                elif act[0] == "fault":
+                    name, on = act[1], act[2]
+                    if name == "camera_off":
+                        rig.camera = "off" if on else "ok"
+                    elif name == "bridged":
+                        rig.camera = "bridged" if on else "ok"
+                    elif name == "fan_state_off":
+                        rig.fan_state_on = not on
+                        rig.next_fs = now
+                    elif name == "m1_fault":
+                        rig.m1.inject_fault(code=7) if on else rig.m1.clear()
+                    elif name == "estop":
+                        rig.m1.press_estop() if on else rig.m1.clear()
+                elif act[0] == "quit":
+                    args.duration = now
             datagrams = op.step(now) + (m4.step(now) if m4 else []) + load.step(now)
             if board:
                 from_board, replies = board.exchange(step_ms, usb, m1, datagrams)
@@ -624,10 +681,7 @@ def run(args: argparse.Namespace, on_sample=None) -> Result:
                 time.sleep(0.0005)
             op.receive(now, replies)
 
-            if step_at is not None:
-                ref = args.step_to if now >= step_at else args.step_from if now >= args.move_at else hold_mm
-            else:
-                ref = m4.target(now) if m4 else args.target
+            ref = m4.target(now) if m4 else args.target
             h = rig.plant.h_mm
 
             if fault_at is not None and now >= fault_at:
@@ -645,7 +699,7 @@ def run(args: argparse.Namespace, on_sample=None) -> Result:
                 if now >= step_at + 4.0:
                     errs.append(abs(h - ref))
                     lo, hi = min(lo, h), max(hi, h)
-            elif step_at is None and fault_at is None and now >= args.settle:
+            elif step_at is None and fault_at is None and sc != "manual" and now >= args.settle:
                 errs.append(abs(h - ref))
                 lo, hi = min(lo, h), max(hi, h)
 
@@ -653,7 +707,8 @@ def run(args: argparse.Namespace, on_sample=None) -> Result:
                 bt = op.status.get("target_mm") if op.status else None
                 sample = {"t": now, "h": h, "meas": rig.last_meas, "board_target": bt, "ref": ref,
                           "rpm": rig.plant.rpm, "rpm_cmd": rig.m1.rpm_cmd, "m1_state": rig.m1.state,
-                          "state": board_state()}
+                          "state": board_state(), "status": op.status,
+                          "last_ack": op.acks[-1] if op.acks else None}
                 log.writerow([f"{now:.3f}", f"{h:.1f}", "" if rig.last_meas is None else f"{rig.last_meas:.1f}",
                               "" if bt is None else bt, f"{ref:.1f}", f"{rig.plant.rpm:.0f}",
                               f"{rig.m1.rpm_cmd:.0f}", rig.m1.state, sample["state"]])
