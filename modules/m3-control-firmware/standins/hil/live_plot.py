@@ -171,6 +171,10 @@ def _status_text(s: dict | None) -> str:
     a = (s or {}).get("last_ack")
     if a:
         lines.append(f"last ack    {a.get('cmd')}: {'ok' if a.get('ok') else 'REFUSED'} ({a.get('reason')})")
+    if st.get("state") == "fault":  # Fault is only left by Reset (R3.2); returning data never restarts
+        lines += ["", "Fault is latched: clear the cause,", "then Reset, then Start."]
+    elif st.get("state") == "idle":
+        lines += ["", "Idle: press Start to launch."]
     return "\n".join(lines)
 
 
