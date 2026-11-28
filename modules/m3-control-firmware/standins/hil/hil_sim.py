@@ -607,6 +607,7 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     t0 = time.perf_counter()
     now = last = 0.0
     step_ms = 0
+    last_sample = -1.0
     with log_path.open("w", newline="", encoding="utf-8") as fh:
         log = csv.writer(fh)
         log.writerow(["t_s", "true_h_mm", "meas_mm", "board_target_mm", "ref_mm", "rpm", "rpm_cmd",
@@ -703,7 +704,10 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
                 errs.append(abs(h - ref))
                 lo, hi = min(lo, h), max(hi, h)
 
-            if step_ms % 10 == 0 or not board:
+            # one sample (CSV row, live plot) every 10 ms; with a real board the loop runs at
+            # ~1 kHz of wall-clock time, so it is paced by time, not by loop count
+            if (board and step_ms % 10 == 0) or (not board and now - last_sample >= 0.010):
+                last_sample = now
                 bt = op.status.get("target_mm") if op.status else None
                 sample = {"t": now, "h": h, "meas": rig.last_meas, "board_target": bt, "ref": ref,
                           "rpm": rig.plant.rpm, "rpm_cmd": rig.m1.rpm_cmd, "m1_state": rig.m1.state,
