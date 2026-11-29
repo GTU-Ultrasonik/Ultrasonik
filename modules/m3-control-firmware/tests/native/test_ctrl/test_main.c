@@ -43,6 +43,8 @@ typedef struct {
     /* M2 stand-in: filtered height from an alpha-beta filter (standins/m2/m2_standin.h) */
     m2si_t m2f;
     bool filt_off;       /* filtered height invalid (R3.6 raw fallback) */
+    /* receive times a few ms ahead of the next message's, as two rx tasks on the board give */
+    uint32_t fs_ahead_ms, h_ahead_ms;
 } sim_t;
 
 static sim_t S;
@@ -90,6 +92,7 @@ static void sim_init_model(float target, const m3_plant_params_t *truth)
     S.dropped = 0;
     m2si_init(&S.m2f);
     S.filt_off = false;
+    S.fs_ahead_ms = S.h_ahead_ms = 0;
     for (int i = 0; i < 64; i++) S.delayed_h[i] = 0.0f;
 }
 
@@ -116,7 +119,7 @@ static void sim_step(void)
         ct_fan_state_t fs = {(uint16_t)S.plant.rpm, 0, 0, S.m1_state, 0, S.last_seq};
         if (S.m1_state == M1_ARMED && (S.last_cmd.flags & CT_FCMD_ENABLE)) fs.state = M1_RUN;
         if (S.m1_inject) { fs.state = S.m1_inject; S.m1_state = S.m1_inject; fs.fault_code = 7; }
-        m3_ctrl_on_fan_state(&S.ctl, 1, S.fs_seq++, &fs, S.t_ms);
+        m3_ctrl_on_fan_state(&S.ctl, 1, S.fs_seq++, &fs, S.t_ms + S.fs_ahead_ms);
     }
     /* camera 60 fps (frames at 16/17 ms), measurement 30 ms old */
     if (S.heights_on && (S.t_ms * 3) / 50 != ((S.t_ms - 1) * 3) / 50) {
@@ -128,7 +131,7 @@ static void sim_step(void)
                                        : (CT_HFLAG_RAW_VALID | (S.filt_off ? 0 : CT_HFLAG_FILT_VALID));
         ct_height_t m = {(int16_t)lrintf(h), (int16_t)lrintf(hf), 0, flags, S.frame,
                          (uint64_t)(S.t_ms - 30) * 1000u, 600};
-        if (m3_ctrl_on_height(&S.ctl, 2, &m, S.t_ms, &cmd, &seq)) on_cmd(&cmd, seq);
+        if (m3_ctrl_on_height(&S.ctl, 2, &m, S.t_ms + S.h_ahead_ms, &cmd, &seq)) on_cmd(&cmd, seq);
     }
 tick:
     if (m3_ctrl_on_tick(&S.ctl, S.t_ms, &cmd, &seq)) on_cmd(&cmd, seq);
@@ -301,6 +304,32 @@ void test_R3_6_filtered_height_lost_during_hold_control_continues(void)
     snprintf(msg, sizeof msg, "raw only for 10 s, 5 mm noise: p2p %.1f mm (quality, not a pass condition)", hi - lo);
     TEST_MESSAGE(msg);
     TEST_ASSERT_TRUE(lo > 300.0 && hi < 700.0); /* the ball stays well clear of grille and top */
+}
+
+/* Found on the first real-board HIL run: heights and fan_state reach the control task
+ * through one queue from two rx tasks, so a message can carry a receive time a few ms
+ * AFTER the "now" of the next call. That must never look like an expired timeout. */
+void test_R3_5_and_R3_11_receive_times_slightly_out_of_order_no_false_fault(void)
+{
+    sim_init(500);
+    reset_and_start();
+    run_ms(6000);
+    TEST_ASSERT_EQUAL(ST_RUN, S.ctl.fsm.state);
+    S.fs_ahead_ms = 4; /* fan_state stamped 4 ms after the heights and ticks around it */
+    run_ms(3000);
+    TEST_ASSERT_EQUAL_MESSAGE(ST_RUN, S.ctl.fsm.state, "fan_state ahead: no fan_state_lost");
+    S.fs_ahead_ms = 0;
+    S.h_ahead_ms = 4; /* heights stamped 4 ms after the ticks */
+    run_ms(3000);
+    TEST_ASSERT_EQUAL_MESSAGE(ST_RUN, S.ctl.fsm.state, "heights ahead: no no_height");
+    /* and the real timeouts still work with the offsets in place */
+    S.heights_on = false;
+    S.fault_at_ms = 0;
+    uint32_t t0 = S.t_ms;
+    run_ms(400);
+    TEST_ASSERT_EQUAL(ST_FAULT, S.ctl.fsm.state);
+    TEST_ASSERT_EQUAL(CAUSE_NO_HEIGHT, S.ctl.fsm.cause);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(200 + 4 + 17, S.fault_at_ms - t0);
 }
 
 /* ---------- R3.11 (a): each fault 10 times -> fault within 100 ms ---------- */
@@ -476,6 +505,7 @@ int main(void)
     RUN_TEST(test_R3_8_holds_simulated_ball);
     RUN_TEST(test_R3_8_three_heights_and_step);
     RUN_TEST(test_R3_6_filtered_height_lost_during_hold_control_continues);
+    RUN_TEST(test_R3_5_and_R3_11_receive_times_slightly_out_of_order_no_false_fault);
     RUN_TEST(test_R3_9_gains_robust_to_30pct_model_error_noise_and_drops);
     RUN_TEST(test_R3_9_dropped_frames_really_dropped);
     RUN_TEST(test_R3_11_m1_fault_10_times_fault_within_100ms);

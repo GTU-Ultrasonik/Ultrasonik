@@ -4,10 +4,11 @@
 
 **Stack:** C (hardware-free core) and C++ (ESP32 glue) with PlatformIO; Python for the HIL simulator and reports.
 
-**Status:** S-level requirements R3.1, R3.2 and R3.4–R3.11, R3.13 pass on Windows and Linux with the
-module's own stand-ins (native tests and HIL against a virtual board). **Not run yet:** R3.3 and every
-test on the real ESP32 board (board not delivered yet), all B and R tests (R3.12). Nothing in this
-folder has been flashed to a board.
+**Status:** all S-level requirements pass. R3.1–R3.11 and R3.13 pass on Windows and Linux with the
+module's own stand-ins (native tests and HIL against a virtual board). On the real ESP32 control board
+(HIL, 2026-11-28) every HIL scenario and **R3.3** pass: worst height → fan_cmd 2.08 ms over 10 min with
+Wi-Fi traffic, no height lost ([reports/2026-11-28_board](reports/2026-11-28_board/)).
+**Not run:** B and R tests (R3.12 needs the rig); the board HIL ran on Windows only.
 
 ## Interface
 - Inputs: height (serial, M2), fan_state (serial, M1), target_points (UDP, M4), game_out (serial, game board), command (UDP, M5).
@@ -63,28 +64,61 @@ python standins/hil/hil_sim.py --virtual ./vboard --scenario step --plot
 python standins/hil/live_plot.py reports/generated/hil_step_virtual_<time>.csv   # redraw a saved run
 ```
 
-Scenarios: `hold`; `step` (launch to 500 mm, down to 300 mm, measured 30 → 50 cm step; T3.8);
+Scenarios: `hold`; `step` (M4 stand-in holds 500 mm, moves to 300 mm, then the measured 30 → 50 cm step; T3.8);
 `targets` (M4 wave, clock offset, random network delay up to 150 ms; T3.7); `commands` (live changes
 and refusals while flying; T3.10); failures `camera_loss`, `bridged_only`, `m1_fault`, `estop`,
 `fan_state_lost` (failure at 10 s, cause cleared at 11 s, Reset/Start at 12 s; T3.2, T3.5, T3.6, T3.11).
 Every run starts the board with JSON Reset and Start commands, as M5 would. `--plot` needs matplotlib.
 
+### Control panel (demo)
+```
+python standins/hil/hil_sim.py --scenario manual --plot                    # real board
+python standins/hil/hil_sim.py --virtual ./vboard --scenario manual --plot # no board
+```
+Live plots on the left; on the right a panel that **stands in for the M5 operator and M4** (it is
+not the M5 dashboard): Reset / Start / Stop as JSON commands; the hold level as M4's `target_points`
+(slider, or Up/Down ±50 mm); failure switches for the simulated camera and M1 (camera off, bridged only,
+fan_state off, M1 fault, E-stop); the board's status (state, fault cause, target, R3.3 worst latency).
+Keys: Up/Down level, s Stop, g Start. Closing the window ends the run.
+
 ### HIL with the real board
-Same commands without `--virtual`. Copy `config/hil_config.example.json` to `config/hil_config.json`
-and set the ports and the board IP. Wiring (all 3.3 V, common ground):
-- board USB → computer: height link and flashing
-- USB–UART adapter TX → GPIO16 (RX2), RX ← GPIO17 (TX2), GND: M1 link (fan_cmd / fan_state)
+Wiring (all 3.3 V, common ground; on many DevKit boards the pins are printed D16, D17):
+- board USB → computer (directly, no hub): height link and flashing
+- USB–UART adapter TXD → GPIO16 (RX2), RXD → GPIO17 (TX2), GND → GND: M1 link (fan_cmd / fan_state)
 - second adapter on GPIO26/27: game-board link (firmware side not written yet)
 
-Do not connect the adapters' 3.3 V/5 V pins; the board is powered from its USB. Wi-Fi name and password:
-`src/firmware/wifi_secrets.h` (not committed), see `src/firmware/m3_config.h`.
+Do not connect the adapters' 3.3 V/5 V pins; the board is powered from its USB.
 
-Flash: `pio run -e esp32_simball -t upload` (simulated ball inside the board) or `pio run -e esp32 -t upload`.
+1. Wi-Fi (2.4 GHz only): create `src/firmware/wifi_secrets.h` (not committed) with
+   `#define M3_WIFI_SSID "name"` and `#define M3_WIFI_PASS "password"` (quotes required).
+   The computer must be on the same network, with the network profile set to Private and inbound
+   UDP 5010 allowed for Python in the firewall.
+2. Copy `config/hil_config.example.json` to `config/hil_config.json` and set `height_port` (board)
+   and `m1_port` (adapter). `board_ip: auto` takes the address from the board's status.
+3. First check, simulated ball inside the board:
+   ```
+   python -m platformio run -e esp32_simball -t upload --upload-port COM9
+   python standins/hil/board_console.py      # status once per second; type reset, start, set ..., stop
+   ```
+4. HIL: `python -m platformio run -e esp32 -t upload --upload-port COM9`, then
+   ```
+   python standins/hil/run_board_hil.py            # every scenario on the board (~5 min)
+   python standins/hil/run_board_hil.py --r33 600  # plus R3.3: 10 min with Wi-Fi traffic
+   ```
+   Every run restarts the board through its EN pin first, so it starts from power-up. Fault times are
+   measured on the M1 serial line (the board's fan_cmd loses its enable flag). The board's USB output is
+   saved, and a restart during a run is reported (`board_restarts`).
+
+Wi-Fi does not connect: `python -m platformio run -e esp32_wifidiag -t upload` prints the networks the
+board sees, the connection attempts and the disconnect reasons on its USB serial (115200).
 
 ## Network messages (UDP 5005, JSON; provisional field names)
 - in: `command` (M5) → checked, applied, one `ack` per command to the sender; `target_points` (M4) → target buffer
 - out: `status` at 30 Hz to the gateway (5010) and M4 (5006), broadcast by default
 - a repeated `request_id` is answered with the same ack and not applied twice
+- the `target_mm` parameter (hold target by command) is a test convenience added by M3; in the
+  documented flow the target comes from M4's `target_points` (hold and wave) or the game board. The
+  HIL scenarios and the panel use `target_points`.
 - JSON is parsed on core 0; only structs reach the control task (R3.3)
 - `status.diag`: `lat_max_us` (height received → fan_cmd written, worst case), `lat_over_5ms`,
   `heights_lost`, `net_bad` — the R3.3 measurement uses these on the real board
@@ -93,15 +127,15 @@ Flash: `pio run -e esp32_simball -t upload` (simulated ball inside the board) or
 | Req | Level | Tests | Issue | State |
 |---|---|---|---|---|
 | R3.1 PID | S | `test_pid` | #13 | pass (native) |
-| R3.2 states, reset | S | `test_fsm`, HIL failure scenarios | #14 | pass (native, virtual board) |
-| R3.3 height → fan_cmd ≤ 5 ms with Wi-Fi | S (board) | — | #15 | **not run**, needs the board; instrumentation in `status.diag` |
-| R3.4 fan_cmd every 10 ms | S | `test_ctrl` | #15 | pass (native); board timing not run |
-| R3.5, R3.6 timeout, raw fallback, bridged | S | `test_height_gate`, `test_ctrl`, HIL | #16 | pass (native, virtual board) |
-| R3.7, R3.10 targets, commands | S | `test_target_buffer`, `test_command`, `test_net`, HIL | #17 | pass (native, virtual board) |
-| R3.8, R3.9 hold, step, robustness | S | `test_ctrl`, HIL, `standins/tuning` | #18 | pass (native, virtual board) |
-| R3.11 faults, stuck ball | S | `test_ctrl`, `test_stuck`, HIL | #19 | pass (native, virtual board) |
+| R3.2 states, reset | S | `test_fsm`, HIL failure scenarios | #14 | pass (native, virtual and real board) |
+| R3.3 height → fan_cmd ≤ 5 ms with Wi-Fi | S (board) | `run_board_hil.py --r33 600` | #15 | pass on the board: 2.08 ms max, 0 lost, 10 min |
+| R3.4 fan_cmd every 10 ms | S | `test_ctrl`, board run | #15 | pass (native; board ≈ 120 /s) |
+| R3.5, R3.6 timeout, raw fallback, bridged | S | `test_height_gate`, `test_ctrl`, HIL | #16 | pass (native, virtual and real board) |
+| R3.7, R3.10 targets, commands | S | `test_target_buffer`, `test_command`, `test_net`, HIL | #17 | pass (native, virtual and real board) |
+| R3.8, R3.9 hold, step, robustness | S | `test_ctrl`, HIL, `standins/tuning` | #18 | pass (native, virtual and real board) |
+| R3.11 faults, stuck ball | S | `test_ctrl`, `test_stuck`, HIL | #19 | pass (native, virtual and real board) |
 | R3.12 real ball | R | — | #21 | not run (rig) |
-| R3.13 Windows and Linux | S | `tests/run_all.py`, CI | #20 | pass locally on both; board HIL not run |
+| R3.13 Windows and Linux | S | `tests/run_all.py`, CI | #20 | pass on both; board HIL run on Windows only |
 
 ## Control decisions
 - **Gains** kp 1.8, ki 0.8, kd 0.5 (`standins/tuning/tune_gains.c`): R3.9 worst case over 27 model
@@ -123,11 +157,16 @@ Flash: `pio run -e esp32_simball -t upload` (simulated ball inside the board) or
 - After a launch to 300 mm the ball rises to about 480 mm before settling (about 2 mm at 500 mm).
   First real flights: launch to a mid height (about 500 mm), keep targets within 400–600 mm, E-stop at
   hand; soften `launch_ramp_rpm_s` once M4's fitted hover speed is known (R3.12).
-- When the computer opens the board's USB port, the ESP32 may reset (DTR/RTS). It then starts in
-  Fault, as on any restart; Reset and Start bring it back.
+- The HIL tools open serial ports without toggling DTR/RTS, which on an ESP32 dev board would reset it.
+- **Brownout:** on the first board run the ESP32 restarted with "Brownout detector was triggered" when
+  Wi-Fi transmitted. Wi-Fi power is now 11 dBm (`M3_WIFI_TX_POWER`); use a direct USB port and a good
+  cable. On the rig the board gets its own 5 V branch (Section 3.2).
+- **Fixed after the first board run:** heights and fan_state reach the control task from two rx tasks,
+  so a message can be a few ms "newer" than the next call's time; plain unsigned differences then
+  looked like expired timeouts (false `fan_state_lost`). All elapsed times now go through
+  `m3_elapsed_ms()` (`src/core/m3_core/m3_time.h`); `test_R3_5_and_R3_11_receive_times_slightly_out_of_order_no_false_fault`.
 
 ## Next
-- Flash the board; HIL on the real board; R3.3: 10 min with Wi-Fi traffic, `lat_max_us` ≤ 5000, `heights_lost` = 0
 - Game-board link (Serial1): game_in at 30 Hz, game_out → `m3_command_game_out`; `fan_config`
 - HIL: repeated frame numbers, new M2 session, 10 bridged → only 5 used (native tests exist)
 - Adopt the frozen shared contract (issue #1) for payload layouts and JSON names

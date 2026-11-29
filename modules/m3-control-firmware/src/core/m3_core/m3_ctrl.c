@@ -1,4 +1,5 @@
 #include "m3_ctrl.h"
+#include "m3_time.h"
 
 #include <string.h>
 
@@ -40,7 +41,7 @@ m3_cond_t m3_ctrl_conditions(const m3_ctrl_t *c, uint32_t now)
 {
     m3_cond_t k;
     k.height_fresh = !m3_hgate_timed_out(&c->hgate, now);
-    k.fan_state_fresh = c->have_fs && (uint32_t)(now - c->fs_rx_ms) < M3_FAN_STATE_TIMEOUT_MS;
+    k.fan_state_fresh = c->have_fs && m3_elapsed_ms(now, c->fs_rx_ms) < M3_FAN_STATE_TIMEOUT_MS;
     k.m1_armed = c->have_fs && (c->fs.state == M1_ARMED || c->fs.state == M1_RUN);
     k.m1_fault = c->have_fs && c->fs.state == M1_FAULT;
     k.estop = c->have_fs && c->fs.state == M1_ESTOP;
@@ -97,7 +98,7 @@ bool m3_ctrl_on_height(m3_ctrl_t *c, uint32_t session, const ct_height_t *m, uin
             /* First Run step after the launch: the ramp starts at the ball, so the ball
              * rises to its target at the limited rate instead of shooting past it. */
             if (!c->have_ref) c->target_mm = g.h_mm;
-            float max_step = c->have_ref ? rate * (float)(uint32_t)(now - c->ref_ms) * 1e-3f : 0.0f;
+            float max_step = c->have_ref ? rate * (float)m3_elapsed_ms(now, c->ref_ms) * 1e-3f : 0.0f;
             float goal = t.target_mm, ref = c->target_mm;
             /* The ball is already past the ramp on its way to the target (it is still
              * rising from the launch): the ramp catches up with the ball instead of
@@ -118,7 +119,7 @@ bool m3_ctrl_on_height(m3_ctrl_t *c, uint32_t session, const ct_height_t *m, uin
         float n_pid = m3_pid_step(&c->pid, t.target_mm, g.h_mm, g.dt_s, c->cfg.hover_rpm, t.ff_rpm);
         if (o.launch_push) {
             float push = c->cfg.launch_rpm +
-                         c->cfg.launch_ramp_rpm_s * (float)(uint32_t)(now - c->fsm.launch_start_ms) * 1e-3f;
+                         c->cfg.launch_ramp_rpm_s * (float)m3_elapsed_ms(now, c->fsm.launch_start_ms) * 1e-3f;
             c->n_wanted = push < c->pid.cfg.n_max ? push : c->pid.cfg.n_max;
         } else {
             c->n_wanted = n_pid;
@@ -151,7 +152,7 @@ bool m3_ctrl_on_tick(m3_ctrl_t *c, uint32_t now, ct_fan_cmd_t *cmd, uint32_t *se
     m3_fsm_tick(&c->fsm, &k, now);
     sync_fsm(c);
     bool changed = c->fsm.state != before;
-    if (changed || !c->have_sent || (uint32_t)(now - c->last_send_ms) >= M3_FAN_CMD_PERIOD_MS) {
+    if (changed || !c->have_sent || m3_elapsed_ms(now, c->last_send_ms) >= M3_FAN_CMD_PERIOD_MS) {
         build_cmd(c, now, cmd, seq);
         return true;
     }
@@ -162,17 +163,17 @@ uint32_t m3_ctrl_next_wait_ms(const m3_ctrl_t *c, uint32_t now)
 {
     uint32_t wait = M3_FAN_CMD_PERIOD_MS;
     if (c->have_sent) {
-        uint32_t since = now - c->last_send_ms;
+        uint32_t since = m3_elapsed_ms(now, c->last_send_ms);
         wait = since >= M3_FAN_CMD_PERIOD_MS ? 0 : M3_FAN_CMD_PERIOD_MS - since;
     }
     /* wake exactly at the 200 ms height deadline and the 100 ms fan_state deadline */
     if (c->hgate.ever_real) {
-        uint32_t since = now - c->hgate.last_real_ms;
+        uint32_t since = m3_elapsed_ms(now, c->hgate.last_real_ms);
         uint32_t left = since >= M3_HG_TIMEOUT_MS ? 0 : M3_HG_TIMEOUT_MS - since;
         if (left < wait) wait = left;
     }
     if (c->have_fs) {
-        uint32_t since = now - c->fs_rx_ms;
+        uint32_t since = m3_elapsed_ms(now, c->fs_rx_ms);
         uint32_t left = since >= M3_FAN_STATE_TIMEOUT_MS ? 0 : M3_FAN_STATE_TIMEOUT_MS - since;
         if (left < wait) wait = left;
     }

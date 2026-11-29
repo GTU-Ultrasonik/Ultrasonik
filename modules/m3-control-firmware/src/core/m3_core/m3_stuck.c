@@ -1,4 +1,5 @@
 #include "m3_stuck.h"
+#include "m3_time.h"
 
 void m3_stuck_init(m3_stuck_t *s)
 {
@@ -25,6 +26,6 @@ bool m3_stuck_update(m3_stuck_t *s, bool running, float target_mm, float ball_mm
         s->warning = false;
         return false;
     }
-    if ((uint32_t)(now - s->start_ms) >= M3_STUCK_WINDOW_MS) s->warning = true;
+    if (m3_elapsed_ms(now, s->start_ms) >= M3_STUCK_WINDOW_MS) s->warning = true;
     return s->warning;
 }

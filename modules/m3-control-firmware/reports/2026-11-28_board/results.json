@@ -1,0 +1,720 @@
+{
+  "hold_bad_data": {
+    "scenario": "hold",
+    "duration_s": 35.0,
+    "final_state": "Run",
+    "pass": true,
+    "checks": [
+      "mean_err_mm=2.43 <= 30: PASS",
+      "p2p_mm=17.15 <= 50: PASS"
+    ],
+    "mean_err_mm": 2.43,
+    "p2p_mm": 17.15,
+    "overshoot_mm": null,
+    "settle_s": null,
+    "target_err_max_mm": null,
+    "off_after_loss_ms": null,
+    "fault_after_ms": null,
+    "fault_cause": null,
+    "in_fault_until_reset": null,
+    "restarted_at_s": null,
+    "fan_cmds": 4200,
+    "crc_errors": 0,
+    "board_restarts": 0,
+    "status_msgs": 934,
+    "bad_json": 0,
+    "targets_sent": 0,
+    "net_load_sent": 0,
+    "udp_send_dropped": 0,
+    "net_delay_ms": {
+      "p50": 9.9,
+      "p99": 42.9,
+      "max": 69.9,
+      "n": 934
+    },
+    "board_diag": {
+      "commands": 2,
+      "targets": 0,
+      "targets_refused": 0,
+      "heights_used": 1988,
+      "lat_max_us": 1217,
+      "lat_over_5ms": 0,
+      "heights_lost": 0,
+      "net_bad": 0
+    },
+    "acks": [
+      {
+        "cmd": "reset",
+        "param": null,
+        "ok": true,
+        "reason": "pending_m1_armed",
+        "applied": null
+      },
+      {
+        "cmd": "start",
+        "param": null,
+        "ok": true,
+        "reason": "ok",
+        "applied": null
+      }
+    ]
+  },
+  "step": {
+    "scenario": "step",
+    "duration_s": 30.0,
+    "final_state": "Run",
+    "pass": true,
+    "checks": [
+      "overshoot_mm=40.6 < 50: PASS",
+      "settle_s=3.44 <= 4: PASS",
+      "mean_err_mm=2.15 <= 20: PASS",
+      "p2p_mm=14.26 <= 30: PASS"
+    ],
+    "mean_err_mm": 2.15,
+    "p2p_mm": 14.26,
+    "overshoot_mm": 40.6,
+    "settle_s": 3.44,
+    "target_err_max_mm": null,
+    "off_after_loss_ms": null,
+    "fault_after_ms": null,
+    "fault_cause": null,
+    "in_fault_until_reset": null,
+    "restarted_at_s": null,
+    "fan_cmds": 3600,
+    "crc_errors": 0,
+    "board_restarts": 0,
+    "status_msgs": 819,
+    "bad_json": 0,
+    "targets_sent": 0,
+    "net_load_sent": 0,
+    "udp_send_dropped": 0,
+    "net_delay_ms": {
+      "p50": 6.5,
+      "p99": 48.3,
+      "max": 99.7,
+      "n": 819
+    },
+    "board_diag": {
+      "commands": 5,
+      "targets": 0,
+      "targets_refused": 0,
+      "heights_used": 1798,
+      "lat_max_us": 1077,
+      "lat_over_5ms": 0,
+      "heights_lost": 0,
+      "net_bad": 0
+    },
+    "acks": [
+      {
+        "cmd": "set",
+        "param": "target_mm",
+        "ok": true,
+        "reason": "ok",
+        "applied": 500.0
+      },
+      {
+        "cmd": "reset",
+        "param": null,
+        "ok": true,
+        "reason": "pending_m1_armed",
+        "applied": null
+      },
+      {
+        "cmd": "start",
+        "param": null,
+        "ok": true,
+        "reason": "ok",
+        "applied": null
+      },
+      {
+        "cmd": "set",
+        "param": "target_mm",
+        "ok": true,
+        "reason": "ok",
+        "applied": 300.0
+      },
+      {
+        "cmd": "set",
+        "param": "target_mm",
+        "ok": true,
+        "reason": "ok",
+        "applied": 500.0
+      }
+    ]
+  },
+  "targets": {
+    "scenario": "targets",
+    "duration_s": 40.0,
+    "final_state": "Run",
+    "pass": true,
+    "checks": [
+      "target_err_max_mm=4.12 <= 5: PASS"
+    ],
+    "mean_err_mm": 50.94,
+    "p2p_mm": 245.55,
+    "overshoot_mm": null,
+    "settle_s": null,
+    "target_err_max_mm": 4.12,
+    "off_after_loss_ms": null,
+    "fault_after_ms": null,
+    "fault_cause": null,
+    "in_fault_until_reset": null,
+    "restarted_at_s": null,
+    "fan_cmds": 4801,
+    "crc_errors": 0,
+    "board_restarts": 0,
+    "status_msgs": 1058,
+    "bad_json": 0,
+    "targets_sent": 901,
+    "net_load_sent": 0,
+    "udp_send_dropped": 0,
+    "net_delay_ms": {
+      "p50": 6.5,
+      "p99": 30.0,
+      "max": 78.4,
+      "n": 1058
+    },
+    "board_diag": {
+      "commands": 2,
+      "targets": 896,
+      "targets_refused": 44,
+      "heights_used": 2395,
+      "lat_max_us": 1753,
+      "lat_over_5ms": 0,
+      "heights_lost": 0,
+      "net_bad": 0
+    },
+    "acks": [
+      {
+        "cmd": "reset",
+        "param": null,
+        "ok": true,
+        "reason": "pending_m1_armed",
+        "applied": null
+      },
+      {
+        "cmd": "start",
+        "param": null,
+        "ok": true,
+        "reason": "ok",
+        "applied": null
+      }
+    ]
+  },
+  "commands": {
+    "scenario": "commands",
+    "duration_s": 18.0,
+    "final_state": "Run",
+    "pass": true,
+    "checks": [
+      "ack reasons ['ok', 'read_only', 'out_of_range', 'wrong_state']: PASS"
+    ],
+    "mean_err_mm": 0.15,
+    "p2p_mm": 0.78,
+    "overshoot_mm": null,
+    "settle_s": null,
+    "target_err_max_mm": null,
+    "off_after_loss_ms": null,
+    "fault_after_ms": null,
+    "fault_cause": null,
+    "in_fault_until_reset": null,
+    "restarted_at_s": null,
+    "fan_cmds": 2160,
+    "crc_errors": 0,
+    "board_restarts": 0,
+    "status_msgs": 488,
+    "bad_json": 0,
+    "targets_sent": 0,
+    "net_load_sent": 0,
+    "udp_send_dropped": 0,
+    "net_delay_ms": {
+      "p50": 6.0,
+      "p99": 21.3,
+      "max": 36.5,
+      "n": 488
+    },
+    "board_diag": {
+      "commands": 6,
+      "targets": 0,
+      "targets_refused": 0,
+      "heights_used": 1075,
+      "lat_max_us": 1109,
+      "lat_over_5ms": 0,
+      "heights_lost": 0,
+      "net_bad": 0
+    },
+    "acks": [
+      {
+        "cmd": "reset",
+        "param": null,
+        "ok": true,
+        "reason": "pending_m1_armed",
+        "applied": null
+      },
+      {
+        "cmd": "start",
+        "param": null,
+        "ok": true,
+        "reason": "ok",
+        "applied": null
+      },
+      {
+        "cmd": "set",
+        "param": "kp",
+        "ok": true,
+        "reason": "ok",
+        "applied": 1.2
+      },
+      {
+        "cmd": "set",
+        "param": "abs_max_rpm",
+        "ok": false,
+        "reason": "read_only",
+        "applied": 6000.0
+      },
+      {
+        "cmd": "set",
+        "param": "kp",
+        "ok": false,
+        "reason": "out_of_range",
+        "applied": 1.2
+      },
+      {
+        "cmd": "mode",
+        "param": null,
+        "ok": false,
+        "reason": "wrong_state",
+        "applied": null
+      }
+    ]
+  },
+  "camera_loss": {
+    "scenario": "camera_loss",
+    "duration_s": 16.0,
+    "final_state": "Run",
+    "pass": true,
+    "checks": [
+      "off_after_loss_ms=191.8 <= 200: PASS",
+      "in_fault_until_reset=True == True: PASS"
+    ],
+    "mean_err_mm": null,
+    "p2p_mm": null,
+    "overshoot_mm": null,
+    "settle_s": null,
+    "target_err_max_mm": null,
+    "off_after_loss_ms": 191.8,
+    "fault_after_ms": 217.7,
+    "fault_cause": "no_height",
+    "in_fault_until_reset": true,
+    "restarted_at_s": 12.325,
+    "fan_cmds": 1902,
+    "crc_errors": 0,
+    "board_restarts": 0,
+    "status_msgs": 434,
+    "bad_json": 0,
+    "targets_sent": 0,
+    "net_load_sent": 0,
+    "udp_send_dropped": 0,
+    "net_delay_ms": {
+      "p50": 5.9,
+      "p99": 24.0,
+      "max": 32.5,
+      "n": 434
+    },
+    "board_diag": {
+      "commands": 4,
+      "targets": 0,
+      "targets_refused": 0,
+      "heights_used": 897,
+      "lat_max_us": 1730,
+      "lat_over_5ms": 0,
+      "heights_lost": 0,
+      "net_bad": 0
+    },
+    "acks": [
+      {
+        "cmd": "reset",
+        "param": null,
+        "ok": true,
+        "reason": "pending_m1_armed",
+        "applied": null
+      },
+      {
+        "cmd": "start",
+        "param": null,
+        "ok": true,
+        "reason": "ok",
+        "applied": null
+      },
+      {
+        "cmd": "reset",
+        "param": null,
+        "ok": true,
+        "reason": "pending_m1_armed",
+        "applied": null
+      },
+      {
+        "cmd": "start",
+        "param": null,
+        "ok": true,
+        "reason": "ok",
+        "applied": null
+      }
+    ]
+  },
+  "bridged_only": {
+    "scenario": "bridged_only",
+    "duration_s": 16.0,
+    "final_state": "Run",
+    "pass": true,
+    "checks": [
+      "off_after_loss_ms=191.0 <= 200: PASS",
+      "in_fault_until_reset=True == True: PASS"
+    ],
+    "mean_err_mm": null,
+    "p2p_mm": null,
+    "overshoot_mm": null,
+    "settle_s": null,
+    "target_err_max_mm": null,
+    "off_after_loss_ms": 191.0,
+    "fault_after_ms": 226.6,
+    "fault_cause": "no_height",
+    "in_fault_until_reset": true,
+    "restarted_at_s": 12.322,
+    "fan_cmds": 1925,
+    "crc_errors": 0,
+    "board_restarts": 0,
+    "status_msgs": 432,
+    "bad_json": 0,
+    "targets_sent": 0,
+    "net_load_sent": 0,
+    "udp_send_dropped": 0,
+    "net_delay_ms": {
+      "p50": 6.1,
+      "p99": 30.6,
+      "max": 39.5,
+      "n": 432
+    },
+    "board_diag": {
+      "commands": 4,
+      "targets": 0,
+      "targets_refused": 0,
+      "heights_used": 956,
+      "lat_max_us": 824,
+      "lat_over_5ms": 0,
+      "heights_lost": 0,
+      "net_bad": 0
+    },
+    "acks": [
+      {
+        "cmd": "reset",
+        "param": null,
+        "ok": true,
+        "reason": "pending_m1_armed",
+        "applied": null
+      },
+      {
+        "cmd": "start",
+        "param": null,
+        "ok": true,
+        "reason": "ok",
+        "applied": null
+      },
+      {
+        "cmd": "reset",
+        "param": null,
+        "ok": true,
+        "reason": "pending_m1_armed",
+        "applied": null
+      },
+      {
+        "cmd": "start",
+        "param": null,
+        "ok": true,
+        "reason": "ok",
+        "applied": null
+      }
+    ]
+  },
+  "m1_fault": {
+    "scenario": "m1_fault",
+    "duration_s": 16.0,
+    "final_state": "Run",
+    "pass": true,
+    "checks": [
+      "off_after_loss_ms=8.5 <= 100: PASS",
+      "in_fault_until_reset=True == True: PASS"
+    ],
+    "mean_err_mm": null,
+    "p2p_mm": null,
+    "overshoot_mm": null,
+    "settle_s": null,
+    "target_err_max_mm": null,
+    "off_after_loss_ms": 8.5,
+    "fault_after_ms": 24.3,
+    "fault_cause": "m1_fault",
+    "in_fault_until_reset": true,
+    "restarted_at_s": 12.313,
+    "fan_cmds": 1922,
+    "crc_errors": 0,
+    "board_restarts": 0,
+    "status_msgs": 409,
+    "bad_json": 0,
+    "targets_sent": 0,
+    "net_load_sent": 0,
+    "udp_send_dropped": 0,
+    "net_delay_ms": {
+      "p50": 6.6,
+      "p99": 42.4,
+      "max": 48.4,
+      "n": 409
+    },
+    "board_diag": {
+      "commands": 4,
+      "targets": 0,
+      "targets_refused": 0,
+      "heights_used": 956,
+      "lat_max_us": 1080,
+      "lat_over_5ms": 0,
+      "heights_lost": 0,
+      "net_bad": 0
+    },
+    "acks": [
+      {
+        "cmd": "reset",
+        "param": null,
+        "ok": true,
+        "reason": "pending_m1_armed",
+        "applied": null
+      },
+      {
+        "cmd": "start",
+        "param": null,
+        "ok": true,
+        "reason": "ok",
+        "applied": null
+      },
+      {
+        "cmd": "reset",
+        "param": null,
+        "ok": true,
+        "reason": "pending_m1_armed",
+        "applied": null
+      },
+      {
+        "cmd": "start",
+        "param": null,
+        "ok": true,
+        "reason": "ok",
+        "applied": null
+      }
+    ]
+  },
+  "estop": {
+    "scenario": "estop",
+    "duration_s": 16.0,
+    "final_state": "Run",
+    "pass": true,
+    "checks": [
+      "off_after_loss_ms=10.0 <= 100: PASS",
+      "in_fault_until_reset=True == True: PASS"
+    ],
+    "mean_err_mm": null,
+    "p2p_mm": null,
+    "overshoot_mm": null,
+    "settle_s": null,
+    "target_err_max_mm": null,
+    "off_after_loss_ms": 10.0,
+    "fault_after_ms": 38.4,
+    "fault_cause": "estop",
+    "in_fault_until_reset": true,
+    "restarted_at_s": 12.343,
+    "fan_cmds": 1923,
+    "crc_errors": 0,
+    "board_restarts": 0,
+    "status_msgs": 434,
+    "bad_json": 0,
+    "targets_sent": 0,
+    "net_load_sent": 0,
+    "udp_send_dropped": 0,
+    "net_delay_ms": {
+      "p50": 6.4,
+      "p99": 36.9,
+      "max": 54.5,
+      "n": 434
+    },
+    "board_diag": {
+      "commands": 4,
+      "targets": 0,
+      "targets_refused": 0,
+      "heights_used": 957,
+      "lat_max_us": 827,
+      "lat_over_5ms": 0,
+      "heights_lost": 0,
+      "net_bad": 0
+    },
+    "acks": [
+      {
+        "cmd": "reset",
+        "param": null,
+        "ok": true,
+        "reason": "pending_m1_armed",
+        "applied": null
+      },
+      {
+        "cmd": "start",
+        "param": null,
+        "ok": true,
+        "reason": "ok",
+        "applied": null
+      },
+      {
+        "cmd": "reset",
+        "param": null,
+        "ok": true,
+        "reason": "pending_m1_armed",
+        "applied": null
+      },
+      {
+        "cmd": "start",
+        "param": null,
+        "ok": true,
+        "reason": "ok",
+        "applied": null
+      }
+    ]
+  },
+  "fan_state_lost": {
+    "scenario": "fan_state_lost",
+    "duration_s": 16.0,
+    "final_state": "Run",
+    "pass": true,
+    "checks": [
+      "off_after_loss_ms=100.1 <= 110: PASS",
+      "in_fault_until_reset=True == True: PASS"
+    ],
+    "mean_err_mm": null,
+    "p2p_mm": null,
+    "overshoot_mm": null,
+    "settle_s": null,
+    "target_err_max_mm": null,
+    "off_after_loss_ms": 100.1,
+    "fault_after_ms": 115.5,
+    "fault_cause": "fan_state_lost",
+    "in_fault_until_reset": true,
+    "restarted_at_s": 12.324,
+    "fan_cmds": 1922,
+    "crc_errors": 0,
+    "board_restarts": 0,
+    "status_msgs": 440,
+    "bad_json": 0,
+    "targets_sent": 0,
+    "net_load_sent": 0,
+    "udp_send_dropped": 0,
+    "net_delay_ms": {
+      "p50": 6.8,
+      "p99": 26.7,
+      "max": 29.4,
+      "n": 440
+    },
+    "board_diag": {
+      "commands": 4,
+      "targets": 0,
+      "targets_refused": 0,
+      "heights_used": 956,
+      "lat_max_us": 1103,
+      "lat_over_5ms": 0,
+      "heights_lost": 0,
+      "net_bad": 0
+    },
+    "acks": [
+      {
+        "cmd": "reset",
+        "param": null,
+        "ok": true,
+        "reason": "pending_m1_armed",
+        "applied": null
+      },
+      {
+        "cmd": "start",
+        "param": null,
+        "ok": true,
+        "reason": "ok",
+        "applied": null
+      },
+      {
+        "cmd": "reset",
+        "param": null,
+        "ok": true,
+        "reason": "pending_m1_armed",
+        "applied": null
+      },
+      {
+        "cmd": "start",
+        "param": null,
+        "ok": true,
+        "reason": "ok",
+        "applied": null
+      }
+    ]
+  },
+  "r33_latency": {
+    "scenario": "targets",
+    "duration_s": 600.0,
+    "final_state": "Run",
+    "pass": true,
+    "checks": [
+      "lat_max_us=2075 lat_over_5ms=0 heights_lost=0 heights_used=35997: PASS"
+    ],
+    "mean_err_mm": 51.01,
+    "p2p_mm": 246.71,
+    "overshoot_mm": null,
+    "settle_s": null,
+    "target_err_max_mm": 28.49,
+    "off_after_loss_ms": null,
+    "fault_after_ms": null,
+    "fault_cause": null,
+    "in_fault_until_reset": null,
+    "restarted_at_s": null,
+    "fan_cmds": 72072,
+    "crc_errors": 0,
+    "board_restarts": 0,
+    "status_msgs": 15943,
+    "bad_json": 0,
+    "targets_sent": 17701,
+    "net_load_sent": 56545,
+    "udp_send_dropped": 0,
+    "net_delay_ms": {
+      "p50": 11.4,
+      "p99": 40.8,
+      "max": 116.2,
+      "n": 15943
+    },
+    "board_diag": {
+      "commands": 2,
+      "targets": 17592,
+      "targets_refused": 995,
+      "heights_used": 35997,
+      "lat_max_us": 2075,
+      "lat_over_5ms": 0,
+      "heights_lost": 0,
+      "net_bad": 0
+    },
+    "acks": [
+      {
+        "cmd": "reset",
+        "param": null,
+        "ok": true,
+        "reason": "pending_m1_armed",
+        "applied": null
+      },
+      {
+        "cmd": "start",
+        "param": null,
+        "ok": true,
+        "reason": "ok",
+        "applied": null
+      }
+    ]
+  }
+}

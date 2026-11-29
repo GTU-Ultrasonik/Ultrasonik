@@ -20,6 +20,17 @@
 #define M3_WIFI_PASS ""
 #endif
 
+/* Wi-Fi transmit power in 0.25 dBm steps (WiFi.setTxPower). The full 19.5 dBm draws current
+ * peaks that browned out a board on a weak USB port in the first HIL run; the board sits
+ * next to the computer or the router, so 11 dBm is plenty. */
+#ifndef M3_WIFI_TX_POWER
+#define M3_WIFI_TX_POWER WIFI_POWER_11dBm
+#endif
+
+#ifndef M3_WIFI_RETRY_MS
+#define M3_WIFI_RETRY_MS 15000 /* not connected this long: WiFi.begin again */
+#endif
+
 #ifndef M3_UDP_PORT
 #define M3_UDP_PORT 5005 /* control board: command, target_points in */
 #endif

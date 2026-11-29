@@ -1,4 +1,5 @@
 #include "m3_height_gate.h"
+#include "m3_time.h"
 
 #include <string.h>
 
@@ -59,5 +60,5 @@ m3_hg_out_t m3_hgate_on_height(m3_hgate_t *g, uint32_t session, const ct_height_
 bool m3_hgate_timed_out(const m3_hgate_t *g, uint32_t now_ms)
 {
     if (!g->ever_real) return true;
-    return (uint32_t)(now_ms - g->last_real_ms) >= M3_HG_TIMEOUT_MS;
+    return m3_elapsed_ms(now_ms, g->last_real_ms) >= M3_HG_TIMEOUT_MS;
 }
