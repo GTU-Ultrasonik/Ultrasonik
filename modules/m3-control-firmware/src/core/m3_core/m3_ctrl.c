@@ -82,9 +82,12 @@ bool m3_ctrl_on_height(m3_ctrl_t *c, uint32_t session, const ct_height_t *m, uin
                        ct_fan_cmd_t *cmd, uint32_t *seq)
 {
     m3_hg_out_t g = m3_hgate_on_height(&c->hgate, session, m, now);
-    if (!g.accepted) return false; /* repeated / old frame: no control step */
+    if (!g.accepted) return false;
 
-    if (g.src != HG_SRC_NONE) c->h_used_mm = g.h_mm;
+    c->game_height_valid = (g.src != HG_SRC_NONE);
+
+    if (g.src != HG_SRC_NONE)
+        c->h_used_mm = g.h_mm;
 
     m3_cond_t k = m3_ctrl_conditions(c, now);
     m3_fsm_tick(&c->fsm, &k, now);

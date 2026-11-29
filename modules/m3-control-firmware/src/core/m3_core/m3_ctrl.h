@@ -66,6 +66,7 @@ typedef struct {
     ct_fan_state_t fs;
 
     float h_used_mm;
+    bool game_height_valid;
     float n_wanted;     /* last wanted bottom speed (rpm) */
     uint8_t top_level;
 

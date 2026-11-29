@@ -159,3 +159,183 @@ def test_R3_13_control_panel_actions_drive_the_board(vboard):
     assert at(16.5)[1] == "Fault" and at(16.5)[2] == "no_height"
     assert r.final_state == "Run" and seen[-1][0] < 24.5  # flying again; "quit" ended the run
     assert not [a for a in r.acks if a.get("param") == "target_mm"]
+
+def test_game_board_binary_integration(vboard):
+    import io
+    import struct
+
+    ct = hil_sim.ct
+    records = bytearray()
+
+    def send(kind, now, data=b""):
+        records.extend(
+            struct.pack("<BIH", kind, now, len(data))
+        )
+        records.extend(data)
+
+    def command(now, request_id, cmd, **extra):
+        msg = {
+            "type": "command",
+            "src": "m5",
+            "session": 1,
+            "t": now,
+            "request_id": request_id,
+            "cmd": cmd,
+            **extra
+        }
+
+        send(2, now, json.dumps(msg).encode())
+
+    def height(now, seq, mm):
+        payload = ct.pack(
+            ct.HEIGHT,
+            mm, mm, 0,
+            ct.HFLAG_RAW_VALID | ct.HFLAG_FILT_VALID,
+            seq,
+            now * 1000,
+            600
+        )
+
+        send(
+            0, now,
+            ct.encode_frame(ct.HEIGHT, 2, seq, payload)
+        )
+
+    # 1. Initial snapshot: no valid height.
+    send(5, 0)
+
+    # 2. Simulated M2 and M1 inputs.
+    height(1, 1, 520)
+
+    fan_payload = ct.pack(
+        ct.FAN_STATE,
+        0, 0, 0,
+        ct.M1_ARMED, 0, 0
+    )
+
+    send(
+        1, 2,
+        ct.encode_frame(
+            ct.FAN_STATE, 3, 1, fan_payload
+        )
+    )
+
+    # 3. Start game mode through normal commands.
+    command(3, 1, "mode", mode="game")
+    command(4, 2, "reset")
+    send(3, 5)
+
+    command(6, 3, "start")
+    height(20, 2, 520)
+
+    # Read game_in while running.
+    send(5, 20)
+
+    # 4. Build a game_out collision message.
+    payload = ct.pack(
+        ct.GAME_OUT,
+        7, 1, 2, 55
+    )
+
+    good_frame = ct.encode_frame(
+        ct.GAME_OUT, 9, 1, payload
+    )
+
+    # Corrupt the CRC.
+    bad_frame = bytearray(good_frame)
+    bad_frame[-1] ^= 0x01
+
+    send(4, 21, bad_frame)
+    send(5, 21)
+
+    # 5. Send the valid collision.
+    send(4, 22, good_frame)
+    send(5, 22)
+
+    # Control tick: observe fan command and status.
+    send(3, 40)
+
+    result = subprocess.run(
+        [str(vboard)],
+        input=bytes(records),
+        capture_output=True,
+        timeout=10
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    stream = io.BytesIO(result.stdout)
+
+    def read_exact(n):
+        data = stream.read(n)
+        assert len(data) == n
+        return data
+
+    def read_block():
+        length, = struct.unpack("<H", read_exact(2))
+        return read_exact(length)
+
+    def read_game():
+        frames = ct.Decoder().feed(read_block())
+
+        assert len(frames) == 1
+        assert frames[0].type == ct.GAME_IN
+
+        return ct.unpack(
+            ct.GAME_IN,
+            frames[0].payload
+        )
+
+    def read_tick():
+        fan_frames = ct.Decoder().feed(read_block())
+        state, stuck = struct.unpack("BB", read_exact(2))
+
+        messages = [
+            json.loads(line)
+            for line in read_block().splitlines()
+        ]
+
+        return fan_frames, state, messages
+
+    # 6. Verify outputs.
+    initial = read_game()
+
+    assert initial[0] == -32768
+    assert initial[3] == 0
+
+    read_tick()
+
+    running = read_game()
+
+    assert running[0] == 520
+    assert running[3] == 1
+
+    after_bad_crc = read_game()
+
+    assert after_bad_crc[3] == 1
+
+    after_hit = read_game()
+
+    assert after_hit[3] == 0
+
+    fan_frames, state, messages = read_tick()
+
+    status = next(
+        m for m in messages
+        if m["type"] == "status"
+    )
+
+    assert status["state"] == "idle"
+    assert status["game_score"] == 55
+
+    assert fan_frames
+
+    rpm, top, flags = ct.unpack(
+        ct.FAN_CMD,
+        fan_frames[-1].payload
+    )
+
+    assert rpm == 0
+    assert not (flags & ct.FCMD_ENABLE)
+
+    assert stream.read() == b""
