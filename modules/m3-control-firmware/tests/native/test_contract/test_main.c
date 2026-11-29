@@ -11,7 +11,8 @@ void tearDown(void) {}
 static size_t from_hex(const char *hex, uint8_t *out)
 {
     size_t n = strlen(hex) / 2;
-    for (size_t i = 0; i < n; i++) {
+    for (size_t i = 0; i < n; i++)
+    {
         char b[3] = {hex[2 * i], hex[2 * i + 1], 0};
         out[i] = (uint8_t)strtoul(b, NULL, 16);
     }
@@ -73,7 +74,8 @@ void test_decoder_roundtrip_with_garbage_and_resync(void)
     ct_frame_t f;
     int got = 0;
     for (size_t i = 0; i < 4 + n; i++)
-        if (ct_decoder_feed(&d, stream[i], &f)) got++;
+        if (ct_decoder_feed(&d, stream[i], &f))
+            got++;
     TEST_ASSERT_EQUAL(1, got);
     TEST_ASSERT_EQUAL_UINT32(42, f.seq);
     TEST_ASSERT_EQUAL_UINT8(CT_FAN_CMD, f.type);
@@ -88,13 +90,15 @@ void test_corrupted_frames_rejected_and_counted(void)
     ct_frame_t f;
     srand(1);
     int accepted = 0;
-    for (int k = 0; k < 1000; k++) {
+    for (int k = 0; k < 1000; k++)
+    {
         uint8_t bad[CT_MAX_FRAME];
         memcpy(bad, frame, n);
         size_t pos = 4 + (size_t)rand() % (n - 4); /* corrupt after the length byte */
         bad[pos] ^= (uint8_t)(1u << (rand() % 8));
         for (size_t i = 0; i < n; i++)
-            if (ct_decoder_feed(&d, bad[i], &f)) accepted++;
+            if (ct_decoder_feed(&d, bad[i], &f))
+                accepted++;
     }
     TEST_ASSERT_EQUAL(0, accepted);
     TEST_ASSERT_EQUAL_UINT32(1000, d.crc_errors);
@@ -110,7 +114,63 @@ void test_sequence_tracking(void)
     TEST_ASSERT_EQUAL(CT_SEQ_NEW_SESSION, ct_seq_accept(&t, 6, 0));
     TEST_ASSERT_EQUAL(CT_SEQ_NEW, ct_seq_accept(&t, 6, 1));
 }
+void test_vector_fan_config(void)
+{
+    ct_fan_config_t m = {
+        1234,
+        567,
+        2500,
+        800};
 
+    uint8_t p[CT_MAX_PAYLOAD];
+
+    uint8_t n = ct_pack_fan_config(p, &m);
+
+    TEST_ASSERT_EQUAL_UINT8(8, n);
+
+    assert_vector(
+        "a55a11084433221107000000d2043702c40920032fc6",
+        CT_FAN_CONFIG,
+        0x11223344u,
+        7,
+        p,
+        n);
+
+    ct_fan_config_t back;
+
+    TEST_ASSERT_TRUE(
+        ct_unpack_fan_config(p, n, &back));
+
+    TEST_ASSERT_EQUAL_UINT16(1234, back.kp_x1000);
+    TEST_ASSERT_EQUAL_UINT16(567, back.ki_x1000);
+    TEST_ASSERT_EQUAL_UINT16(2500, back.rate_rpm_s);
+    TEST_ASSERT_EQUAL_UINT16(800, back.power_limit_pm);
+}
+
+void test_fan_config_wrong_length_rejected(void)
+{
+    uint8_t payload[CT_MAX_PAYLOAD] = {0};
+
+    ct_fan_config_t out = {
+        1234, 567, 2500, 800};
+
+    for (unsigned len = 0; len <= 255; len++)
+    {
+        if (len == CT_FAN_CONFIG_LEN)
+            continue;
+
+        TEST_ASSERT_FALSE(
+            ct_unpack_fan_config(
+                payload,
+                (uint8_t)len,
+                &out));
+
+        TEST_ASSERT_EQUAL_UINT16(1234, out.kp_x1000);
+        TEST_ASSERT_EQUAL_UINT16(567, out.ki_x1000);
+        TEST_ASSERT_EQUAL_UINT16(2500, out.rate_rpm_s);
+        TEST_ASSERT_EQUAL_UINT16(800, out.power_limit_pm);
+    }
+}
 int main(void)
 {
     UNITY_BEGIN();
@@ -121,5 +181,7 @@ int main(void)
     RUN_TEST(test_decoder_roundtrip_with_garbage_and_resync);
     RUN_TEST(test_corrupted_frames_rejected_and_counted);
     RUN_TEST(test_sequence_tracking);
+    RUN_TEST(test_vector_fan_config);
+    RUN_TEST(test_fan_config_wrong_length_rejected);
     return UNITY_END();
 }

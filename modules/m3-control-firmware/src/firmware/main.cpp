@@ -111,6 +111,30 @@ namespace
         g_last_rpm = cmd.bottom_rpm;
         g_last_flags = cmd.flags;
     }
+void try_send_fan_config(uint32_t now)
+{
+    uint8_t frame[CT_MAX_FRAME];
+
+    size_t len = m3_ctrl_build_fan_config_frame(
+        &g_ctrl,
+        now,
+        g_last_flags,
+        frame
+    );
+
+    if (len == 0)
+        return;
+
+    if (Serial2.availableForWrite() < (int)len)
+        return;
+
+    if (Serial2.write(frame, len) == len)
+    {
+        g_ctrl.out_seq++;
+
+        m3_ctrl_fan_config_sent(&g_ctrl);
+    }
+}
     bool send_game_in(uint32_t now, uint32_t seq)
     {
         ct_game_in_t msg;
@@ -224,6 +248,9 @@ namespace
 
             if (m3_ctrl_on_tick(&g_ctrl, now, &cmd, &seq))
                 send_fan_cmd(cmd, seq);
+
+            try_send_fan_config(now);
+
             GameIn game;
 
             if (xSemaphoreTake(g_game_overflow, 0) == pdTRUE)

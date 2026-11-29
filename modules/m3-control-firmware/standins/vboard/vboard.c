@@ -17,6 +17,7 @@
  *     kind 4: bytes arriving on Serial1 (game_out from M5)
  *     kind 5: request a game_in snapshot, len 0
  *             -> u16 frame length, followed by encoded frame bytes
+ *     kind 6: stage fan_config payload (test-only policy)
  * Board -> simulator, after every kind 3:
  *   u16 len, bytes written to Serial2 (fan_cmd frames)
  *   u8 fsm state, u8 stuck
@@ -48,6 +49,7 @@ static size_t g_out_len;
 static char g_udp[UDP_CAP];
 static size_t g_udp_len;
 static uint32_t g_heights_used, g_net_bad;
+static uint8_t g_last_fan_flags;
 
 static int read_exact(void *buf, size_t n) { return fread(buf, 1, n, stdin) == n; }
 
@@ -58,6 +60,27 @@ static void send_fan_cmd(const ct_fan_cmd_t *cmd, uint32_t seq)
     if (g_out_len + CT_MAX_FRAME > OUT_CAP)
         return; /* a real UART would drop too */
     g_out_len += ct_encode_frame(g_out + g_out_len, CT_FAN_CMD, g_ctrl.session, seq, payload, n);
+
+    g_last_fan_flags = cmd->flags;
+}
+static void try_send_fan_config(uint32_t now)
+{
+    if (g_out_len + CT_MAX_FRAME > OUT_CAP)
+        return;
+
+    size_t len = m3_ctrl_build_fan_config_frame(
+        &g_ctrl,
+        now,
+        g_last_fan_flags,
+        g_out + g_out_len);
+
+    if (len == 0)
+        return;
+
+    g_out_len += len;
+    g_ctrl.out_seq++;
+
+    m3_ctrl_fan_config_sent(&g_ctrl);
 }
 
 static void send_udp(const char *s, size_t n)
@@ -178,6 +201,7 @@ int main(int argc, char **argv)
             uint32_t seq;
             if (m3_ctrl_on_tick(&g_ctrl, now, &cmd, &seq))
                 send_fan_cmd(&cmd, seq);
+            try_send_fan_config(now);
             if ((int32_t)(now - next_status) >= 0)
             {
                 next_status = now + STATUS_PERIOD_MS;
@@ -234,6 +258,27 @@ int main(int argc, char **argv)
             fwrite(lenb, 1, 2, stdout);
             fwrite(frame, 1, frame_len, stdout);
             fflush(stdout);
+
+            break;
+        }
+        case 6:
+        {
+            ct_fan_config_t config;
+
+            /* Test-only policy. Never used on the real board. */
+            const m3_fcfg_limits_t limits = {
+                {0, 0, 100, 100},
+                {2000, 2000, 10000, 900}};
+
+            if (len == CT_FAN_CONFIG_LEN &&
+                ct_unpack_fan_config(
+                    data, (uint8_t)len, &config))
+            {
+                m3_ctrl_stage_fan_config(
+                    &g_ctrl,
+                    &config,
+                    &limits);
+            }
 
             break;
         }
