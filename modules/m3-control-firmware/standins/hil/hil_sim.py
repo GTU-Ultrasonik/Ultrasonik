@@ -48,6 +48,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
+from m3sim.fan_timing import FanTiming
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from m3sim import contract as ct  # noqa: E402
@@ -505,6 +506,8 @@ class Result:
     final_state: str = ""
     m1_state: int = 0
     fan_cmds: int = 0
+    fan_timing: dict | None = None
+    fan_timing_log: str = ""
     crc_errors: int = 0
     started_at_s: float | None = None
     acks: list[dict] = field(default_factory=list)
@@ -548,6 +551,7 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
     params = PlantParams.load(cfg.get("plant_params")).scaled(args.model_scale)
     rig = Rig(params, args.noise_mm, args.drop, cfg.get("camera_delay_s", 0.030), args.seed)
+    timing = FanTiming()
     mode = "virtual" if args.virtual else "serial"
     sc = args.scenario
     # step: launch to --target (500 mm, the cleanest launch), move to --step-from at --move-at,
@@ -671,12 +675,17 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
             datagrams = op.step(now) + (m4.step(now) if m4 else []) + load.step(now)
             if board:
                 from_board, replies = board.exchange(step_ms, usb, m1, datagrams)
+                timing.observe(from_board, now)
             else:
                 if usb:
                     h_port.write(usb)
                 if m1:
                     m1_port.write(m1)
                 from_board = m1_port.read(4096)
+                timing.observe(
+                    from_board,
+                    time.perf_counter() - t0
+                )
                 usb_text += h_port.read(4096)  # the board's USB serial: boot messages, crash reports
                 replies = udp.exchange(datagrams)
                 time.sleep(0.0005)
@@ -778,6 +787,17 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
         if errs_t:
             res.target_err_mean_mm = round(sum(errs_t) / len(errs_t), 2)
             res.target_err_max_mm = round(max(errs_t), 2)
+
+    res.fan_timing = timing.summary()
+
+    timing_path = log_path.with_name(
+        log_path.stem + "_fan_timing.csv"
+    )
+
+    timing.save(timing_path)
+
+    res.fan_timing_log = str(timing_path)
+
     return res
 
 
