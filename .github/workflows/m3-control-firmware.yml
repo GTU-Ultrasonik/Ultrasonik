@@ -51,9 +51,21 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - name: Single command (tests/run_all.py)
         run: python tests/run_all.py
+      - name: Verification Center helper tests
+        run: python verification_ui/test_verification_ui.py
+      - name: Extended virtual safety and performance verification
+        run: |
+          python verification_ui/verification.py safety .pio/vboard/vboard
+          python verification_ui/verification.py performance .pio/vboard/vboard
       - name: Report to job summary
         if: always()
-        run: cat "$(ls -t reports/generated/report_*.md | head -1)" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          for report in reports/generated/report_*.md reports/generated/verification_*_virtual_*.md; do
+            if [ -f "$report" ]; then
+              cat "$report" >> "$GITHUB_STEP_SUMMARY"
+              printf '\n\n' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
