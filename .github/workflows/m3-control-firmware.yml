@@ -55,8 +55,10 @@ jobs:
         run: python verification_ui/test_verification_ui.py
       - name: Extended virtual safety and performance verification
         run: |
-          python verification_ui/verification.py safety .pio/vboard/vboard
-          python verification_ui/verification.py performance .pio/vboard/vboard
+          binary=".pio/vboard/vboard"
+          if [ "$RUNNER_OS" = "Windows" ]; then binary="$binary.exe"; fi
+          python verification_ui/verification.py safety "$binary"
+          python verification_ui/verification.py performance "$binary"
       - name: Report to job summary
         if: always()
         run: |
