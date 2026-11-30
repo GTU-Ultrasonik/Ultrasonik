@@ -547,6 +547,9 @@ class Result:
     last_real_to_fault_ms: float | None = None
     last_fan_state_to_fault_ms: float | None = None
     session_restarted: bool = False
+    pre_fault_running: bool | None = None
+    disabled_command_zero: bool | None = None
+    unexpected_reenable: bool = False
     notes: list[str] = field(default_factory=list)
 
 
@@ -625,6 +628,7 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     last_out_of_band = None
     off_at = fault_seen_at = None
     last_real_before_fault = last_fs_before_fault = None
+    output_decoder = ct.Decoder()
     from_board = b""
     t0 = time.perf_counter()
     now = last = 0.0
@@ -677,6 +681,7 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
                 op.restart(now)
 
             if fault_at is not None and now >= fault_at and last_real_before_fault is None:
+                res.pre_fault_running = board_state() == "Run"
                 last_real_before_fault = rig.last_real_rx_s
                 last_fs_before_fault = rig.last_fan_state_rx_s
             usb, m1 = rig.step(now, dt, from_board)
@@ -723,13 +728,20 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
                 replies = udp.exchange(datagrams)
                 time.sleep(0.0005)
             op.receive(now, replies)
+            for frame in output_decoder.feed(from_board):
+                if frame.type != ct.FAN_CMD or fault_at is None or now < fault_at:
+                    continue
+                rpm, top, flags = ct.unpack(ct.FAN_CMD, frame.payload)
+                if off_at is None and not (flags & ct.FCMD_ENABLE):
+                    off_at = now
+                    res.disabled_command_zero = rpm == 0 and top == 0
+                elif off_at is not None and now < restart_at and flags & ct.FCMD_ENABLE:
+                    res.unexpected_reenable = True
 
             ref = m4.target(now) if m4 else args.target
             h = rig.plant.h_mm
 
             if fault_at is not None and now >= fault_at:
-                if off_at is None and not rig.m1.board_enable:  # the board commanded the blower off
-                    off_at = now
                 if fault_seen_at is None and board_state() == "Fault":
                     fault_seen_at = now
                 if res.fault_cause is None and op.status and op.status.get("state") == "fault" and \
