@@ -49,6 +49,7 @@ static size_t g_out_len;
 static char g_udp[UDP_CAP];
 static size_t g_udp_len;
 static uint32_t g_heights_used, g_net_bad;
+static ct_seq_track_t g_height_seq;
 static uint8_t g_last_fan_flags;
 
 static int read_exact(void *buf, size_t n) { return fread(buf, 1, n, stdin) == n; }
@@ -105,7 +106,9 @@ static void rx_bytes(ct_decoder_t *dec, uint8_t want, const uint8_t *p, size_t n
         if (want == CT_HEIGHT)
         {
             ct_height_t h;
-            if (ct_unpack_height(f.payload, f.len, &h) && m3_ctrl_on_height(&g_ctrl, f.session, &h, now, &cmd, &seq))
+            if (ct_unpack_height(f.payload, f.len, &h) &&
+                ct_seq_accept(&g_height_seq, f.session, f.seq) != CT_SEQ_OLD &&
+                m3_ctrl_on_height(&g_ctrl, f.session, &h, now, &cmd, &seq))
             {
                 send_fan_cmd(&cmd, seq);
                 g_heights_used++;
