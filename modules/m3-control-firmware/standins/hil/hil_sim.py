@@ -171,6 +171,9 @@ class Rig:
         self.camera = "ok"        # "ok", "off" (M2 silent) or "bridged" (only predicted heights)
         self.fan_state_on = True   # False: the fan_state link is cut
         self.last_meas: float | None = None
+        self.last_real_rx_s = None
+        self.last_real_payload = None
+        self.last_fan_state_rx_s = None
         self.m2f = M2Filter()
 
     def step(self, now: float, dt: float, from_board_m1: bytes) -> tuple[bytes, bytes]:
@@ -199,6 +202,11 @@ class Rig:
                 self.last_meas = hf
                 payload = ct.pack(ct.HEIGHT, round(h), round(hf), round(self.m2f.v), flags,
                                   self.frame_no, int(seen[0] * 1e6), 600)
+                if self.camera == "repeated" and self.last_real_payload is not None:
+                    payload = self.last_real_payload  # fresh transport sequence, stale camera frame
+                elif self.camera == "ok":
+                    self.last_real_rx_s = now
+                    self.last_real_payload = payload
                 usb = ct.encode_frame(ct.HEIGHT, self.m2_session, self.frame_no, payload)
             self.frame_no += 1
 
@@ -209,6 +217,7 @@ class Rig:
                               self.m1.last_seq)
             m1 = ct.encode_frame(ct.FAN_STATE, self.m1_session, self.fs_seq, payload)
             self.fs_seq += 1
+            self.last_fan_state_rx_s = now
         return usb, m1
 
 
@@ -533,10 +542,15 @@ class Result:
     in_fault_until_reset: bool | None = None # still Fault when the operator sent Reset
     restarted_at_s: float | None = None      # Start accepted again after the recovery
     log: str = ""
+    last_real_to_disable_ms: float | None = None
+    last_fan_state_to_disable_ms: float | None = None
+    last_real_to_fault_ms: float | None = None
+    last_fan_state_to_fault_ms: float | None = None
+    session_restarted: bool = False
     notes: list[str] = field(default_factory=list)
 
 
-FAULT_SCENARIOS = ("camera_loss", "bridged_only", "m1_fault", "estop", "fan_state_lost")
+FAULT_SCENARIOS = ("camera_loss", "bridged_only", "m1_fault", "estop", "fan_state_lost", "repeated_frame", "m2_restart")
 SCENARIOS = ("hold", "step", "targets", "commands", "manual") + FAULT_SCENARIOS
 SETTLED_BAND_MM = 20.0
 
@@ -548,7 +562,10 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     ("target", mm) = M4 hold level, ("reset",), ("start",), ("stop",), ("go",) = Reset then
     Start, ("fault", name, on) with name camera_off / bridged / fan_state_off / m1_fault /
     estop, ("quit",)."""
-    cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
+    config_path = Path(args.config)
+    if args.virtual and not config_path.exists() and config_path == CONFIG:
+        config_path = MODULE / "config" / "hil_config.example.json"
+    cfg = json.loads(config_path.read_text(encoding="utf-8"))
     params = PlantParams.load(cfg.get("plant_params")).scaled(args.model_scale)
     rig = Rig(params, args.noise_mm, args.drop, cfg.get("camera_delay_s", 0.030), args.seed)
     timing = FanTiming()
@@ -582,7 +599,7 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
 
     out_dir = MODULE / "reports" / "generated"
     out_dir.mkdir(parents=True, exist_ok=True)
-    log_path = out_dir / time.strftime(f"hil_{sc}_{mode}_%Y-%m-%d_%H-%M-%S.csv")
+    log_path = out_dir / (time.strftime(f"hil_{sc}_{mode}_%Y-%m-%d_%H-%M-%S") + f"_{time.time_ns()}.csv")
     res.log = str(log_path)
 
     board = udp = h_port = m1_port = None
@@ -607,6 +624,7 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     peak = float("-inf")
     last_out_of_band = None
     off_at = fault_seen_at = None
+    last_real_before_fault = last_fs_before_fault = None
     from_board = b""
     t0 = time.perf_counter()
     now = last = 0.0
@@ -629,8 +647,10 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
             dt, last = now - last, now
 
             if fault_at is not None and now >= fault_at and (clear_at is None or now < clear_at):
-                if sc == "camera_loss":
+                if sc in ("camera_loss", "m2_restart"):
                     rig.camera = "off"
+                elif sc == "repeated_frame":
+                    rig.camera = "repeated"
                 elif sc == "bridged_only":
                     rig.camera = "bridged"
                 elif sc == "fan_state_lost":
@@ -641,6 +661,14 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
                     rig.m1.press_estop()
             if clear_at is not None and now >= clear_at and (rig.camera != "ok" or not rig.fan_state_on
                                                              or rig.m1.fault_latched or rig.m1.estop_pressed):
+                if sc == "m2_restart" and not res.session_restarted:
+                    old_session = rig.m2_session
+                    rig.m2_session = new_session()
+                    while rig.m2_session == old_session:
+                        rig.m2_session = new_session()
+                    rig.frame_no = 0
+                    rig.m2f = M2Filter()
+                    res.session_restarted = True
                 rig.camera, rig.fan_state_on = "ok", True
                 rig.next_fs = now
                 rig.m1.clear()
@@ -648,11 +676,16 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
                 res.in_fault_until_reset = board_state() == "Fault"
                 op.restart(now)
 
+            if fault_at is not None and now >= fault_at and last_real_before_fault is None:
+                last_real_before_fault = rig.last_real_rx_s
+                last_fs_before_fault = rig.last_fan_state_rx_s
             usb, m1 = rig.step(now, dt, from_board)
             while control is not None and not control.empty():  # live plot keys (manual scenario)
                 act = control.get_nowait()
                 if act[0] == "target":
                     m4.set_level(now, act[1])
+                elif act[0] == "set":
+                    op.schedule(now, "set", param=act[1], value=act[2])
                 elif act[0] in ("stop", "reset", "start"):
                     op.schedule(now, act[0])
                 elif act[0] == "go":
@@ -750,8 +783,16 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     if fault_at is not None:
         if off_at is not None:
             res.off_after_loss_ms = round((off_at - fault_at) * 1000.0, 1)
+            if last_real_before_fault is not None:
+                res.last_real_to_disable_ms = round((off_at - last_real_before_fault) * 1000.0, 3)
+            if last_fs_before_fault is not None:
+                res.last_fan_state_to_disable_ms = round((off_at - last_fs_before_fault) * 1000.0, 3)
         if fault_seen_at is not None:
             res.fault_after_ms = round((fault_seen_at - fault_at) * 1000.0, 1)
+            if last_real_before_fault is not None:
+                res.last_real_to_fault_ms = round((fault_seen_at - last_real_before_fault) * 1000.0, 3)
+            if last_fs_before_fault is not None:
+                res.last_fan_state_to_fault_ms = round((fault_seen_at - last_fs_before_fault) * 1000.0, 3)
         if len(op.starts) >= 2:
             res.restarted_at_s = round(op.starts[1], 3)
     res.m1_state, res.fan_cmds, res.crc_errors = rig.m1.state, rig.m1.cmds, rig.dec.crc_errors
