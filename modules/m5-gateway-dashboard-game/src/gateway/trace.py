@@ -141,7 +141,7 @@ def write_outputs(res: TraceResult, out_dir: Path) -> list[Path]:
         return written
     lo = t0 - 1000
     hi = max([t for t in res.times.values() if t is not None] + [t0]) + 1500
-    fig, ax = plt.subplots(figsize=(9, 4.5))
+    fig, ax = plt.subplots(figsize=(11.5, 4.5))
     for name, style in (("target", "-"), ("height", "-")):
         pts = [(t - t0, v) for t, v in res.series[name] if lo <= t <= hi]
         if pts:
@@ -154,12 +154,12 @@ def write_outputs(res: TraceResult, out_dir: Path) -> list[Path]:
     for i, e in enumerate(EVENTS):
         if res.times[e] is not None:
             x = res.times[e] - t0
-            ax.axvline(x, color=f"C{i + 2}", lw=1)
-            ax.annotate(f"{i + 1} {e}", (x, 1.0), xycoords=("data", "axes fraction"), rotation=90, va="top",
-                        ha="right", fontsize=8)
+            ax.axvline(x, color=f"C{i + 2}", lw=1.2, ls="--", label=f"{i + 1} {e} (+{x:.0f} ms)")
     ax.set_xlabel("ms since command (gateway clock)")
     ax.set_ylabel("mm")
-    ax.legend(loc="lower right")
+    lines = ax.get_legend_handles_labels()
+    lines2 = ax2.get_legend_handles_labels()
+    ax.legend(lines[0] + lines2[0], lines[1] + lines2[1], loc="center left", bbox_to_anchor=(1.12, 0.5), fontsize=8)
     ax.set_title(f"IT-07 trace: {res.param} → {res.value}")
     fig.tight_layout()
     fig.savefig(stem.with_suffix(".png"), dpi=110)

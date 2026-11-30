@@ -294,7 +294,10 @@ class Gateway:
     @staticmethod
     def _label(pc: PendingCommand, old: Any, new: Any) -> str:
         if pc.cmd == "set":
-            fmt = (lambda v: "?" if v is None else (f"{v:g}" if isinstance(v, (int, float)) else str(v)))
+            def fmt(v: Any) -> str:
+                return f"{v:g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v)
+            if old is None:  # value before the first confirmed change is not known
+                return f"{pc.param} → {fmt(new)}"
             return f"{pc.param} {fmt(old)} → {fmt(new)}"
         if pc.cmd == "mode":
             return f"mode {pc.mode}"

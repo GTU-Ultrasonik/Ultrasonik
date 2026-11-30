@@ -61,6 +61,7 @@ class GatewayServer:
         self.core = Gateway(cfg, self._send_udp, self.clock, self.session_log, replay=replay_file is not None)
         self.udp: UdpProtocol | None = None
         self.queues: dict[int, asyncio.Queue] = {}
+        self.sockets: set[web.WebSocketResponse] = set()
         self.runner: web.AppRunner | None = None
         self._tasks: list[asyncio.Task] = []
         self.replay_done = asyncio.Event()
@@ -87,6 +88,7 @@ class GatewayServer:
 
         cid = self.core.connect(send, label=request.remote or "")
         self.queues[cid] = queue
+        self.sockets.add(ws)
 
         async def writer() -> None:
             while True:
@@ -108,6 +110,7 @@ class GatewayServer:
             wtask.cancel()
             self.core.disconnect(cid)
             self.queues.pop(cid, None)
+            self.sockets.discard(ws)
         return ws
 
     async def index(self, request: web.Request) -> web.StreamResponse:
@@ -201,6 +204,9 @@ class GatewayServer:
             t.cancel()
         if self.udp and self.udp.transport:
             self.udp.transport.close()
+        # close browser sockets first, otherwise cleanup waits for them to leave
+        for ws in list(self.sockets):
+            await ws.close(code=1001, message=b"gateway stopping")
         if self.runner:
             await self.runner.cleanup()
         if self.session_log:

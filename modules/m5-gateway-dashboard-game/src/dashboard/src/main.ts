@@ -1,0 +1,354 @@
+// Ultrasonik dashboard: header with state and controls, live parameters taken from
+// the contract, live graphs with markers, CSV/PNG export and the slot for M4's twin.
+import "./style.css";
+import { chartsToPng, createCharts } from "./charts";
+import { Connection, defaultUrl, type ConnState } from "./connection";
+import { Series } from "./series";
+import type { CmdState, Hello, Parameter, RigMsg, ServerFrame } from "./types";
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+interface ParamUi {
+  p: Parameter;
+  input: HTMLInputElement;
+  val: HTMLElement;
+  badge: HTMLElement;
+  confirmed: number | null;
+}
+
+const state = {
+  conn: "connecting" as ConnState,
+  client: null as number | null,
+  controller: null as number | null,
+  replay: false,
+  status: null as RigMsg | null,
+  height: null as RigMsg | null,
+  health: {} as Record<string, { online: boolean }>,
+  lastData: 0,
+  req: 1,
+  pending: new Map<number, { param?: string; cmd: string }>(),
+  windowS: 30,
+  mode: "hold",
+};
+
+const series = new Series();
+const params = new Map<string, ParamUi>();
+let modeButtons: Record<string, HTMLButtonElement> = {};
+const charts = createCharts($("charts"), series);
+const conn = new Connection(defaultUrl(), onFrame, onConn);
+
+// ------------------------------------------------------------------ helpers
+const isController = () => state.client !== null && state.controller === state.client;
+const canCommand = () => state.conn === "open" && isController() && !state.replay;
+
+function shown(p: Parameter, v: number | null): string {
+  if (v === null || v === undefined) return "—";
+  const s = p.display?.scale ?? 1;
+  const unit = p.display?.unit ?? p.unit;
+  const dv = v * s;
+  const digits = p.step * s >= 1 ? 0 : Math.min(3, Math.ceil(-Math.log10(p.step * s)));
+  return `${dv.toFixed(digits)}${unit ? " " + unit : ""}`;
+}
+
+function activity(text: string): void {
+  const li = document.createElement("li");
+  li.textContent = text;
+  const list = $("activity");
+  list.prepend(li);
+  while (list.children.length > 30) list.lastChild?.remove();
+}
+
+function setBadge(ui: ParamUi, kind: string, text?: string): void {
+  ui.badge.className = `badge ${kind}`;
+  ui.badge.textContent = text ?? kind;
+  ui.badge.classList.toggle("hidden", kind === "");
+  ui.input.dataset.state = kind;
+}
+
+// ------------------------------------------------------------------ building UI
+function buildParams(h: Hello): void {
+  const groups: Record<string, string> = { m4: "Trajectory (M4)", m3: "Control (M3)", m2: "Vision (M2)" };
+  const root = $("groups");
+  root.innerHTML = "";
+  params.clear();
+  for (const owner of ["m4", "m3", "m2"]) {
+    const list = h.parameters.filter((p) => p.owner === owner);
+    if (!list.length) continue;
+    const sec = document.createElement("section");
+    sec.innerHTML = `<h2>${groups[owner]}</h2>`;
+    for (const p of list) {
+      const div = document.createElement("div");
+      div.className = "param";
+      const id = `param-${p.name}`;
+      div.innerHTML = `<div class="row"><label for="${id}">${p.label}<span class="badge hidden"></span></label>
+        <span class="val"></span></div>
+        <input type="range" id="${id}" name="${p.name}" min="${p.min}" max="${p.max}" step="${p.step}">`;
+      const input = div.querySelector("input")!;
+      const ui: ParamUi = { p, input, val: div.querySelector(".val")!, badge: div.querySelector(".badge")!,
+        confirmed: h.params[p.name] ?? null };
+      input.value = String(ui.confirmed ?? p.default);
+      ui.val.textContent = shown(p, ui.confirmed);
+      input.addEventListener("input", () => (ui.val.textContent = shown(p, Number(input.value))));
+      // sent on release only; shown as pending until its ack
+      input.addEventListener("change", () => sendSet(ui, Number(input.value)));
+      params.set(p.name, ui);
+      sec.appendChild(div);
+    }
+    root.appendChild(sec);
+  }
+  $("limits").innerHTML = h.read_only.map((l) => `<li>${l.name} = ${l.value}</li>`).join("");
+  const modes = $("modes");
+  modes.innerHTML = "";
+  modeButtons = {};
+  for (const m of h.modes) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = m;
+    b.dataset.mode = m;
+    b.addEventListener("click", () => send("mode", { mode: m }));
+    modes.appendChild(b);
+    modeButtons[m] = b;
+  }
+}
+
+// ------------------------------------------------------------------ commands
+function send(cmd: string, extra: Record<string, unknown> = {}): number | null {
+  if (!canCommand()) return null;
+  const req = state.req++;
+  state.pending.set(req, { cmd, param: extra.param as string | undefined });
+  conn.send({ ws: "cmd", client_req: req, cmd, ...extra });
+  return req;
+}
+
+function sendSet(ui: ParamUi, value: number): void {
+  const v = Math.min(ui.p.max, Math.max(ui.p.min, value)); // out-of-range values cannot be sent
+  if (send("set", { param: ui.p.name, value: v }) === null) {
+    ui.input.value = String(ui.confirmed ?? ui.p.default);
+    ui.val.textContent = shown(ui.p, ui.confirmed);
+    return;
+  }
+  setBadge(ui, "pending");
+}
+
+function onCmdState(c: CmdState): void {
+  const ui = c.param ? params.get(c.param) : undefined;
+  const mine = c.client === undefined || c.client === state.client;
+  if (c.state === "pending") {
+    if (ui && !mine) setBadge(ui, "pending");
+    return;
+  }
+  state.pending.delete(c.client_req);
+  if (c.cmd === "mode" && c.state === "confirmed" && c.mode) state.mode = c.mode;
+  const what = c.cmd === "set" ? `${c.param} = ${c.value}` : c.cmd === "mode" ? `mode ${c.mode}` : c.cmd;
+  activity(`${what}: ${c.state}${c.reason && c.reason !== "ok" ? " (" + c.reason + ")" : ""}`);
+  if (!ui) return;
+  if (c.state === "confirmed") {
+    ui.confirmed = typeof c.applied === "number" ? c.applied : (c.value ?? null);
+    setBadge(ui, "", "");
+  } else {
+    // refused or unconfirmed: back to the last confirmed value
+    if (c.state === "refused" && typeof c.applied === "number") ui.confirmed = c.applied;
+    setBadge(ui, c.state, c.state === "refused" ? `refused: ${c.reason}` : "unconfirmed");
+  }
+  if (document.activeElement !== ui.input || c.state !== "confirmed") {
+    ui.input.value = String(ui.confirmed ?? ui.p.default);
+  }
+  ui.val.textContent = shown(ui.p, ui.confirmed);
+}
+
+// ------------------------------------------------------------------ frames
+const twinListeners: ((f: ServerFrame) => void)[] = [];
+
+function onFrame(f: ServerFrame): void {
+  for (const fn of twinListeners) {
+    try {
+      fn(f); // the twin only reads data; its errors never reach the dashboard
+    } catch (err) {
+      console.warn("twin:", err);
+    }
+  }
+  switch (f.ws) {
+    case "hello":
+      state.client = f.client;
+      state.controller = f.controller;
+      state.replay = f.replay;
+      buildParams(f);
+      activity(`connected as client ${f.client} (contract ${f.contract})`);
+      break;
+    case "control":
+      state.controller = f.controller;
+      break;
+    case "data":
+      state.lastData = performance.now();
+      for (const it of f.items) {
+        if (it.msg.type === "status") state.status = it.msg;
+        if (it.msg.type === "height") state.height = it.msg;
+      }
+      series.addBatch(f.items);
+      break;
+    case "event": {
+      const m = f.msg;
+      if (m.type === "marker") {
+        series.addMarker(f.rx, String(m.label));
+        activity(`marker: ${m.label}`);
+      } else if (m.type === "health") {
+        state.health = m.modules as Record<string, { online: boolean }>;
+      }
+      break;
+    }
+    case "cmd_state":
+      onCmdState(f);
+      break;
+    case "error":
+      if (f.reason !== "not_controller") activity(`gateway: ${f.reason}`);
+      break;
+  }
+  renderHeader();
+}
+
+function onConn(s: ConnState): void {
+  state.conn = s;
+  if (s !== "open") {
+    state.controller = null;
+    state.client = null;
+  }
+  renderHeader();
+}
+
+// ------------------------------------------------------------------ rendering
+function pill(id: string, text: string, cls = ""): void {
+  const el = $(id);
+  el.textContent = text;
+  el.className = `pill ${cls}`;
+}
+
+function renderHeader(): void {
+  const st = state.status;
+  const s = (st?.state as string) ?? "—";
+  const fault = st?.fault && st.fault !== "none" ? ` (${st.fault})` : "";
+  pill("p-state", `${s.toUpperCase()}${fault}`, s === "fault" ? "bad" : s === "run" ? "ok" : s === "launch" ? "warn" : "");
+  pill("p-mode", `mode ${(st?.mode as string) ?? "—"}`);
+  const fps = state.height?.fps as number | undefined;
+  pill("p-fps", fps ? `${fps.toFixed(0)} fps` : "— fps", fps !== undefined && fps < 55 ? "bad" : "");
+  pill("p-conn", state.conn === "open" ? "connected" : state.conn === "connecting" ? "connecting…" : "offline",
+    state.conn === "open" ? "ok" : "bad");
+  const ctrl = isController() ? "you have control" : state.controller ? `client ${state.controller} has control`
+    : "nobody has control";
+  pill("p-control", ctrl, isController() ? "accent" : "");
+  $("p-replay").classList.toggle("hidden", !state.replay);
+  $("mods").innerHTML = ["m2", "m3", "m4"].map((m) =>
+    `<span class="${state.health[m]?.online ? "on" : "off"}" data-module="${m}"><span class="dot"></span>${m.toUpperCase()}</span>`).join("");
+
+  const live = canCommand();
+  const bControl = $<HTMLButtonElement>("b-control");
+  bControl.textContent = isController() ? "Release control" : "Take control";
+  bControl.disabled = state.conn !== "open" || state.replay || (state.controller !== null && !isController());
+  $<HTMLButtonElement>("b-start").disabled = !live || s !== "idle";
+  $<HTMLButtonElement>("b-stop").disabled = !live || !(s === "launch" || s === "run");
+  $<HTMLButtonElement>("b-reset").disabled = !live || s !== "fault";
+  $<HTMLButtonElement>("b-recal").disabled = !live;
+  for (const ui of params.values()) ui.input.disabled = !live;
+  const m3mode = st?.mode as string | undefined;
+  for (const [m, b] of Object.entries(modeButtons)) {
+    b.disabled = !live;
+    // M3 reports hold / wave / game; the last confirmed dashboard mode tells sine from asym
+    const on = m3mode === "wave" ? state.mode === m && (m === "sine" || m === "asym") : m3mode === m;
+    b.classList.toggle("on", on);
+  }
+
+  const banner = $("banner");
+  let msg = "";
+  if (state.conn !== "open") msg = "No data — gateway not reachable, reconnecting…";
+  else if (state.replay) msg = "";
+  else if (state.lastData && performance.now() - state.lastData > 1500) msg = "No data from the rig.";
+  banner.textContent = msg;
+  banner.classList.toggle("hidden", !msg);
+  $("stuck").classList.toggle("hidden", !(st?.ball_stuck === true));
+}
+
+function renderCharts(): void {
+  const [from, to] = charts.redraw(state.windowS);
+  const s = series.stats(from, to);
+  $("stats").textContent = s.mean === null ? "mean error — · oscillation —"
+    : `mean error ${(s.mean / 10).toFixed(1)} cm · oscillation ±${(s.osc! / 10).toFixed(1)} cm`;
+}
+
+// ------------------------------------------------------------------ export
+function stamp(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
+}
+
+function download(blob: Blob, name: string): void {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function visibleRange(): [number, number] {
+  const n = series.x.length;
+  const to = n ? series.x[n - 1] : 0;
+  return [to - state.windowS, to];
+}
+
+$("b-csv").addEventListener("click", () => {
+  const [from, to] = visibleRange();
+  download(new Blob([series.toCsv(from, to)], { type: "text/csv" }), `ultrasonik_${stamp()}.csv`);
+});
+$("b-png").addEventListener("click", async () => {
+  const blob = await chartsToPng(charts.plots, `Ultrasonik ${stamp()} — ${$("stats").textContent}`);
+  if (blob) download(blob, `ultrasonik_${stamp()}.png`);
+});
+
+// ------------------------------------------------------------------ wiring
+$("b-control").addEventListener("click", () =>
+  conn.send({ ws: "control", action: isController() ? "release" : "take" }));
+$("b-start").addEventListener("click", () => send("start"));
+$("b-stop").addEventListener("click", () => send("stop"));
+$("b-reset").addEventListener("click", () => send("reset"));
+$("b-recal").addEventListener("click", () => send("recalibrate"));
+$<HTMLSelectElement>("window").addEventListener("change", (e) => {
+  state.windowS = Number((e.target as HTMLSelectElement).value);
+});
+window.addEventListener("resize", () => charts.resize());
+
+let lastDraw = 0;
+function frame(t: number): void {
+  if (t - lastDraw > 33) {
+    lastDraw = t;
+    renderCharts();
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+setInterval(renderHeader, 500);
+
+// M4's twin mounts into its own box; any error there stays there (error boundary).
+async function loadTwin(): Promise<void> {
+  const root = $("twin-root");
+  try {
+    const url = new URL("twin/twin.js", location.href).href;
+    const head = await fetch(url, { method: "HEAD" });
+    if (!head.ok) return;
+    const mod = await import(/* @vite-ignore */ url);
+    root.textContent = "";
+    mod.mount?.(root, { subscribe: (fn: (f: ServerFrame) => void) => twinListeners.push(fn) });
+  } catch (err) {
+    root.textContent = `3D twin unavailable: ${(err as Error).message}`;
+  }
+}
+loadTwin();
+
+conn.start();
+
+// for automated browser tests (read-only view of the state)
+(window as unknown as { __ultrasonik: unknown }).__ultrasonik = {
+  state, series, params: () => Object.fromEntries([...params].map(([k, u]) =>
+    [k, { confirmed: u.confirmed, input: Number(u.input.value), badge: u.input.dataset.state ?? "" }])),
+  sendSet: (name: string, v: number) => { const u = params.get(name); if (u) sendSet(u, v); },
+};
