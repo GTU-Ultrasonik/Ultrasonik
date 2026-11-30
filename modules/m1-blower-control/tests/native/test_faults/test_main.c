@@ -128,9 +128,29 @@ void test_R1_8d_power_up_and_reset_outputs_off(void)
     }
 }
 
+/* The tach ISR can stamp a pulse a few microseconds after the control task read its clock.
+ * That must never look like "300 ms without a pulse" (found in review of PR #45). */
+void test_R1_8g_pulse_stamped_after_the_tick_time_is_not_a_fault(void)
+{
+    bench_init(&b, 0xA1, 0xB1);
+    TEST_ASSERT_TRUE(bench_rearm(&b));
+    bench_run_cmd(&b, 3000, 0, 2000);
+    TEST_ASSERT_EQUAL(M1_RUN, b.ctrl.state);
+    for (int i = 0; i < 200; i++) {
+        if (i % 10 == 0) bench_cmd(&b, 3000, 0, CT_FCMD_ENABLE, NULL);
+        uint32_t t = b.now_us + 1000u;
+        m1_ctrl_on_pulse(&b.ctrl, t + 40u);                 /* ISR pulse lands after the clock read */
+        m1_ctrl_tick(&b.ctrl, t);
+        TEST_ASSERT_EQUAL(M1_RUN, b.ctrl.state);
+        TEST_ASSERT_EQUAL(M1F_NONE, b.ctrl.fault);
+        bench_step_ms(&b);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_R1_8g_pulse_stamped_after_the_tick_time_is_not_a_fault);
     RUN_TEST(test_R1_8a_no_speed_signal_at_start_stalled_blower);
     RUN_TEST(test_R1_8a_no_speed_signal_at_start_board_without_blower);
     RUN_TEST(test_R1_8b_signal_lost_while_running);

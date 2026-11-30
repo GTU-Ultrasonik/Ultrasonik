@@ -65,9 +65,19 @@ void test_speed_survives_counter_wrap(void)
     TEST_ASSERT_FLOAT_WITHIN(1.0f, 3000.0f, m1_speed_now(&s, t0 + 50000u + 1000u));
 }
 
+void test_speed_pulse_just_after_now_counts_as_now(void)
+{
+    m1_speed_t s;
+    m1_speed_init(&s, 2);
+    for (int i = 0; i < 4; i++) m1_speed_on_pulse(&s, 1000u + (uint32_t)i * 10000u);
+    TEST_ASSERT_EQUAL_UINT32(0u, m1_speed_since_pulse_us(&s, 31000u - 40u));   /* pulse stamped 40 us later */
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 3000.0f, m1_speed_now(&s, 31000u - 40u));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_speed_pulse_just_after_now_counts_as_now);
     RUN_TEST(test_speed_ten_known_frequencies_within_2_percent);
     RUN_TEST(test_speed_averages_the_last_two_periods);
     RUN_TEST(test_speed_uses_time_since_last_pulse_when_slowing);

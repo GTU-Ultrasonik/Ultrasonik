@@ -42,13 +42,18 @@ bool m1_speed_seen_pulse(const m1_speed_t *s) { return s->n > 0; }
 
 uint32_t m1_speed_since_pulse_us(const m1_speed_t *s, uint32_t now_us)
 {
-    return s->n ? (uint32_t)(now_us - s->t[0]) : UINT32_MAX;
+    if (!s->n) return UINT32_MAX;
+    /* A pulse can be stamped a few microseconds AFTER the time the caller read its clock (the
+     * tach ISR runs between the clock read and the ring-buffer read): that is "just now", not
+     * 4.29e9 us ago. */
+    int32_t d = (int32_t)(now_us - s->t[0]);
+    return d < 0 ? 0u : (uint32_t)d;
 }
 
 float m1_speed_now(const m1_speed_t *s, uint32_t now_us)
 {
     if (s->n < 2) return 0.0f;
-    uint32_t since = (uint32_t)(now_us - s->t[0]);
+    uint32_t since = m1_speed_since_pulse_us(s, now_us);
     if (since >= M1_ZERO_RPM_US) return 0.0f;
     float period = avg_period(s);
     /* no pulse for longer than one period: the blower is at most this fast */

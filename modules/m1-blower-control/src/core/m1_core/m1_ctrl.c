@@ -243,7 +243,8 @@ void m1_ctrl_tick(m1_ctrl_t *c, uint32_t now)
     c->rpm_meas = m1_speed_now(&c->speed, now);
 
     if (c->state == M1_RUN && c->switched_on) {
-        uint32_t on_for = (uint32_t)since(now, c->on_since_us);
+        int32_t on_for_s = since(now, c->on_since_us);      /* on_since_us may be a pulse time just after now */
+        uint32_t on_for = on_for_s < 0 ? 0u : (uint32_t)on_for_s;
         if (c->speed.pulses == 0) {
             if (on_for >= M1_SPINUP_US) latch(c, M1_FAULT, M1F_NO_SPEED_AT_START);
         } else if (m1_speed_since_pulse_us(&c->speed, now) >= M1_SIGNAL_LOSS_US) {
