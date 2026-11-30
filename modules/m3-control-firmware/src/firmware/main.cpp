@@ -204,6 +204,7 @@ void try_send_fan_config(uint32_t now)
         static NetAck out;
         ct_fan_cmd_t cmd;
         uint32_t seq;
+        ct_seq_track_t height_seq = {};
         uint32_t heights_used = 0, lat_max_us = 0, lat_over_5ms = 0;
         uint32_t next_status = now_ms();
         int64_t next_game_us = esp_timer_get_time();
@@ -216,7 +217,8 @@ void try_send_fan_config(uint32_t now)
                 switch (ev.kind)
                 {
                 case EV_HEIGHT:
-                    if (m3_ctrl_on_height(&g_ctrl, ev.session, &ev.height, ev.rx_ms, &cmd, &seq))
+                    if (ct_seq_accept(&height_seq, ev.session, ev.seq) != CT_SEQ_OLD &&
+                        m3_ctrl_on_height(&g_ctrl, ev.session, &ev.height, ev.rx_ms, &cmd, &seq))
                     {
                         send_fan_cmd(cmd, seq);
                         uint32_t lat = (uint32_t)(esp_timer_get_time() - ev.rx_us);
