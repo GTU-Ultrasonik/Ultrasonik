@@ -86,6 +86,8 @@ class Gateway:
         self.udp_sent = 0
         self.udp_blocked = 0
         self._last_health = -math.inf
+        # address each module last sent from: used when its host is "auto" in the configuration
+        self.learned: dict[str, str | None] = {m: None for m in MODULES}
 
     # ------------------------------------------------------------------ rig side
     def on_datagram(self, data: bytes, addr: tuple[str, int] | None = None) -> None:
@@ -103,6 +105,8 @@ class Gateway:
                 self.log.write(rx, "note", "gateway", {"type": "dropped", "reason": str(exc)[:120],
                                                        "len": len(data), "from": f"{addr[0]}:{addr[1]}" if addr else ""})
             return
+        if addr is not None and msg["src"] in self.learned:
+            self.learned[msg["src"]] = addr[0]
         self.on_message(msg, rx)
 
     def on_message(self, msg: dict[str, Any], rx: float) -> None:
@@ -219,6 +223,10 @@ class Gateway:
             self._refuse(client, req, "unknown_command")
             return
 
+        missing = [m for m, _ in targets if self.destination(m) is None]
+        if missing:
+            self._refuse(client, req, "module_address_unknown", modules=missing)
+            return
         now = self.clock()
         pc = PendingCommand(client.cid, req, cmd, param, value, mode, now + self.cfg.ack_timeout_ms,
                             previous=self.params.get(param) if param else None)
@@ -232,11 +240,22 @@ class Gateway:
         for sub in pc.subs:
             self._send_command(sub.module, sub.msg, now)
 
+    def destination(self, module: str) -> tuple[str, int] | None:
+        """Configured address, or with host "auto" the address the module last sent from."""
+        dest = self.cfg.destinations.get(module)
+        if dest is None:
+            return None
+        host, port = dest
+        if host == "auto":
+            learned = self.learned.get(module)
+            return (learned, port) if learned else None
+        return host, port
+
     def _send_command(self, module: str, msg: dict[str, Any], now: float) -> None:
         if self.replay:  # belt and braces: replay never reaches the rig
             self.udp_blocked += 1
             return
-        dest = self.cfg.destinations.get(module)
+        dest = self.destination(module)
         if dest is None:
             return
         if self.log:

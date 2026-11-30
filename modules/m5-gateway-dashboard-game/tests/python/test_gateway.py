@@ -378,3 +378,21 @@ def test_R5_9b_trace_on_synthetic_session_with_known_times():
     res = trace(recs, request_id=77)
     assert res.complete and res.in_order
     assert res.times == T
+
+
+def test_module_address_learned_from_its_messages():
+    """With host "auto" (the default) commands go to the address the module last sent from;
+    before any message from it a command is refused, not sent into the void."""
+    sent = []
+    gw = Gateway(GatewayConfig.load(), lambda d, a: sent.append(a), clock=lambda: 0.0)
+    out = []
+    cid = gw.connect(out.append)
+    gw.on_client(cid, {"ws": "control", "action": "take"})
+    gw.on_client(cid, {"ws": "cmd", "client_req": 1, "cmd": "start"})
+    assert any(o.get("reason") == "module_address_unknown" for o in out if o.get("ws") == "cmd_state")
+    assert sent == []
+    status = jsonmsg.make("status", "m3", 5, 1, state="idle", fault="none", mode="hold", rpm=0,
+                          bottom_power_pm=0, top_power_pm=0)
+    gw.on_datagram(jsonmsg.encode(status), ("192.168.137.23", 50000))
+    gw.on_client(cid, {"ws": "cmd", "client_req": 2, "cmd": "start"})
+    assert sent == [("192.168.137.23", 5005)]

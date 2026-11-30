@@ -37,10 +37,12 @@ class GatewayConfig:
         t = spec.timeouts_ms()
         cfg = cls(gateway_port=ports["m5_gateway"], http_port=ports["http_websocket"],
                   ack_timeout_ms=t["command_unconfirmed"], offline_ms=t["module_offline"])
+        # "auto": the address the module's own messages come from (the control board gets its
+        # address from the hotspot's DHCP, so nobody has to type it in); a fixed host overrides it
         cfg.destinations = {
-            "m2": ("127.0.0.1", ports["m2_command"]),
-            "m3": ("127.0.0.1", ports["m3_control"]),  # set the control board's address in gateway.json
-            "m4": ("127.0.0.1", ports["m4_trajectory"]),
+            "m2": ("auto", ports["m2_command"]),
+            "m3": ("auto", ports["m3_control"]),
+            "m4": ("auto", ports["m4_trajectory"]),
         }
         if path is None:
             return cfg

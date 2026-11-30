@@ -95,6 +95,7 @@ Ack reasons: `ok`, `pending_m1_armed`, `unknown_param`, `read_only`, `out_of_ran
 `not_a_number`, `conflict`, `wrong_state`, `wrong_mode`, `unknown_command`,
 `no_height`, `m1_not_armed`, `m1_fault`, `estop`, `no_target`, `no_fan_state`,
 `not_game_mode`, `infeasible` (M4: the ball cannot follow these settings).
+Gateway only (never sent by a module): `module_address_unknown`, `no_ack`.
 
 **Command handling.** The receiver range-checks every command and answers it with
 exactly one `ack`. A command with the same `session` and `request_id` as the last
@@ -114,6 +115,25 @@ shown as unconfirmed.
 
 Every program reads its ports, host addresses, serial port names and camera index
 from a configuration file (`config/system.example.json`).
+
+### Addresses on the rig network
+
+The rig network is the Wi-Fi hotspot of the computer that runs the gateway (Windows
+Mobile Hotspot). On that network the computer is always **192.168.137.1** (Windows'
+fixed hotspot address); the boards get their addresses by DHCP.
+
+| Sender | Sends to |
+|---|---|
+| M2 (`height`), M4 (`target_points`, `model_height`, `ack`), M3 (`status`, `ack`) | gateway **192.168.137.1:5010** (127.0.0.1:5010 when on the same computer) |
+| M3 (`status`) | also M4 trajectory 5006 and M4 model 5007, at the computer's address |
+| M4 (`target_points`) | control board, its address : 5005 |
+| Gateway (`command`) | the address each module's own messages come from, at its command port |
+
+The gateway learns each module's address from the messages it receives (configuration
+host `auto`), so no board needs a fixed address; a fixed host in `gateway.json` overrides
+it. A command to a module the gateway has not heard from yet is refused
+(`module_address_unknown`). Sending to 255.255.255.255 also reaches the gateway on the
+hotspot, but a unicast address is preferred.
 
 ## 4. Live parameters
 
