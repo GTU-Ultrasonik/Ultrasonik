@@ -1,0 +1,6 @@
+{
+  "name": "contract",
+  "version": "0.1.0",
+  "description": "M1 copy of the serial frame contract (PROVISIONAL payload layouts, same as M3)",
+  "build": { "libLDFMode": "deep+" }
+}

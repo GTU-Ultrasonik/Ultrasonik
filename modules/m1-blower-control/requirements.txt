@@ -1,0 +1,4 @@
+platformio==6.2.0
+pyserial==3.5
+pytest==9.2.0
+matplotlib==3.10.0  # report plots, dataset plots and the live demo
