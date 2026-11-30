@@ -4,15 +4,11 @@
 
 **Stack:** C (hardware-free core) and C++ (ESP32 glue) with PlatformIO; Python for the HIL simulator and reports.
 
-**Status:** all S-level requirements pass. R3.1–R3.11 and R3.13 pass on Windows and Linux with the
-module's own stand-ins (native tests and HIL against a virtual board). On the real ESP32 control board
-(HIL, 2026-11-28) every HIL scenario and **R3.3** pass: worst height → fan_cmd 2.08 ms over 10 min with
-Wi-Fi traffic, no height lost ([reports/2026-11-28_board](reports/2026-11-28_board/)).
-**Not run:** B and R tests (R3.12 needs the rig); the board HIL ran on Windows only.
+**Status:** Native and virtual-board software regression passes on Windows and Linux in prior CI. The Windows V0.3 verification run recorded 111 native tests, 24 Python tests, 7 verification helper tests, 110 safety runs, 10 performance runs and both firmware builds passing ([report](reports/2026-11-30_virtual_windows/)). Extended Linux CI is tracked separately. The earlier ESP32 HIL report ([2026-11-28](reports/2026-11-28_board/)) predates the communication changes; it recorded 2.08 ms worst height-to-command latency, zero lost heights, and 100.1 ms fan-state loss response (above the strict 100 ms limit). Current firmware board timing and physical rig tests remain unverified.
 
 ## Interface
 - Inputs: height (serial, M2), fan_state (serial, M1), target_points (UDP, M4), game_out (serial, game board), command (UDP, M5).
-- Outputs: fan_cmd (serial, M1), status and ack (UDP, M5/M4). Not implemented yet: fan_config, game_in and the game-board serial link.
+- Outputs: fan_cmd (serial, M1), status and ack (UDP, M5/M4). fan_config (serial, M1; transmission infrastructure, policy pending), game_in (serial, game board).
 - Shared protocol: [shared/contract](../../shared/contract/) is still a draft (issue #1). **The frame
   payload layouts (`src/core/contract/`) and the JSON field names (`src/core/m3_core/m3_net.h`) used here
   are provisional and local to M3.** They follow the documented content of each message and will be
@@ -67,7 +63,7 @@ python standins/hil/live_plot.py reports/generated/hil_step_virtual_<time>.csv  
 Scenarios: `hold`; `step` (M4 stand-in holds 500 mm, moves to 300 mm, then the measured 30 → 50 cm step; T3.8);
 `targets` (M4 wave, clock offset, random network delay up to 150 ms; T3.7); `commands` (live changes
 and refusals while flying; T3.10); failures `camera_loss`, `bridged_only`, `m1_fault`, `estop`,
-`fan_state_lost` (failure at 10 s, cause cleared at 11 s, Reset/Start at 12 s; T3.2, T3.5, T3.6, T3.11).
+`fan_state_lost`, `repeated_frame`, `m2_restart` (failure at 10 s, cause cleared at 11 s, Reset/Start at 12 s; T3.2, T3.5, T3.6, T3.11).
 Every run starts the board with JSON Reset and Start commands, as M5 would. `--plot` needs matplotlib.
 
 ### Control panel (demo)
@@ -85,7 +81,7 @@ Keys: Up/Down level, s Stop, g Start. Closing the window ends the run.
 Wiring (all 3.3 V, common ground; on many DevKit boards the pins are printed D16, D17):
 - board USB → computer (directly, no hub): height link and flashing
 - USB–UART adapter TXD → GPIO16 (RX2), RXD → GPIO17 (TX2), GND → GND: M1 link (fan_cmd / fan_state)
-- second adapter on GPIO26/27: game-board link (firmware side not written yet)
+- second adapter on GPIO26/27: game-board link (firmware implemented; physical link verification pending)
 
 Do not connect the adapters' 3.3 V/5 V pins; the board is powered from its USB.
 
@@ -123,19 +119,30 @@ board sees, the connection attempts and the disconnect reasons on its USB serial
 - `status.diag`: `lat_max_us` (height received → fan_cmd written, worst case), `lat_over_5ms`,
   `heights_lost`, `net_bad` — the R3.3 measurement uses these on the real board
 
+## Verification Center (stand-alone demo)
+
+From the module directory, with dependencies installed and GCC/Tk available:
+
+```sh
+python verification_ui/test_verification_ui.py
+python verification_ui/app.py
+```
+
+The tool launches existing tests and the HIL control panel, adds live parameter commands via the M5 stand-in, and displays saved measurement evidence. Select the virtual board for a hardware-free demo. It is not the M5 dashboard. See [verification_ui/README.md](verification_ui/README.md). Historical Windows JSON retains original local CSV references; raw CSVs are not included in the curated report. Re-run the batches for replayable traces. The extended batches are included in CI; physical tests are separate.
+
 ## Requirement traceability
 | Req | Level | Tests | Issue | State |
 |---|---|---|---|---|
 | R3.1 PID | S | `test_pid` | #13 | pass (native) |
-| R3.2 states, reset | S | `test_fsm`, HIL failure scenarios | #14 | pass (native, virtual and real board) |
-| R3.3 height → fan_cmd ≤ 5 ms with Wi-Fi | S (board) | `run_board_hil.py --r33 600` | #15 | pass on the board: 2.08 ms max, 0 lost, 10 min |
-| R3.4 fan_cmd every 10 ms | S | `test_ctrl`, board run | #15 | pass (native; board ≈ 120 /s) |
-| R3.5, R3.6 timeout, raw fallback, bridged | S | `test_height_gate`, `test_ctrl`, HIL | #16 | pass (native, virtual and real board) |
-| R3.7, R3.10 targets, commands | S | `test_target_buffer`, `test_command`, `test_net`, HIL | #17 | pass (native, virtual and real board) |
-| R3.8, R3.9 hold, step, robustness | S | `test_ctrl`, HIL, `standins/tuning` | #18 | pass (native, virtual and real board) |
-| R3.11 faults, stuck ball | S | `test_ctrl`, `test_stuck`, HIL | #19 | pass (native, virtual and real board) |
+| R3.2 states, reset | S | `test_fsm`, HIL failure scenarios | #14 | pass (native/virtual; prior board evidence only) |
+| R3.3 height → fan_cmd ≤ 5 ms with Wi-Fi | S (board) | `run_board_hil.py --r33 600` | #15 | prior board firmware: 2.08 ms max, 0 lost, 10 min; current board pending |
+| R3.4 fan_cmd every 10 ms | S | `test_ctrl`, board run | #15 | pass (native, 600 s virtual; physical maximum gap pending) |
+| R3.5, R3.6 timeout, raw fallback, bridged | S | `test_height_gate`, `test_ctrl`, HIL | #16 | pass (native/virtual; prior board evidence only) |
+| R3.7, R3.10 targets, commands | S | `test_target_buffer`, `test_command`, `test_net`, HIL | #17 | pass (native/virtual; prior board evidence only) |
+| R3.8, R3.9 hold, step, robustness | S | `test_ctrl`, HIL, `standins/tuning` | #18 | pass (native/virtual; prior board evidence only) |
+| R3.11 faults, stuck ball | S | `test_ctrl`, `test_stuck`, HIL | #19 | pass (native/virtual; prior board evidence only) |
 | R3.12 real ball | R | — | #21 | not run (rig) |
-| R3.13 Windows and Linux | S | `tests/run_all.py`, CI | #20 | pass on both; board HIL run on Windows only |
+| R3.13 Windows and Linux | S | `tests/run_all.py`, CI | #20 | prior software CI passes on both; extended CI separately tracked |
 
 ## Control decisions
 - **Gains** kp 1.8, ki 0.8, kd 0.5 (`standins/tuning/tune_gains.c`): R3.9 worst case over 27 model
@@ -167,6 +174,6 @@ board sees, the connection attempts and the disconnect reasons on its USB serial
   `m3_elapsed_ms()` (`src/core/m3_core/m3_time.h`); `test_R3_5_and_R3_11_receive_times_slightly_out_of_order_no_false_fault`.
 
 ## Next
-- Game-board link (Serial1): game_in at 30 Hz, game_out → `m3_command_game_out`; `fan_config`
-- HIL: repeated frame numbers, new M2 session, 10 bridged → only 5 used (native tests exist)
+- Verify game-board UART and fan_config on the current physical ESP32; agree M1 configuration policy.
+- Repeat real-board latency and safety measurements against strict limits; confirm physical UART timing.
 - Adopt the frozen shared contract (issue #1) for payload layouts and JSON names
