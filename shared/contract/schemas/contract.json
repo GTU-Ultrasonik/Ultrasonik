@@ -1,0 +1,242 @@
+{
+  "_comment": "Machine-readable message contract. Single source of truth for the Python module, the dashboard (parameter names and ranges) and the validator. The C/C++ header cpp/ultrasonik_contract.h is written by hand from this file and checked against the same test vectors.",
+  "version": "1.0.0",
+  "status": "proposed-for-freeze",
+  "units": {
+    "height": "mm (ball centre above the top of the bottom grille)",
+    "velocity": "mm/s",
+    "power": "per mille 0..1000",
+    "speed": "rpm",
+    "time": "ms (capture times in us)"
+  },
+  "ports": {
+    "m2_command": 5003,
+    "m3_control": 5005,
+    "m4_trajectory": 5006,
+    "m4_model": 5007,
+    "m5_gateway": 5010,
+    "http_websocket": 8080
+  },
+  "timeouts_ms": {
+    "m3_no_real_height": 200,
+    "m1_no_valid_fan_cmd": 100,
+    "m3_no_fan_state": 100,
+    "watchdog_max": 250,
+    "game_no_game_in": 200,
+    "command_unconfirmed": 500,
+    "module_offline": 3000
+  },
+  "serial": {
+    "baud": 115200,
+    "start": [165, 90],
+    "header": "type u8, len u8, session u32, seq u32 (all little-endian)",
+    "crc": {"name": "CRC-16/CCITT-FALSE", "poly": 4129, "init": 65535, "xorout": 0, "check_ascii": "123456789", "check": 10673},
+    "max_payload": 255,
+    "messages": {
+      "height": {
+        "type": 1, "len": 21, "from": "m2", "to": "m3", "rate": "every camera frame",
+        "fields": [
+          {"name": "raw_mm",     "wire": "i16", "unit": "mm"},
+          {"name": "filt_mm",    "wire": "i16", "unit": "mm"},
+          {"name": "vel_mm_s",   "wire": "i16", "unit": "mm/s"},
+          {"name": "flags",      "wire": "u8",  "bits": {"raw_valid": 1, "filt_valid": 2, "bridged": 4}},
+          {"name": "frame_no",   "wire": "u32"},
+          {"name": "capture_us", "wire": "u64", "unit": "us (camera clock)"},
+          {"name": "fps_x10",    "wire": "u16", "unit": "0.1 fps"}
+        ]
+      },
+      "fan_cmd": {
+        "type": 16, "len": 4, "from": "m3", "to": "m1", "rate": "100 Hz",
+        "fields": [
+          {"name": "bottom_rpm", "wire": "u16", "unit": "rpm", "min": 0, "max": 6000},
+          {"name": "top_level",  "wire": "u8",  "min": 0, "max": 3},
+          {"name": "flags",      "wire": "u8",  "bits": {"enable": 1, "rearm": 2}}
+        ]
+      },
+      "fan_config": {
+        "type": 17, "len": 8, "from": "m3", "to": "m1", "rate": "on change",
+        "fields": [
+          {"name": "kp_x1000",       "wire": "u16"},
+          {"name": "ki_x1000",       "wire": "u16"},
+          {"name": "rate_rpm_s",     "wire": "u16", "unit": "rpm/s"},
+          {"name": "power_limit_pm", "wire": "u16", "unit": "per mille", "max": 900}
+        ]
+      },
+      "fan_state": {
+        "type": 18, "len": 12, "from": "m1", "to": "m3", "rate": "100 Hz",
+        "fields": [
+          {"name": "bottom_rpm",      "wire": "u16", "unit": "rpm"},
+          {"name": "bottom_power_pm", "wire": "u16", "unit": "per mille"},
+          {"name": "top_power_pm",    "wire": "u16", "unit": "per mille"},
+          {"name": "state",           "wire": "u8",  "enum": "m1_state"},
+          {"name": "fault_code",      "wire": "u8",  "enum": "m1_fault"},
+          {"name": "echo_seq",        "wire": "u32"}
+        ]
+      },
+      "game_in": {
+        "type": 32, "len": 8, "from": "m3", "to": "game", "rate": "30 Hz",
+        "fields": [
+          {"name": "ball_mm",        "wire": "i16", "unit": "mm", "invalid": -32768},
+          {"name": "range_lo_mm",    "wire": "i16", "unit": "mm"},
+          {"name": "range_hi_mm",    "wire": "i16", "unit": "mm"},
+          {"name": "game_enabled",   "wire": "u8",  "min": 0, "max": 1},
+          {"name": "obstacle_speed", "wire": "u8",  "min": 1, "max": 10, "unit": "obstacle steps per 2 s"}
+        ]
+      },
+      "game_out": {
+        "type": 33, "len": 5, "from": "game", "to": "m3", "rate": "30 Hz and on events",
+        "fields": [
+          {"name": "target_level", "wire": "u8",  "min": 0, "max": 7},
+          {"name": "hit",          "wire": "u8",  "min": 0, "max": 1},
+          {"name": "phase",        "wire": "u8",  "enum": "game_phase"},
+          {"name": "score",        "wire": "u16"}
+        ]
+      }
+    }
+  },
+  "enums": {
+    "m1_state":   ["off", "armed", "run", "fault", "estop"],
+    "m1_fault":   ["none", "link_lost", "no_speed_at_start", "speed_signal_lost", "estop", "power_up", "internal"],
+    "m3_state":   ["idle", "launch", "run", "fault"],
+    "m3_fault":   ["none", "power_up", "no_height", "fan_state_lost", "m1_fault", "estop", "launch_failed"],
+    "m3_mode":    ["hold", "wave", "game"],
+    "game_phase": ["waiting", "countdown", "playing", "paused", "over"],
+    "shape":      ["hold", "sine", "asym"],
+    "dashboard_mode": ["hold", "sine", "asym", "game"]
+  },
+  "json": {
+    "common": {
+      "type":    {"type": "string", "required": true},
+      "src":     {"type": "string", "required": true, "enum": ["m1", "m2", "m3", "m4", "m5"]},
+      "session": {"type": "u32", "required": true},
+      "t":       {"type": "int", "required": true, "unit": "ms, sender monotonic clock"}
+    },
+    "messages": {
+      "height": {
+        "from": "m2", "to": ["m5", "m1tool"], "rate": "every frame",
+        "fields": {
+          "raw_mm":     {"type": "number", "nullable": true},
+          "raw_valid":  {"type": "bool", "required": true},
+          "filt_mm":    {"type": "number", "nullable": true},
+          "vel_mm_s":   {"type": "number", "nullable": true},
+          "filt_valid": {"type": "bool", "required": true},
+          "bridged":    {"type": "bool", "required": true},
+          "frame":      {"type": "u32", "required": true},
+          "capture_us": {"type": "int", "required": true},
+          "fps":        {"type": "number", "required": true}
+        }
+      },
+      "status": {
+        "from": "m3", "to": ["m5", "m4"], "rate": "30 Hz",
+        "fields": {
+          "state":           {"type": "string", "required": true, "enum": "m3_state"},
+          "fault":           {"type": "string", "required": true, "enum": "m3_fault"},
+          "mode":            {"type": "string", "required": true, "enum": "m3_mode"},
+          "target_valid":    {"type": "bool"},
+          "target_mm":       {"type": "number", "nullable": true},
+          "h_used_mm":       {"type": "number", "nullable": true},
+          "n_wanted_rpm":    {"type": "number", "nullable": true},
+          "rpm":             {"type": "number", "required": true},
+          "bottom_power_pm": {"type": "number", "required": true},
+          "top_power_pm":    {"type": "number", "required": true},
+          "top_level":       {"type": "int"},
+          "m1_state":        {"type": "int"},
+          "game_phase":      {"type": "int"},
+          "game_score":      {"type": "int"},
+          "ball_stuck":      {"type": "bool"},
+          "diag":            {"type": "object"}
+        }
+      },
+      "target_points": {
+        "from": "m4", "to": ["m3", "m5"], "rate": "30 Hz",
+        "fields": {
+          "points": {"type": "array", "required": true, "min_items": 1, "max_items": 16,
+                     "items": {"t": {"type": "int", "required": true, "unit": "ms, M4 clock"},
+                               "h": {"type": "number", "required": true, "unit": "mm"},
+                               "ff": {"type": "number", "unit": "rpm above hover"},
+                               "top": {"type": "int", "min": 0, "max": 3}}}
+        }
+      },
+      "model_height": {
+        "from": "m4", "to": ["m5"], "rate": "30 Hz",
+        "fields": {
+          "h_mm":  {"type": "number", "nullable": true},
+          "valid": {"type": "bool", "required": true},
+          "reset": {"type": "bool"}
+        }
+      },
+      "command": {
+        "from": "m5", "to": ["m2", "m3", "m4"], "rate": "on change",
+        "fields": {
+          "request_id": {"type": "u32", "required": true},
+          "cmd":   {"type": "string", "required": true, "enum": ["start", "stop", "reset", "mode", "set", "recalibrate"]},
+          "mode":  {"type": "string"},
+          "param": {"type": "string"},
+          "value": {"type": "number"}
+        }
+      },
+      "ack": {
+        "from": ["m2", "m3", "m4"], "to": ["m5"], "rate": "one per command",
+        "fields": {
+          "request_id": {"type": "u32", "required": true},
+          "cmd":     {"type": "string", "required": true},
+          "ok":      {"type": "bool", "required": true},
+          "pending": {"type": "bool"},
+          "param":   {"type": "string"},
+          "applied": {"type": "number", "nullable": true},
+          "reason":  {"type": "string", "required": true}
+        }
+      },
+      "marker": {
+        "from": "m5", "to": ["browser"], "rate": "on accepted change",
+        "fields": {
+          "request_id": {"type": "u32", "required": true},
+          "label":  {"type": "string", "required": true},
+          "param":  {"type": "string"},
+          "value":  {"type": "number", "nullable": true},
+          "module": {"type": "string", "required": true}
+        }
+      },
+      "health": {
+        "from": "m5", "to": ["browser"], "rate": "1 Hz",
+        "fields": {
+          "modules": {"type": "object", "required": true}
+        }
+      }
+    }
+  },
+  "parameters": [
+    {"name": "kp",              "owner": "m3", "min": 0,    "max": 200,   "step": 0.01, "default": 1.2,  "unit": "rpm/mm",   "label": "Kp (height)"},
+    {"name": "ki",              "owner": "m3", "min": 0,    "max": 200,   "step": 0.01, "default": 0.5,  "unit": "rpm/(mm s)", "label": "Ki (height)"},
+    {"name": "kd",              "owner": "m3", "min": 0,    "max": 50,    "step": 0.01, "default": 0.3,  "unit": "rpm s/mm", "label": "Kd (height)"},
+    {"name": "hover_rpm",       "owner": "m3", "min": 500,  "max": 6000,  "step": 10,   "default": 3000, "unit": "rpm",      "label": "Hover speed"},
+    {"name": "target_mm",       "owner": "m3", "min": 40,   "max": 900,   "step": 5,    "default": 500,  "unit": "mm",       "label": "Hold target (M3)", "display": {"unit": "cm", "scale": 0.1}},
+    {"name": "rate_rpm_s",      "owner": "m3", "min": 100,  "max": 20000, "step": 100,  "default": 8000, "unit": "rpm/s",    "label": "Rate limit"},
+    {"name": "n_min_rpm",       "owner": "m3", "min": 0,    "max": 3000,  "step": 10,   "default": 0,    "unit": "rpm",      "label": "Min speed"},
+    {"name": "n_max_rpm",       "owner": "m3", "min": 1000, "max": 6000,  "step": 10,   "default": 6000, "unit": "rpm",      "label": "Max speed"},
+    {"name": "obstacle_speed",  "owner": "m3", "min": 1,    "max": 10,    "step": 1,    "default": 3,    "unit": "",         "label": "Obstacle speed"},
+    {"name": "centre_mm",       "owner": "m4", "min": 100,  "max": 900,   "step": 5,    "default": 500,  "unit": "mm",       "label": "Centre",          "display": {"unit": "cm", "scale": 0.1}},
+    {"name": "amp_up_mm",       "owner": "m4", "min": 0,    "max": 400,   "step": 5,    "default": 150,  "unit": "mm",       "label": "Upper amplitude", "display": {"unit": "cm", "scale": 0.1}},
+    {"name": "amp_down_mm",     "owner": "m4", "min": 0,    "max": 400,   "step": 5,    "default": 150,  "unit": "mm",       "label": "Lower amplitude", "display": {"unit": "cm", "scale": 0.1}},
+    {"name": "freq_hz",         "owner": "m4", "min": 0.05, "max": 2.0,   "step": 0.05, "default": 0.2,  "unit": "Hz",       "label": "Frequency"},
+    {"name": "rise_fall_ratio", "owner": "m4", "min": 0.2,  "max": 1.0,   "step": 0.05, "default": 0.5,  "unit": "",         "label": "Rise-to-fall ratio"},
+    {"name": "top_assist",      "owner": "m4", "min": 0,    "max": 1,     "step": 0.05, "default": 0,    "unit": "",         "label": "Top-blower assist", "display": {"unit": "%", "scale": 100}},
+    {"name": "ff_enable",       "owner": "m4", "min": 0,    "max": 1,     "step": 1,    "default": 1,    "unit": "",         "label": "Feed-forward on"},
+    {"name": "threshold",       "owner": "m2", "min": 0,    "max": 255,   "step": 1,    "default": 200,  "unit": "",         "label": "Detection threshold"},
+    {"name": "filter_strength", "owner": "m2", "min": 0,    "max": 1,     "step": 0.05, "default": 0.5,  "unit": "",         "label": "Filter strength"}
+  ],
+  "read_only_limits": [
+    {"name": "height_timeout_ms",    "owner": "m3", "value": 200},
+    {"name": "fan_state_timeout_ms", "owner": "m3", "value": 100},
+    {"name": "abs_max_rpm",          "owner": "m3", "value": 6000},
+    {"name": "max_power_pm",         "owner": "m3", "value": 900},
+    {"name": "launch_push_ms",       "owner": "m3", "value": 1500}
+  ],
+  "commands": {
+    "start":       {"owner": "m3"},
+    "stop":        {"owner": "m3"},
+    "reset":       {"owner": "m3"},
+    "recalibrate": {"owner": "m2"},
+    "mode":        {"owner": ["m3", "m4"], "map": {"hold": {"m3": "hold", "m4": "hold"}, "sine": {"m3": "wave", "m4": "sine"}, "asym": {"m3": "wave", "m4": "asym"}, "game": {"m3": "game"}}}
+  }
+}

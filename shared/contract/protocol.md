@@ -1,54 +1,216 @@
-# Shared message protocol — draft baseline
+# Ultrasonik message contract — version 1.0.0
 
-**Status: DRAFT, not frozen.** M5 owns implementation and coordinates review with M1–M4 (issue #1). Source: November 2026 Project and Module Documentation, sections 2.2–2.6 and 8.3. This document is not a complete wire specification.
+**Status: proposed for freeze.** M5 owns this document. The byte layouts are the
+ones M3 has run since its first HIL tests and on the real ESP32 board, made
+official here, so M3 needs no change. Every other module builds against this version.
+A change after the freeze needs M5 and every affected team to agree, a new
+version number, and regenerated test vectors.
 
-## Transport and units
+Source of truth for code: [`schemas/contract.json`](schemas/contract.json). This page explains it.
 
-- Height: ball centre above bottom grille in mm; velocity: mm/s; speed: rpm; power: per mille (0–1000); time: ms (capture time may use µs). JSON may contain decimal frequency and gains.
-- Serial: 115200 baud, 8N1; little-endian multi-byte fields.
-- Binary frame: A5 5A (2 bytes), type (1), payload length (1), session ID (4), sequence (4), payload, CRC (2).
-- CRC-16/CCITT-FALSE: polynomial 0x1021, initial 0xFFFF, no reflection, final XOR 0x0000. Covers type through payload, excluding start bytes and CRC. ASCII 123456789 gives 0x29B1.
-- UDP: one JSON message per datagram with type, src, session and t. Gateway relays JSON to browsers via WebSocket.
+| Part | File |
+|---|---|
+| Machine-readable contract | `schemas/contract.json` |
+| Python implementation and validator | `python/ultrasonik_contract/` |
+| C/C++ implementation (header only, C99 and C++11) | `cpp/ultrasonik_contract.h` |
+| Test vectors (known bytes) | `test_vectors/vectors.json`, `test_vectors/json_vectors.json` |
+| Tests (T5.1) | `tests/run_tests.py` |
 
-## Message inventory
+## 1. Units and reference
 
-| Message | Direction / transport | Rate | Content |
+Height in mm, as the ball centre above the top of the bottom grille. Velocity in mm/s.
+Speed in rpm. Power in per mille (0–1000). Time in ms; camera capture times in µs.
+JSON may carry decimals (frequency in Hz, gains). The interface shows cm, % and s.
+Every device measures timeouts with its own monotonic clock from the moment a
+message arrives; times from different devices are never compared directly.
+
+## 2. Serial frames (real time, wired)
+
+115200 baud, 8N1. All multi-byte fields little-endian.
+
+```
+A5 5A | type u8 | len u8 | session u32 | seq u32 | payload (len bytes) | crc u16
+```
+
+* CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, no reflection, xorout 0x0000, over
+  type..payload (not the start bytes, not the CRC). `crc("123456789") = 0x29B1`.
+* Receiver: search A5 5A, wait for the whole frame, check the CRC. A wrong CRC drops
+  the frame, counts it, and restarts the search one byte after that frame's start,
+  so a corrupted length byte cannot hide the frames that follow.
+* **Session / sequence.** A sender picks a random session id at start (hardware RNG
+  or the OS) and numbers its frames from 0, one higher for every frame, even when
+  the content repeats. A receiver keeps one tracker per sender:
+  same session and `seq <= last` → **old**, ignored, and never refreshes a timeout;
+  a different session → **new session**: forget the old one, accept from this number.
+  A new session never starts the blowers by itself.
+
+### Payloads
+
+| Type | Message | From → to | Len | Payload (little-endian) |
+|---|---|---|---|---|
+| 0x01 | `height` | M2 → M3 | 21 | `raw_mm i16, filt_mm i16, vel_mm_s i16, flags u8, frame_no u32, capture_us u64, fps_x10 u16` |
+| 0x10 | `fan_cmd` | M3 → M1 | 4 | `bottom_rpm u16, top_level u8 (0–3), flags u8` |
+| 0x11 | `fan_config` | M3 → M1 | 8 | `kp_x1000 u16, ki_x1000 u16, rate_rpm_s u16, power_limit_pm u16` |
+| 0x12 | `fan_state` | M1 → M3 | 12 | `bottom_rpm u16, bottom_power_pm u16, top_power_pm u16, state u8, fault_code u8, echo_seq u32` |
+| 0x20 | `game_in` | M3 → game | 8 | `ball_mm i16 (-32768 = invalid), range_lo_mm i16, range_hi_mm i16, game_enabled u8, obstacle_speed u8 (1–10)` |
+| 0x21 | `game_out` | game → M3 | 5 | `target_level u8 (0–7), hit u8, phase u8, score u16` |
+
+Flags: `height.flags` bit0 raw valid, bit1 filtered valid, bit2 bridged.
+`fan_cmd.flags` bit0 enable, bit1 re-arm.
+
+Enums:
+
+| Name | Values (index = wire value) |
+|---|---|
+| `fan_state.state` | 0 off, 1 armed, 2 run, 3 fault, 4 estop |
+| `fan_state.fault_code` | 0 none, 1 link_lost, 2 no_speed_at_start, 3 speed_signal_lost, 4 estop, 5 power_up, 6 internal |
+| `game_out.phase` | 0 waiting, 1 countdown, 2 playing, 3 paused, 4 over |
+
+## 3. Network messages (JSON over UDP)
+
+One JSON object per datagram, at most 1400 bytes, ASCII, no NaN/Infinity.
+Every message has these fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `type` | string | message name |
+| `src` | `m1`…`m5` | sender |
+| `session` | u32 | sender's random session id (changes when it restarts) |
+| `t` | integer ms | sender's monotonic clock |
+
+Receivers ignore unknown extra fields, so a sender may add diagnostics.
+
+| Message | From → to | Rate | Fields (✱ required) |
 |---|---|---|---|
-| height | M2 → M3 serial; M2 → M5/M1 tool UDP | every frame ≥60 Hz | raw height and validity, filtered height, velocity, validity, bridged, frame number, capture time, fps |
-| fan_cmd | M3 → M1 serial | 100 Hz | requested bottom rpm, top assist, enable, re-arm, sequence |
-| fan_config | M3 → M1 serial | on change | speed-loop gains, rate and power limits |
-| fan_state | M1 → M3 serial | 100 Hz | measured bottom speed, applied power, state, fault, echoed sequence |
-| target_points | M4 → M3 UDP | 30 Hz | timestamped heights up to 200 ms ahead, extra rpm above hover, top assist |
-| game_in | M3 → M5 game board serial | 30 Hz | height or invalid, usable range, game enabled, obstacle speed |
-| game_out | M5 game board → M3 serial | 30 Hz and events | target level, hit, phase, score |
-| status | M3 → M5/M4 UDP | 30 Hz | state, mode, target, height used, speed/power, game phase/score, fault |
-| model_height | M4 → M5 UDP | 30 Hz | predicted ghost-ball height |
-| command, ack | M5 ↔ M2/M3/M4 UDP | on change | parameter, value, request ID; result, applied value or reason |
-| marker, health | M5 → browser WebSocket | on change / 1 Hz | accepted parameter changes; module online state |
+| `height` | M2 → M5, M1 tool | every frame | `raw_mm` (null if invalid), `raw_valid`✱, `filt_mm`, `vel_mm_s`, `filt_valid`✱, `bridged`✱, `frame`✱, `capture_us`✱, `fps`✱ |
+| `status` | M3 → M5, M4 | 30 Hz | `state`✱ (idle, launch, run, fault), `fault`✱ (none, power_up, no_height, fan_state_lost, m1_fault, estop, launch_failed), `mode`✱ (hold, wave, game), `target_valid`, `target_mm`, `h_used_mm`, `n_wanted_rpm`, `rpm`✱, `bottom_power_pm`✱, `top_power_pm`✱, `top_level`, `m1_state`, `game_phase`, `game_score`, `ball_stuck`, `diag` |
+| `target_points` | M4 → M3 (and M5) | 30 Hz | `points`✱: 1–16 × `{t✱ (ms, M4 clock), h✱ (mm), ff (extra rpm above hover), top (0–3)}`, up to 200 ms ahead |
+| `model_height` | M4 → M5 | 30 Hz | `h_mm` (null if none), `valid`✱, `reset` (true on the sample where it was reset to the measured height) |
+| `command` | M5 → M2, M3, M4 | on change | `request_id`✱ (u32), `cmd`✱ (`start`, `stop`, `reset`, `mode`, `set`, `recalibrate`), `mode` (for `mode`), `param` and `value` (for `set`) |
+| `ack` | M2, M3, M4 → M5 | one per command | `request_id`✱, `cmd`✱, `ok`✱, `pending` (Reset accepted, waiting for M1 armed), `param`, `applied` (value in force now), `reason`✱ |
+| `marker` | M5 → browsers | each accepted change | `request_id`✱, `label`✱, `param`, `value`, `module`✱ |
+| `health` | M5 → browsers | 1 Hz | `modules`✱: `{m2: {online, age_ms, msgs, bad}, …}` |
 
-## Safety and freshness
+Ack reasons: `ok`, `pending_m1_armed`, `unknown_param`, `read_only`, `out_of_range`,
+`not_a_number`, `conflict`, `wrong_state`, `wrong_mode`, `unknown_command`,
+`no_height`, `m1_not_armed`, `m1_fault`, `estop`, `no_target`, `no_fan_state`,
+`not_game_mode`, `infeasible` (M4: the ball cannot follow these settings).
 
-- New serial frames carry increasing sequence numbers within a session. Duplicate and older frames are ignored and must not refresh timeouts.
-- New sender sessions reset receiver sequence tracking. Restart behavior must be verified per module; returning traffic cannot automatically restart blowers.
-- M3: no new real measurement for 200 ms → Fault and disabled zero-speed command. Bridged and duplicate heights never refresh this timer.
-- M1: no new valid fan_cmd for 100 ms → outputs off. M3: missing fan_state for 100 ms → Fault.
-- Missing trajectory/game targets: hold last target. Game pauses after 200 ms without game_in. Command unconfirmed after 500 ms; module offline after 3 s.
-- Receiver monotonic clocks measure timeouts; camera capture-time differences determine PID dt. Target clock offsets require explicit handling.
-- Hardware watchdog cutoff at most 250 ms; E-stop independently cuts supply. These are not software-only validation claims.
+**Command handling.** The receiver range-checks every command and answers it with
+exactly one `ack`. A command with the same `session` and `request_id` as the last
+one is answered again, not applied twice. A command with no ack within 500 ms is
+shown as unconfirmed.
 
-## Port baseline
+### Ports
 
-M2 commands 5003; M3 5005; M4 trajectory 5006 and model 5007; M5 gateway 5010; HTTP/WebSocket 8080. Use configuration files.
+| Port | Listener |
+|---|---|
+| 5003 | M2 commands |
+| 5005 | M3 control board (command, target_points) |
+| 5006 | M4 trajectory program (command, status) |
+| 5007 | M4 model program (status) |
+| 5010 | M5 gateway (height, status, model_height, ack, target_points) |
+| 8080 | M5 HTTP and WebSocket |
 
-## Freeze checklist (M5 with all affected teams)
+Every program reads its ports, host addresses, serial port names and camera index
+from a configuration file (`config/system.example.json`).
 
-- [ ] Define exact message type IDs, field names, widths, signedness, units, ranges and payload layouts; CRC byte order and parser resynchronization.
-- [ ] Define JSON schemas, request ID and retry/duplicate handling, timestamps and session behavior.
-- [ ] Resolve ambiguous restart cases, sequence wrap and command scheduling tolerances with affected teams.
-- [ ] Specify characterization CSV, model file and session log formats.
-- [ ] Implement compatible Python/C++ codecs and validators.
-- [ ] Create golden vectors for every message plus malformed, duplicate and restarted-session cases.
-- [ ] Run T5.1 on Windows/Linux; document actual results.
-- [ ] Obtain affected teams' agreement; record version and freeze date.
+## 4. Live parameters
 
-No new field layouts, IDs or safety limits are approved by this draft. A protocol change after freeze requires coordinated review.
+The dashboard can only offer what is in this table; it takes the names and ranges
+from `schemas/contract.json`, so an out-of-range value cannot be entered. The owner
+module checks the range again and answers with an `ack`.
+
+| Name | Owner | Range | Unit |
+|---|---|---|---|
+| `kp`, `ki`, `kd` | M3 | 0–200, 0–200, 0–50 | rpm per mm (… s) |
+| `hover_rpm` | M3 | 500–6000 | rpm |
+| `target_mm` | M3 | 40–900 | mm |
+| `rate_rpm_s` | M3 | 100–20000 | rpm/s |
+| `n_min_rpm`, `n_max_rpm` | M3 | 0–3000, 1000–6000 | rpm |
+| `obstacle_speed` | M3 | 1–10 | — |
+| `centre_mm` | M4 | 100–900 | mm |
+| `amp_up_mm`, `amp_down_mm` | M4 | 0–400 | mm |
+| `freq_hz` | M4 | 0.05–2.0 | Hz |
+| `rise_fall_ratio` | M4 | 0.2–1.0 | rise time / fall time |
+| `top_assist` | M4 | 0–1 | — |
+| `ff_enable` | M4 | 0–1 | — |
+| `threshold` | M2 | 0–255 | grey level |
+| `filter_strength` | M2 | 0–1 | — |
+
+Read-only safety values (visible, never writable by any message):
+`height_timeout_ms` 200, `fan_state_timeout_ms` 100, `abs_max_rpm` 6000,
+`max_power_pm` 900, `launch_push_ms` 1500.
+
+Commands: `start`, `stop`, `reset` → M3. `recalibrate` → M2. The dashboard
+mode (`hold`, `sine`, `asym`, `game`) is sent as `mode` to M3 (`hold`, `wave`, `wave`,
+`game`) and, except for `game`, to M4 (`hold`, `sine`, `asym`).
+
+## 5. Gateway ↔ browser (WebSocket, port 8080, path `/ws`)
+
+Every frame is one JSON object with a `ws` field. The gateway time `rx` (ms since
+the gateway session started) is the one shared clock for graphs.
+
+Gateway → browser:
+
+| `ws` | Content |
+|---|---|
+| `hello` | `client`, `contract`, `replay` (bool), `controller` (client id or null), `params` (last confirmed values), `parameters` (the contract table) |
+| `data` | `items`: `[{rx, msg}]`: rig messages, at most 30 per second, newest value per sender and type |
+| `event` | `rx`, `msg`: every `ack`, `marker` and `health`; never dropped |
+| `control` | `controller`: the client that holds control (null = nobody) |
+| `cmd_state` | `client_req`, `state` (`pending`, `confirmed`, `refused`, `unconfirmed`), `reason`, `param`, `value`, `applied` |
+| `error` | `reason` (e.g. `not_controller`, `replay_mode`, `bad_request`) |
+
+Browser → gateway:
+
+| `ws` | Content |
+|---|---|
+| `control` | `action`: `take` or `release`. Only one browser holds control; others watch. |
+| `cmd` | `client_req`, `cmd`, and `param`/`value` or `mode`. Accepted only from the controller and never in replay mode. |
+
+## 6. Files
+
+**Session log** (gateway): JSON lines, `session_YYYY-MM-DD_HH-MM-SS.jsonl`.
+Line 1: `{"log": "ultrasonik-session", "contract": "1.0.0", "started": "..."}`.
+Then one line per message: `{"rx": ms, "dir": "in"|"out"|"note", "peer": "...", "msg": {...}}`
+at full rate, plus every command and marker.
+
+**Characterization dataset** (M1 tool → M4, M3): CSV with the header
+`t_ms,test,run,cmd_rpm,top_level,direct_pwm_pm,rpm,bottom_power_pm,top_power_pm,m1_state,height_mm,height_valid`.
+Empty `height_mm` means no height. One file per test plan; `t_ms` never goes back
+within one `(test, run)`.
+
+**Model parameter file** (M4 → M3 simulator):
+`{"model": "ultrasonik-plant", "version": 1, "coefficients": {"name": number, ...}, "source": "..."}`.
+
+Validate any of these, or a single JSON message, with:
+
+```
+python -m ultrasonik_contract FILE [FILE ...]      (from shared/contract/python)
+```
+
+## 7. Timeouts and fixed safety values
+
+| What | Value | Who |
+|---|---|---|
+| No new real height → M3 fault, blowers off | 200 ms | M3 |
+| No new valid `fan_cmd` → M1 outputs off | 100 ms | M1 |
+| No `fan_state` → M3 fault | 100 ms | M3 |
+| Hardware watchdog cut-off | ≤ 250 ms | hardware |
+| No `game_in` → game paused | 200 ms | game board |
+| Command without ack → unconfirmed | 500 ms | M5 |
+| No message → module offline | 3 s | M5 |
+
+These values are not parameters and no message can change them.
+
+## 8. Freeze checklist
+
+- [x] Message type ids, field names, widths, signedness, units, ranges and payload layouts
+- [x] CRC byte order (little-endian) and parser resynchronisation
+- [x] JSON fields, request id and repeated-command handling, timestamps, sessions
+- [x] Characterization CSV, model file and session log formats
+- [x] Python and C/C++ implementations, validator
+- [x] Golden vectors for every message, plus malformed, duplicate and restarted-session cases
+- [x] T5.1 passes locally (Linux); Windows run in CI (`.github/workflows/m5-gateway-dashboard-game.yml`)
+- [ ] Agreement of M1, M2, M3, M4 recorded (name and date) — then status becomes **frozen**
