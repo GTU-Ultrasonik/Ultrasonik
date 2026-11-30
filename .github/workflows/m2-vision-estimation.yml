@@ -1,0 +1,47 @@
+# M2 module verification (R2.13): the module's single command on Windows and Linux.
+# Software tests on synthetic videos (S) only; camera bench tests are not run here.
+name: M2 vision estimation
+
+on:
+  pull_request:
+    paths:
+      - "modules/m2-vision-estimation/**"
+      - ".github/workflows/m2-vision-estimation.yml"
+  push:
+    branches: [main]
+    paths:
+      - "modules/m2-vision-estimation/**"
+      - ".github/workflows/m2-vision-estimation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: M2 / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: modules/m2-vision-estimation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r requirements.txt
+      - name: Single command (tests/run_all.py)
+        run: python tests/run_all.py
+      - name: Report to job summary
+        if: always()
+        run: cat "$(ls -t reports/generated/report_*.md | head -1)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m2-report-${{ matrix.os }}
+          path: modules/m2-vision-estimation/reports/generated/

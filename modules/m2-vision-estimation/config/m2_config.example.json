@@ -1,0 +1,69 @@
+{
+  "_comment": "M2 settings. Copy to m2_config.json (not committed) and adapt the camera index, serial port and UDP targets. Geometry values are the rig design (Section 3); confirm them on the rig.",
+
+  "camera": {
+    "index": 0,
+    "width": 640,
+    "height": 480,
+    "fps": 60,
+    "profile": "auto"
+  },
+
+  "geometry": {
+    "_comment": "Camera turned 90 degrees: image column = height axis, left = bottom grille (0 mm).",
+    "ball_strip": [222, 258, 20, 620],
+    "mark_band": [204, 220, 10, 630],
+    "mark_heights_mm": [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000],
+    "principal_col": 320.0,
+    "marks_distance_mm": 800.0,
+    "ball_behind_marks_mm": 23.0,
+    "ball_diameter_mm": 40.0,
+    "tube_min_mm": 0.0,
+    "tube_max_mm": 1000.0,
+    "calibration_degree": 2
+  },
+
+  "detection": {
+    "threshold": 170,
+    "mark_threshold": 120,
+    "open_kernel_px": 5,
+    "area_min_ratio": 0.5,
+    "area_max_ratio": 1.6,
+    "circularity_min": 0.6
+  },
+
+  "checks": {
+    "jump_limit_mm": 60.0,
+    "reacquire_frames": 3,
+    "fps_floor": 55.0,
+    "fps_window_s": 1.0,
+    "fps_min_span_s": 0.25,
+    "mark_check_interval_s": 60.0,
+    "mark_tolerance_px": 2.0
+  },
+
+  "estimator": {
+    "filter_strength": 0.8,
+    "accel_agile_mm_s2": 3000.0,
+    "accel_smooth_min_mm_s2": 30.0,
+    "meas_sigma_mm": 1.0,
+    "blend_start_mm": 1.0,
+    "blend_width_mm": 2.0,
+    "gate_sigma": 6.0,
+    "gate_min_mm": 20.0,
+    "bridge_max_frames": 5,
+    "bridge_max_s": 0.080,
+    "warmup_frames": 3,
+    "camera_delay_ms": 30.0
+  },
+
+  "outputs": {
+    "serial_port": null,
+    "serial_baud": 115200,
+    "udp_targets": [["127.0.0.1", 5010]],
+    "command_port": 5003,
+    "command_bind": "0.0.0.0"
+  },
+
+  "calibration_file": "config/calibration.json"
+}
