@@ -1,0 +1,5 @@
+numpy==2.4.6
+opencv-python-headless==5.1.0.95
+pyserial==3.5
+pytest==9.2.0
+matplotlib==3.10.0  # plots in the report and the live demo view

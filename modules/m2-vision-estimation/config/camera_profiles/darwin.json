@@ -1,0 +1,13 @@
+{
+  "_comment": "macOS (development only, not a project platform): AVFoundation ignores most manual settings.",
+  "backends": ["AVFOUNDATION"],
+  "fourcc": null,
+  "buffer_size": 1,
+  "auto_exposure": null,
+  "exposure": null,
+  "gain": null,
+  "auto_white_balance": null,
+  "white_balance": null,
+  "autofocus": null,
+  "focus": null
+}

@@ -1,0 +1,54 @@
+{
+  "_comment": "Golden height frames (PROVISIONAL layout = M3's CT_HEIGHT). Cross-checked once against M3's own Python mirror (modules/m3-control-firmware/standins/hil/m3sim/contract.py) when written; M2 does not import M3 code.",
+  "crc_check": {
+    "ascii": "123456789",
+    "crc": "0x29B1"
+  },
+  "frames": [
+    {
+      "name": "valid, filtered",
+      "session": 439041101,
+      "seq": 100,
+      "hex": "a55a01154d3c2b1a640000000002ff01a9ff03d2040000a5133a01000000005902174e",
+      "fields": {
+        "raw_mm": 512,
+        "filt_mm": 511,
+        "vel_mm_s": -87,
+        "flags": 3,
+        "frame_no": 1234,
+        "capture_us": 20583333,
+        "fps_x10": 601
+      }
+    },
+    {
+      "name": "bridged",
+      "session": 439041101,
+      "seq": 101,
+      "hex": "a55a01154d3c2b1a650000000000fd01aaff06d3040000c0543a01000000005702c9f7",
+      "fields": {
+        "raw_mm": 0,
+        "filt_mm": 509,
+        "vel_mm_s": -86,
+        "flags": 6,
+        "frame_no": 1235,
+        "capture_us": 20600000,
+        "fps_x10": 599
+      }
+    },
+    {
+      "name": "all invalid",
+      "session": 439041101,
+      "seq": 102,
+      "hex": "a55a01154d3c2b1a660000000000000000000007000000bbc70100000000000000e3d0",
+      "fields": {
+        "raw_mm": 0,
+        "filt_mm": 0,
+        "vel_mm_s": 0,
+        "flags": 0,
+        "frame_no": 7,
+        "capture_us": 116667,
+        "fps_x10": 0
+      }
+    }
+  ]
+}
