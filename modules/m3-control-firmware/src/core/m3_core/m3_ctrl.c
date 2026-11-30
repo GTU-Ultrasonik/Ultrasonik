@@ -34,6 +34,7 @@ void m3_ctrl_init(m3_ctrl_t *c, const m3_ctrl_cfg_t *cfg, uint32_t session, uint
     m3_fsm_init(&c->fsm, now_ms);
     m3_tbuf_init(&c->tbuf);
     m3_stuck_init(&c->stuck);
+    m3_fcfg_init(&c->fan_config);
     c->session = session;
 }
 
@@ -82,9 +83,12 @@ bool m3_ctrl_on_height(m3_ctrl_t *c, uint32_t session, const ct_height_t *m, uin
                        ct_fan_cmd_t *cmd, uint32_t *seq)
 {
     m3_hg_out_t g = m3_hgate_on_height(&c->hgate, session, m, now);
-    if (!g.accepted) return false; /* repeated / old frame: no control step */
+    if (!g.accepted) return false;
 
-    if (g.src != HG_SRC_NONE) c->h_used_mm = g.h_mm;
+    c->game_height_valid = (g.src != HG_SRC_NONE);
+
+    if (g.src != HG_SRC_NONE)
+        c->h_used_mm = g.h_mm;
 
     m3_cond_t k = m3_ctrl_conditions(c, now);
     m3_fsm_tick(&c->fsm, &k, now);
@@ -195,4 +199,71 @@ m3_tbuf_result_t m3_ctrl_on_target_points(m3_ctrl_t *c, uint32_t session, int64_
 {
     if (c->game_mode) return TB_IGNORED;
     return m3_tbuf_push(&c->tbuf, session, msg_t_ms, pts, n, now_ms);
+}
+m3_fcfg_result_t m3_ctrl_stage_fan_config(
+    m3_ctrl_t *c,
+    const ct_fan_config_t *value,
+    const m3_fcfg_limits_t *limits
+)
+{
+    return m3_fcfg_stage(
+        &c->fan_config,
+        value,
+        limits,
+        c->fsm.state == ST_IDLE
+    );
+}
+
+bool m3_ctrl_peek_fan_config(
+    const m3_ctrl_t *c,
+    ct_fan_config_t *out
+)
+{
+    if (c->fsm.state != ST_IDLE)
+        return false;
+
+    return m3_fcfg_peek(
+        &c->fan_config,
+        out
+    );
+}
+
+void m3_ctrl_fan_config_sent(m3_ctrl_t *c)
+{
+    m3_fcfg_mark_sent(&c->fan_config);
+}
+
+size_t m3_ctrl_build_fan_config_frame(
+    const m3_ctrl_t *c,
+    uint32_t now,
+    uint8_t last_fan_flags,
+    uint8_t *frame
+)
+{
+    ct_fan_config_t config;
+
+    if (!m3_ctrl_peek_fan_config(c, &config))
+        return 0;
+
+    m3_cond_t conditions = m3_ctrl_conditions(c, now);
+
+    if (!conditions.fan_state_fresh ||
+        c->fs.state != M1_ARMED)
+        return 0;
+
+    if (last_fan_flags & (CT_FCMD_ENABLE | CT_FCMD_REARM))
+        return 0;
+
+    uint8_t payload[CT_FAN_CONFIG_LEN];
+
+    uint8_t n = ct_pack_fan_config(payload, &config);
+
+    return ct_encode_frame(
+        frame,
+        CT_FAN_CONFIG,
+        c->session,
+        c->out_seq,
+        payload,
+        n
+    );
 }

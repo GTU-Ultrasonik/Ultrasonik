@@ -148,6 +148,7 @@ bool ct_unpack_height(const uint8_t *p, uint8_t len, ct_height_t *m);
 uint8_t ct_pack_fan_cmd(uint8_t *p, const ct_fan_cmd_t *m);
 bool ct_unpack_fan_cmd(const uint8_t *p, uint8_t len, ct_fan_cmd_t *m);
 uint8_t ct_pack_fan_config(uint8_t *p, const ct_fan_config_t *m);
+bool ct_unpack_fan_config(const uint8_t *p, uint8_t len, ct_fan_config_t *m);
 uint8_t ct_pack_fan_state(uint8_t *p, const ct_fan_state_t *m);
 bool ct_unpack_fan_state(const uint8_t *p, uint8_t len, ct_fan_state_t *m);
 uint8_t ct_pack_game_in(uint8_t *p, const ct_game_in_t *m);

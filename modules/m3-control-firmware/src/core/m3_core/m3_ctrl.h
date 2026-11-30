@@ -15,6 +15,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+
+#include "m3_fan_config.h"
 #include "m3_contract.h"
 #include "m3_fsm.h"
 #include "m3_height_gate.h"
@@ -66,6 +68,8 @@ typedef struct {
     ct_fan_state_t fs;
 
     float h_used_mm;
+    bool game_height_valid;
+    m3_fcfg_t fan_config;
     float n_wanted;     /* last wanted bottom speed (rpm) */
     uint8_t top_level;
 
@@ -95,6 +99,28 @@ m3_tbuf_result_t m3_ctrl_on_target_points(m3_ctrl_t *c, uint32_t session, int64_
                                           const m3_tpoint_t *pts, uint8_t n, uint32_t now_ms);
 
 m3_cond_t m3_ctrl_conditions(const m3_ctrl_t *c, uint32_t now_ms);
+
+
+m3_fcfg_result_t m3_ctrl_stage_fan_config(
+    m3_ctrl_t *c,
+    const ct_fan_config_t *value,
+    const m3_fcfg_limits_t *limits
+);
+
+bool m3_ctrl_peek_fan_config(
+    const m3_ctrl_t *c,
+    ct_fan_config_t *out
+);
+
+void m3_ctrl_fan_config_sent(m3_ctrl_t *c);
+
+
+size_t m3_ctrl_build_fan_config_frame(
+    const m3_ctrl_t *c,
+    uint32_t now,
+    uint8_t last_fan_flags,
+    uint8_t *frame
+);
 
 #ifdef __cplusplus
 }

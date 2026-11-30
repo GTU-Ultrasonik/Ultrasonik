@@ -159,6 +159,18 @@ uint8_t ct_pack_fan_config(uint8_t *p, const ct_fan_config_t *m)
     return CT_FAN_CONFIG_LEN;
 }
 
+bool ct_unpack_fan_config(const uint8_t *p, uint8_t len, ct_fan_config_t *m)
+{
+    if (len != CT_FAN_CONFIG_LEN) return false;
+
+    m->kp_x1000 = get16(&p[0]);
+    m->ki_x1000 = get16(&p[2]);
+    m->rate_rpm_s = get16(&p[4]);
+    m->power_limit_pm = get16(&p[6]);
+
+    return true;
+}
+
 uint8_t ct_pack_fan_state(uint8_t *p, const ct_fan_state_t *m)
 {
     put16(&p[0], m->bottom_rpm);
