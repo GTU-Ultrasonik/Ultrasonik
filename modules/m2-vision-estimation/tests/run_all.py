@@ -141,7 +141,7 @@ def make_plots(osname: str) -> list[str]:
         a1.legend(fontsize=8)
         a2.hist(d["age_ms"], bins=60, color="tab:purple")
         a2.axvline(8.33, color="tab:red", ls="--", label="one frame period")
-        a2.set_xlabel("frame age when taken, ms")
+        a2.set_xlabel("wait from arrival to processing, ms")
         a2.legend(fontsize=8)
         fig.suptitle(f"R2.2 120 fps feed, processing slowed on purpose - {osname}", fontsize=10)
         fig.tight_layout()

@@ -28,6 +28,7 @@ class Frame:
     t_s: float                       # capture time, seconds on the camera clock (monotonic)
     truth_mm: float | None = None    # synthetic sources only
     seen_mm: float | None = None
+    arrived_s: float = 0.0           # monotonic time the grabber handed it over (frame age)
 
 
 class Source(Protocol):
@@ -173,6 +174,7 @@ class LatestSlot:
         self.closed = False
 
     def put(self, f: Frame) -> None:
+        f.arrived_s = time.monotonic()
         with self.cond:
             if self.frame is not None and self.frame.frame_no > self.taken_no:
                 self.skipped += 1          # never processed: a newer frame replaces it
