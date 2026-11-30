@@ -1,0 +1,12 @@
+{
+  "_comment": "Copy to gateway.json (not committed) and set the addresses of your machines. Ports default to the contract.",
+  "bind_host": "0.0.0.0",
+  "http_port": 8080,
+  "destinations": {
+    "m2": {"host": "127.0.0.1", "port": 5003},
+    "m3": {"host": "192.168.137.50", "port": 5005},
+    "m4": {"host": "127.0.0.1", "port": 5006}
+  },
+  "log_dir": "../logs",
+  "log_enabled": true
+}
