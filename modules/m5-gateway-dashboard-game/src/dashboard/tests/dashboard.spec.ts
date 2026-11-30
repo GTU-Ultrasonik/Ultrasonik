@@ -203,7 +203,7 @@ test("R5.9a replay: markers at the right time, CSV and PNG, memory stable", asyn
   const pass = check.markers > 0 && check.worst <= oneSample && csvText.startsWith("rx_s,target_mm")
     && csvText.split("\n").length > 100 && pngHead === "89504e470d0a1a0a" && growth < 5
     && /^ultrasonik_\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\.(csv|png)$/.test(csv.suggestedFilename());
-  record("R5.9", "labelled line at the right time (±1 sample); CSV and PNG saved; memory stable",
+  record("R5.9", "replay in the dashboard", "labelled line at the right time (±1 sample); CSV and PNG saved; memory stable",
     `${check.markers} markers, worst ${(check.worst * 1000).toFixed(1)} ms; CSV ${csvText.split("\n").length} lines; PNG ok; heap ${heap0.toFixed(1)} → ${heap1.toFixed(1)} MB`,
     pass, `${duration / 1000} s replay${LONG ? "" : " (quick run; M5_LONG=1 for 10 min)"}; markers: ${check.labels.slice(0, 5).join(" | ")}`);
   expect(check.markers).toBeGreaterThan(0);
