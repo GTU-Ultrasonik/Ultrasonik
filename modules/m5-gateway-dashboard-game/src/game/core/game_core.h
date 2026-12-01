@@ -104,6 +104,13 @@ void game_render(const game_t *g, uint8_t grid[GAME_LEVELS][GAME_COLS]);
 
 bool game_buzzer_on(const game_t *g, uint32_t now);
 
+/* Position of a display pixel in the LED chain. The display is GAME_COLS strips of
+ * GAME_LEVELS LEDs (one strip per column) chained one after the other.
+ *   first_col  : column of the first strip in the chain (1 = next to the tube, or 7)
+ *   serpentine : true when every second strip runs top to bottom (data in at the top)
+ * Returns -1 for a position outside the display. */
+int game_led_index(unsigned col, unsigned level, unsigned first_col, bool serpentine);
+
 #ifdef __cplusplus
 }
 #endif

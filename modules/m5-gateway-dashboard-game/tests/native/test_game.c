@@ -255,8 +255,30 @@ static void test_full_game_with_spawns(void)
     printf("full game: score %u after %u ms\n", g.score, (unsigned)t);
 }
 
+static void test_led_index(void)
+{
+    /* every pixel maps to a different LED, for every wiring option */
+    for (unsigned fc = 1; fc <= GAME_COLS; fc += GAME_COLS - 1)
+        for (int s = 0; s < 2; s++) {
+            int seen[GAME_COLS * GAME_LEVELS] = {0};
+            for (unsigned col = 1; col <= GAME_COLS; col++)
+                for (unsigned lv = 0; lv < GAME_LEVELS; lv++) {
+                    int i = game_led_index(col, lv, fc, s != 0);
+                    CHECK(i >= 0 && i < (int)(GAME_COLS * GAME_LEVELS), "index range");
+                    if (i >= 0 && i < (int)(GAME_COLS * GAME_LEVELS)) seen[i]++;
+                }
+            for (unsigned i = 0; i < GAME_COLS * GAME_LEVELS; i++) CHECK(seen[i] == 1, "LED %u used once", i);
+        }
+    CHECK(game_led_index(1, 0, 1, false) == 0, "first LED = column 1, bottom");
+    CHECK(game_led_index(2, 0, 1, false) == 8, "second strip");
+    CHECK(game_led_index(2, 0, 1, true) == 15, "serpentine: second strip from the top");
+    CHECK(game_led_index(7, 7, 7, false) == 7, "chain starting at column 7");
+    CHECK(game_led_index(8, 0, 1, false) == -1 && game_led_index(1, 8, 1, false) == -1, "outside");
+}
+
 int main(void)
 {
+    test_led_index();
     test_levels_and_hysteresis();
     test_R5_10_each_press_counted_once();
     test_target_moves_one_level_per_press();

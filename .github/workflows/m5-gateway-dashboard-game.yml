@@ -52,7 +52,11 @@ jobs:
               sudo apt-get update && sudo apt-get install -y gcc g++
             fi
           fi
-      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install -r requirements.txt platformio==6.1.18
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: m5-pio-${{ runner.os }}-${{ hashFiles('modules/m5-gateway-dashboard-game/src/game/platformio.ini') }}
       - name: Dashboard packages and browser
         working-directory: modules/m5-gateway-dashboard-game/src/dashboard
         run: |

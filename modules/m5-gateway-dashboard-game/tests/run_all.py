@@ -73,6 +73,7 @@ def main() -> int:
     ap.add_argument("--long", action="store_true", help="documented durations (10 min tests)")
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--no-native", action="store_true")
+    ap.add_argument("--no-firmware", action="store_true", help="skip the game board firmware build")
     args = ap.parse_args()
 
     stamp = dt.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
@@ -121,6 +122,16 @@ def main() -> int:
                 add(req, "tests/native/test_game.c", limit, value, verdict == "pass", "native, game core")
         last = [ln for ln in out.splitlines() if "checks" in ln]
         part("game native tests", code == 0, last[-1] if last else out[-200:])
+
+    # 2b. game board firmware build (PlatformIO; the first build downloads the ESP32 toolchain)
+    pio = shutil.which("pio") or shutil.which("platformio")
+    if args.no_firmware:
+        part("game board firmware build", None, "skipped (--no-firmware)")
+    elif pio is None:
+        part("game board firmware build", None, "not run: PlatformIO not installed (pip install platformio)")
+    else:
+        code, out = sh([pio, "run", "-d", MODULE / "src/game", "-e", "esp32", "-e", "esp32_knob"], timeout=1800)
+        part("game board firmware build", code == 0, "esp32 and esp32_knob built" if code == 0 else out[-300:])
 
     # 3. Python tests: gateway, replay, trace, game board over frames
     code, out = sh([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/python"], env=env)

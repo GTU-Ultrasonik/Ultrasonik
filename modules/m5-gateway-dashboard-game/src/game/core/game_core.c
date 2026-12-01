@@ -222,3 +222,11 @@ void game_render(const game_t *g, uint8_t grid[GAME_LEVELS][GAME_COLS])
 }
 
 bool game_buzzer_on(const game_t *g, uint32_t now) { return g->buzz_until && !after(now, g->buzz_until); }
+
+int game_led_index(unsigned col, unsigned level, unsigned first_col, bool serpentine)
+{
+    if (col < 1 || col > GAME_COLS || level >= GAME_LEVELS) return -1;
+    unsigned strip = first_col == GAME_COLS ? GAME_COLS - col : col - 1;
+    unsigned pos = (serpentine && (strip & 1u)) ? GAME_LEVELS - 1 - level : level;
+    return (int)(strip * GAME_LEVELS + pos);
+}
