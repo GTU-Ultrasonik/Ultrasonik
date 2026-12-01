@@ -12,6 +12,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox
 from verification import REQS, evidence_rows
+import custom
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORTS = ROOT / 'reports'
@@ -129,6 +130,8 @@ class App(tk.Tk):
         self.add_button(row,'Virtual safety batch (110 runs)',lambda:self.batch('safety')).pack(side='left',padx=(0,8))
         self.add_button(row,'Virtual performance batch',lambda:self.batch('performance')).pack(side='left')
         ttk.Label(p,text='Batch runs save JSON and a Markdown summary. Includes repeated frames and M2 restart; strict timeout and reset checks.',wraplength=740).pack(anchor='w')
+        self.add_button(p,'Custom virtual test / editable inputs',self.custom_test).pack(anchor='w',pady=(10,0))
+        ttk.Label(p,text='Explore your own inputs without changing official acceptance limits.',wraplength=740).pack(anchor='w')
         ttk.Separator(p).pack(fill='x',pady=12)
         ttk.Label(p,text='Demo workflow',style='Heading.TLabel').pack(anchor='w')
         ttk.Label(p,text='1. Open the manual panel and demonstrate hold, target changes and fault recovery.\n2. Close the panel and open Evidence & reports to review saved runs.\n3. Use the execution log to see actual command output and exit codes.\n4. Distinguish virtual measurements, ESP32 HIL and rig tests; missing evidence is not PASS.',justify='left').pack(anchor='w',pady=8)
@@ -153,6 +156,44 @@ class App(tk.Tk):
         folder=GENERATED/'verification_ui';folder.mkdir(parents=True,exist_ok=True)
         binary=folder/('vboard.exe' if os.name=='nt' else 'vboard')
         self.launch([build_command(binary),[sys.executable,str(Path(__file__).with_name('verification.py')),kind,str(binary)]])
+
+    def custom_test(self):
+        if self.busy:
+            return
+        win=tk.Toplevel(self.run_tab)
+        win.title('Custom virtual test — exploratory only')
+        win.geometry('620x650')
+        frame=ttk.Frame(win,padding=14);frame.pack(fill='both',expand=True)
+        scenario=tk.StringVar(value='hold')
+        ttk.Label(frame,text='Scenario (virtual board only)').pack(anchor='w')
+        sel=ttk.Combobox(frame,textvariable=scenario,values=custom.SCENARIOS,state='readonly')
+        sel.pack(fill='x',pady=4)
+        ttk.Label(frame,text='Inputs are simulation settings. Fixed firmware safety limits are unchanged. Results are not official PASS/FAIL.',wraplength=570).pack(anchor='w',pady=6)
+        fields=ttk.Frame(frame);fields.pack(fill='x')
+        entries={}
+        def render(*_):
+            for w in fields.winfo_children():w.destroy()
+            entries.clear()
+            for i,k in enumerate(custom.active_fields(scenario.get())):
+                label,default,lo,hi=custom.FIELDS[k]
+                ttk.Label(fields,text=label).grid(row=i,column=0,sticky='w',pady=3)
+                v=tk.StringVar(value=str(default));entries[k]=v
+                ttk.Entry(fields,textvariable=v,width=14).grid(row=i,column=1,padx=8)
+                ttk.Label(fields,text=f'{lo:g} – {hi:g}').grid(row=i,column=2,sticky='w')
+        def launch_custom():
+            if self.busy:return
+            try:
+                values=custom.validate(scenario.get(),{k:v.get() for k,v in entries.items()})
+            except ValueError as exc:
+                messagebox.showerror('Invalid input',str(exc),parent=win);return
+            folder=GENERATED/'verification_ui';folder.mkdir(parents=True,exist_ok=True)
+            binary=folder/('vboard.exe' if os.name=='nt' else 'vboard')
+            argv=[sys.executable,str(Path(__file__).with_name('custom.py')),str(binary),'--scenario',scenario.get()]
+            for k,v in values.items():argv.extend(['--'+k,str(v)])
+            win.destroy()
+            self.launch([build_command(binary),argv])
+        sel.bind('<<ComboboxSelected>>',render);render()
+        ttk.Button(frame,text='Run custom test and save evidence',command=launch_custom).pack(anchor='w',pady=12)
 
     def board_run(self,long):
         if self.confirm_board(): self.launch([[sys.executable,str(HIL/'run_board_hil.py')]+(['--r33','600'] if long else [])])
