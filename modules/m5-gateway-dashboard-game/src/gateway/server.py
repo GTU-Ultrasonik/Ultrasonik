@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 import signal
+import socket
 import sys
 import time
 from pathlib import Path
@@ -186,6 +187,13 @@ class GatewayServer:
                                                                local_addr=(self.cfg.bind_host, self.cfg.gateway_port))
             # port 0 (tests): learn the port the OS chose
             self.cfg.gateway_port = self.udp.transport.get_extra_info("sockname")[1]
+            # a larger receive buffer rides out bursts (Windows' default is small)
+            sock = self.udp.transport.get_extra_info("socket")
+            if sock is not None:
+                try:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
+                except OSError:
+                    pass
         self.runner = web.AppRunner(self.make_app(), access_log=None)
         await self.runner.setup()
         site = web.TCPSite(self.runner, self.cfg.http_host, self.cfg.http_port, reuse_address=True)

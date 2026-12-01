@@ -1,0 +1,7 @@
+{
+  "name": "game_core",
+  "version": "1.0.0",
+  "description": "Hardware-free obstacle game logic (M5): levels, buttons, obstacles, hits, pause, LED mapping",
+  "frameworks": "*",
+  "platforms": "*"
+}

@@ -51,7 +51,7 @@ def sh(cmd: list[str], cwd: Path = MODULE, env: dict | None = None, timeout: flo
     print("$", " ".join(str(c) for c in cmd), flush=True)
     try:
         p = subprocess.run([str(c) for c in cmd], cwd=cwd, env=env, capture_output=True, text=True,
-                           timeout=timeout, shell=False)
+                           encoding="utf-8", errors="replace", timeout=timeout, shell=False)
         out = p.stdout + p.stderr
         code = p.returncode
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -69,6 +69,11 @@ def git(*args: str) -> str:
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):  # Windows consoles default to cp1252 (no "→")
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--long", action="store_true", help="documented durations (10 min tests)")
     ap.add_argument("--no-browser", action="store_true")

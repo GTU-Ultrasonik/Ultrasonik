@@ -80,6 +80,7 @@ class Gateway:
         self.latest: dict[tuple[str, str], dict[str, Any]] = {}
         self.modules: dict[str, ModuleStats] = {m: ModuleStats() for m in MODULES}
         self.params: dict[str, Any] = {p["name"]: None for p in spec.parameters()}
+        self.received = 0
         self.dropped = 0
         self.drop_reasons: dict[str, int] = {}
         self.forwarded = 0
@@ -92,6 +93,7 @@ class Gateway:
     # ------------------------------------------------------------------ rig side
     def on_datagram(self, data: bytes, addr: tuple[str, int] | None = None) -> None:
         rx = self.clock()
+        self.received += 1
         try:
             msg = jsonmsg.decode(data)
             problems = jsonmsg.validate(msg)

@@ -65,22 +65,28 @@ def test_R5_2_malformed_over_real_udp_keeps_gateway_running(tmp_path, record):
             async with aiohttp.ClientSession() as s:
                 b = await h.browser(s)
                 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                start = h.core.received
                 for i, d in enumerate(malformed_datagrams(10_000, seed=7)):
                     sock.sendto(d[:60000], ("127.0.0.1", h.cfg.gateway_port))
-                    if i % 20 == 19:  # paced so the OS receive buffer never overflows
-                        await asyncio.sleep(0.002)
+                    if i % 10 == 9:
+                        # flow control: wait until the gateway has taken what was sent, so no
+                        # datagram is lost in the OS buffer (that would test the OS, not the gateway)
+                        t_wait = time.monotonic()
+                        while h.core.received - start < i + 1 - 5 and time.monotonic() - t_wait < 2:
+                            await asyncio.sleep(0.001)
                 sock.close()
                 await asyncio.sleep(0.5)
                 n_data = len(b.of("data"))
                 await asyncio.sleep(0.5)
                 alive = len(b.of("data")) > n_data
                 await b.close()
-            return h.core.dropped, alive
+            return h.core.dropped, alive, h.core.received - start
         finally:
             await h.stop()
-    dropped, alive = run(main())
+    dropped, alive, received = run(main())
     passed = dropped == 10_000 and alive
-    record("R5.2", "UDP: 10 000 malformed dropped, live data continues", f"dropped {dropped}, live {alive}", passed)
+    record("R5.2", "UDP: 10 000 malformed dropped, live data continues",
+           f"dropped {dropped} of {received} received, live {alive}", passed)
     assert passed
 
 
