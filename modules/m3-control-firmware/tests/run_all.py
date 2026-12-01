@@ -27,6 +27,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
@@ -52,9 +53,9 @@ REQUIREMENTS = {
 REQ_RE = re.compile(r"R(\d)_(\d+)")
 
 
-def run(cmd: list[str], cwd: Path) -> int:
+def run(cmd: list[str], cwd: Path, env=None) -> int:
     print("$", " ".join(cmd), flush=True)
-    return subprocess.call(cmd, cwd=cwd)
+    return subprocess.call(cmd, cwd=cwd, env=env)
 
 
 def parse_junit(path: Path, suite: str) -> list[tuple[str, str, bool, str]]:
@@ -62,16 +63,28 @@ def parse_junit(path: Path, suite: str) -> list[tuple[str, str, bool, str]]:
         return [(suite, "<no result file>", False, "test run did not produce a report")]
     out = []
     try:
-        cases = list(ET.parse(path).iter("testcase"))
-    except (ET.ParseError, OSError) as exc:
+        report = ET.parse(path).getroot()
+        cases = list(report.iter("testcase"))
+        if report.tag not in ("testsuite", "testsuites"):
+            raise ValueError("not a JUnit report")
+        for suite_node in (report, *report.findall(".//testsuite")):
+            if any(int(suite_node.get(k, "0")) != 0 for k in ("errors", "failures", "skipped")):
+                out.append((suite, "<non-passing summary>", False, suite_node.get("name", suite)))
+            count = suite_node.get("tests")
+            if count is not None and int(count) != sum(1 for _ in suite_node.iter("testcase")):
+                raise ValueError("JUnit case count does not match the summary")
+    except (ET.ParseError, OSError, ValueError) as exc:
         return [(suite, "<invalid report>", False, str(exc))]
     if not cases:
         return [(suite, "<empty report>", False, "no test cases")]
     for case in cases:
         fail = case.find("failure") if case.find("failure") is not None else case.find("error")
         skipped = case.find("skipped") is not None
+        status = case.get("status", "passed")
         msg = ((fail.get("message") or fail.text or "test failed").strip().splitlines() or ["test failed"])[0][:120] if fail is not None else ("test skipped" if skipped else "")
-        out.append((case.get("classname") or suite, case.get("name", "?"), fail is None and not skipped, msg))
+        out.append((case.get("classname") or suite, case.get("name", "?"),
+                    fail is None and not skipped and status.casefold() == "passed" and bool(case.get("name")),
+                    msg or (status if status.casefold() != "passed" else "")))
     return out
 
 
@@ -93,46 +106,51 @@ HIL_CHECKS = [
 
 
 def measurement_pass(value, limit, op):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if type(value) not in (int, float) or value < 0 or (type(value) is float and not math.isfinite(value)):
         return False
     return value <= limit if op == "<=" else value < limit
 
 
 def software_pass(rc_c, rc_py, rc_fw, results, hil_res):
+    scenarios = {"hold_bad_data": "hold", "start_and_status": "hold"}
+    required = {row[1] for row in HIL_CHECKS} | {"start_and_status", "commands"}
     return (rc_c == 0 and rc_py == 0 and rc_fw in (None, 0)
             and bool(results) and all(row[2] for row in results)
+            and required.issubset(hil_res)
+            and all(r.get("mode") == "virtual" and r.get("scenario") == scenarios.get(name, name)
+                    and r.get("final_state") == "Run" and type(r.get("crc_errors")) is int and r["crc_errors"] == 0
+                    for name, r in hil_res.items())
             and all(measurement_pass((hil_res.get(scen) or {}).get(key), limit, op)
                     for _, scen, key, limit, op, _ in HIL_CHECKS))
 
 
 def git_info() -> str:
     try:
-        sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True,
-                             text=True).stdout.strip()
-        dirty = subprocess.run(["git", "status", "--porcelain", "--", "."], cwd=ROOT, capture_output=True,
-                               text=True).stdout.strip()
-        return f"{sha}{' + uncommitted changes' if dirty else ''}" if sha else "unknown"
-    except OSError:
+        sha = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, text=True).strip()
+        dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip()
+        return f"{sha}{' + uncommitted changes' if dirty else ''}"
+    except (OSError, subprocess.CalledProcessError):
         return "unknown"
 
 
 def main() -> int:
+    started = time.perf_counter()
     build_fw = "--no-firmware" not in sys.argv[1:]
     REPORTS.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y-%m-%d_%H-%M-%S")
+    stamp = time.strftime("%Y-%m-%d_%H-%M-%S") + "_" + uuid.uuid4().hex[:8]
     osname = platform.system().lower()
-    c_xml = REPORTS / f"native_{osname}.xml"
-    py_xml = REPORTS / f"python_{osname}.xml"
+    evidence_dir = REPORTS / f"run_{osname}_{stamp}"
+    evidence_dir.mkdir()
+    c_xml = evidence_dir / f"native_{osname}.xml"
+    py_xml = evidence_dir / f"python_{osname}.xml"
 
-    for report in (c_xml, py_xml):
-        report.unlink(missing_ok=True)
     rc_fw = None
     if build_fw:
         rc_fw = run([sys.executable, "-m", "platformio", "run", "-e", "esp32", "-e", "esp32_simball"], ROOT)
     rc_c = run([sys.executable, "-m", "platformio", "test", "-e", "native",
                 "--junit-output-path", str(c_xml)], ROOT)
-    (REPORTS / f"hil_virtual_{osname}.json").unlink(missing_ok=True)  # never report a stale run
-    rc_py = run([sys.executable, "-m", "pytest", "-q", "tests/python", f"--junitxml={py_xml}"], ROOT)
+    rc_py = run([sys.executable, "-m", "pytest", "-q", "tests/python", f"--junitxml={py_xml}"], ROOT,
+                env={**os.environ, "M3_HIL_REPORT_DIR": str(evidence_dir)})
 
     results = parse_junit(c_xml, "native") + parse_junit(py_xml, "python")
     by_req: dict[str, list] = defaultdict(list)
@@ -140,28 +158,30 @@ def main() -> int:
         m = REQ_RE.search(r[1])
         by_req[f"R{m.group(1)}.{m.group(2)}" if m else "other"].append(r)
 
+    version = git_info()
     lines = [
         f"# M3 test report — {stamp}",
         "",
-        f"- Commit: {git_info()}",
+        f"- Commit: {version}",
         f"- System: {platform.system()} {platform.release()} · Python {platform.python_version()}",
         "- Level: S (software and virtual board). B and R tests are not part of this run.",
         f"- Firmware build (esp32, esp32_simball): "
         f"{'skipped' if rc_fw is None else 'PASS' if rc_fw == 0 else 'FAIL'}",
-        f"- Native C tests: {'PASS' if rc_c == 0 else 'FAIL'} · Python tests: {'PASS' if rc_py == 0 else 'FAIL'}",
+        f"- Test process exit codes: native C {rc_c}, Python {rc_py}",
+        f"- Run evidence directory: `{evidence_dir.name}/` (JUnit, simulator JSON, CSV traces and plots)",
         "",
-        "| Req | Level | Requirement | Tests | Result |",
+        "| Req | Level | Requirement | Test cases | Test case result |",
         "|---|---|---|---|---|",
     ]
     for rid, (text, level) in REQUIREMENTS.items():
         tests = by_req.get(rid, [])
         if not tests:
-            status = "not run (needs the board, HIL)" if level == "S" else "not run (rig, integration)"
+            status = {"R3.3": "not run (ESP32 HIL)", "R3.12": "not run (rig)"}.get(rid, "no test evidence")
         else:
             status = "PASS" if all(t[2] for t in tests) else "FAIL"
         lines.append(f"| {rid} | {level} | {text} | {len(tests)} | {status} |")
 
-    hil = REPORTS / f"hil_virtual_{osname}.json"
+    hil = evidence_dir / f"hil_virtual_{osname}.json"
     hil_res = {}
     if hil.exists():
         try:
@@ -179,15 +199,15 @@ def main() -> int:
                   "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
 
         def cell(v):
-            return "-" if v is None else v
+            return "-" if v is None else f"{v:.6g}" if isinstance(v, float) else v
 
         for name, r in hil_res.items():
-            lines.append(f"| {name} | {r['final_state']} | {cell(r['mean_err_mm'])} | {cell(r['p2p_mm'])} | "
+            lines.append(f"| {name} | {cell(r.get('final_state'))} | {cell(r.get('mean_err_mm'))} | {cell(r.get('p2p_mm'))} | "
                          f"{cell(r.get('overshoot_mm'))} | {cell(r.get('settle_s'))} | "
                          f"{cell(r.get('target_err_max_mm'))} | {cell(r.get('fault_after_ms'))} | "
                          f"{cell(r.get('fault_cause'))} | {cell(r.get('in_fault_until_reset'))} | "
-                         f"{len(r.get('acks', []))} | {r.get('status_msgs', 0)} | {r.get('bad_json', 0)} | "
-                         f"{r['crc_errors']} |")
+                         f"{len(r['acks']) if isinstance(r.get('acks'), list) else '-'} | "
+                         f"{cell(r.get('status_msgs'))} | {cell(r.get('bad_json'))} | {cell(r.get('crc_errors'))} |")
         lines += ["", "Mean error in the targets scenario is the ball's tracking error without "
                   "feed-forward (M4's job, R4.7); T3.7 is the target column."]
 
@@ -196,7 +216,7 @@ def main() -> int:
         for rid, scen, key, limit, op, what in HIL_CHECKS:
             v = (hil_res.get(scen) or {}).get(key)
             ok = measurement_pass(v, limit, op)
-            lines.append(f"| {rid} | {scen} | {'-' if v is None else v} {what} | {op} {limit:g} | "
+            lines.append(f"| {rid} | {scen} | {cell(v)} {what} | {op} {limit:g} | "
                          f"{'PASS' if ok else 'FAIL (missing)' if v is None else 'FAIL'} |")
 
         try:  # one plot per scenario; matplotlib is optional (demo only)
@@ -204,21 +224,35 @@ def main() -> int:
             sys.path.insert(0, str(ROOT / "standins" / "hil"))
             import live_plot
 
-            plots = REPORTS / "plots"
+            plots = evidence_dir / "plots"
             plots.mkdir(exist_ok=True)
             lines += ["", "## Plots", ""]
             for name, r in hil_res.items():
-                src = Path(r.get("log", ""))
-                if src.exists():
+                src = Path(r["log"]) if isinstance(r.get("log"), str) and r["log"] else None
+                if src and src.is_file() and src.resolve().parent == evidence_dir:
                     png = plots / f"{name}_{osname}.png"
                     live_plot.save_png(src, png, f"M3 HIL - {name} - virtual board - {osname}")
-                    lines.append(f"- {name}: plots/{png.name}")
+                    lines.append(f"- {name}: [{png.name}]({png.relative_to(REPORTS).as_posix()})")
         except Exception as e:  # noqa: BLE001 - the report must still be written
             lines += ["", f"Plots skipped: {e}"]
 
     if not hil_res:
         lines += ["", "FAIL: required virtual HIL evidence missing."]
-    passed = software_pass(rc_c, rc_py, rc_fw, results, hil_res)
+    trace_errors = []
+    for name, result in hil_res.items():
+        for key in ("log", "fan_timing_log"):
+            value = result.get(key)
+            try:
+                trace = Path(value).resolve() if isinstance(value, str) and value else None
+                if trace is None or trace.parent != evidence_dir or trace.suffix != ".csv":
+                    raise ValueError("missing path or trace outside this run")
+                with trace.open(encoding="utf-8") as stream:
+                    if not stream.readline().startswith("t_s,") or not stream.readline().strip():
+                        raise ValueError("missing CSV header or samples")
+            except (OSError, ValueError) as exc:
+                trace_errors.append(f"FAIL: {name} / {key}: {exc}")
+    lines += ["", *trace_errors]
+    passed = not trace_errors and software_pass(rc_c, rc_py, rc_fw, results, hil_res)
     lines += ["", f"**Software gate: {'PASS' if passed else 'FAIL'}** (physical board and rig excluded)."]
     lines += ["", "## All test cases", "", "| Suite | Test | Result | Message |", "|---|---|---|---|"]
     for suite, name, ok, msg in results:
@@ -226,7 +260,28 @@ def main() -> int:
 
     report = REPORTS / f"report_{osname}_{stamp}.md"
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    manifest = report.with_suffix(".json")
+    structured_checks = defaultdict(list)
+    for rid, scenario, key, limit, op, units in HIL_CHECKS:
+        value = hil_res.get(scenario, {}).get(key)
+        structured_checks[scenario].append({
+            "requirement": rid, "metric": key, "value": value, "limit": f"{op} {limit:g}",
+            "caption": units,
+            "result": "NOT RUN" if value is None else "PASS" if measurement_pass(value, limit, op) else "FAIL",
+        })
+    manifest.write_text(json.dumps({
+        "kind": "software", "source": "Native software and virtual board",
+        "commit": version.split()[0], "working_tree_dirty": None if version == "unknown" else " + " in version,
+        "complete": True, "verdict": "PASS" if passed else "FAIL", "execution_seconds": time.perf_counter() - started,
+        "inputs": {"Build ESP32 binaries": build_fw},
+        "measurements": {"Native C exit code": rc_c, "Python exit code": rc_py, "Firmware build exit code": rc_fw},
+        "report": str(report), "artifacts": [str(path) for path in (c_xml, py_xml, hil) if path.is_file()],
+        "errors": trace_errors + ([] if hil_res else ["Required virtual HIL evidence missing"]),
+        "runs": [{"name": name, "result": hil_res.get(name, {}), "checks": structured_checks[name]}
+                 for name in sorted(hil_res.keys() | structured_checks.keys())],
+    }, indent=2), encoding="utf-8")
     print(f"\nreport: {report}")
+    print(f"Evidence: {manifest}", flush=True)
     return 0 if passed else 1
 
 

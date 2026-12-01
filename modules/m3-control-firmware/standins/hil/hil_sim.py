@@ -77,6 +77,7 @@ class SimM1:
     def __init__(self) -> None:
         self.state = ct.M1_OFF
         self.rpm_cmd = 0.0
+        self.requested_rpm: int | None = None
         self.enabled = False
         self.last_cmd_t: float | None = None
         self.seq = ct.SeqTracker()
@@ -106,6 +107,7 @@ class SimM1:
         if self.seq.accept(frame.session, frame.seq) == "old":
             return  # repeated frames never count as valid commands
         rpm, _top, flags = ct.unpack(ct.FAN_CMD, frame.payload)
+        self.requested_rpm = rpm
         self.cmds += 1
         self.board_enable = bool(flags & ct.FCMD_ENABLE)  # the board's own decision, whatever M1 does
         self.last_cmd_t, self.last_seq = now, frame.seq
@@ -199,7 +201,6 @@ class Rig:
                 flags = ct.HFLAG_RAW_VALID | ct.HFLAG_FILT_VALID
                 if self.camera == "bridged":  # filter predicts, no real measurement behind it
                     flags = ct.HFLAG_FILT_VALID | ct.HFLAG_BRIDGED
-                self.last_meas = hf
                 payload = ct.pack(ct.HEIGHT, round(h), round(hf), round(self.m2f.v), flags,
                                   self.frame_no, int(seen[0] * 1e6), 600)
                 if self.camera == "repeated" and self.last_real_payload is not None:
@@ -207,6 +208,7 @@ class Rig:
                 elif self.camera == "ok":
                     self.last_real_rx_s = now
                     self.last_real_payload = payload
+                self.last_meas = ct.unpack(ct.HEIGHT, payload)[1]
                 usb = ct.encode_frame(ct.HEIGHT, self.m2_session, self.frame_no, payload)
             self.frame_no += 1
 
@@ -261,7 +263,9 @@ class VirtualBoard:
 
     def close(self) -> None:
         self.p.stdin.close()
-        self.p.wait(timeout=5)
+        rc = self.p.wait(timeout=5)
+        if rc:
+            raise RuntimeError(f"virtual board exited (code {rc})")
 
 
 class UdpLink:
@@ -440,6 +444,9 @@ class Operator:
         """Recover after a fault the normal way: Reset (retried while refused), then Start."""
         self.started_at, self._reset_ok, self._next_try = None, False, now
 
+    def wait_for_manual_start(self) -> None:
+        self._next_try = math.inf
+
 
 class TargetSender:
     """Stands in for M4: target_points at 30 Hz, 200 ms ahead, its own clock, random network delay."""
@@ -510,6 +517,9 @@ class Result:
     system: str
     duration_s: float
     target_mm: float
+    inputs: dict = field(default_factory=dict)
+    simulated_elapsed_s: float | None = None
+    execution_seconds: float | None = None
     mean_err_mm: float | None = None
     p2p_mm: float | None = None
     final_state: str = ""
@@ -536,6 +546,8 @@ class Result:
     overshoot_mm: float | None = None
     settle_s: float | None = None
     # failures (T3.5, T3.6, T3.11) and the reset sequence (T3.2)
+    fault_injected_s: float | None = None
+    output_disabled_s: float | None = None
     off_after_loss_ms: float | None = None   # fault injected -> blower commanded off
     fault_after_ms: float | None = None      # fault injected -> board in Fault
     fault_cause: str | None = None           # from status
@@ -549,7 +561,7 @@ class Result:
     session_restarted: bool = False
     pre_fault_running: bool | None = None
     disabled_command_zero: bool | None = None
-    unexpected_reenable: bool = False
+    unexpected_reenable: bool | None = None
     notes: list[str] = field(default_factory=list)
 
 
@@ -565,6 +577,7 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     ("target", mm) = M4 hold level, ("reset",), ("start",), ("stop",), ("go",) = Reset then
     Start, ("fault", name, on) with name camera_off / bridged / fan_state_off / m1_fault /
     estop, ("quit",)."""
+    started = time.perf_counter()
     config_path = Path(args.config)
     if args.virtual and not config_path.exists() and config_path == CONFIG:
         config_path = MODULE / "config" / "hil_config.example.json"
@@ -579,13 +592,27 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     hold_mm = args.target
     res = Result(sc, mode, platform.system(), args.duration, args.step_to if sc == "step" else args.target)
     op = Operator(rig.rng)
+    if sc == "manual" and args.manual_start:
+        op.wait_for_manual_start()
     m4 = None
     if sc == "targets":
-        m4 = TargetSender(rig.rng, args.settle - 5.0, args.target, args.amp, args.freq, args.max_delay)
+        m4 = TargetSender(rig.rng, max(0.0, args.settle - 5.0), args.target, args.amp, args.freq, args.max_delay)
     elif sc in ("step", "manual"):
         m4 = HoldTargets(rig.rng, args.target)  # hold levels come from M4 (Section 6.3)
     if sc == "manual" and args.duration == 30.0:
         args.duration = 3600.0  # until the window is closed
+    input_keys = ["target", "duration", "noise_mm", "drop", "model_scale", "seed"]
+    if sc in ("hold", "step", "targets", "commands"):
+        input_keys.append("settle")
+    if sc == "step":
+        input_keys.extend(("step_from", "step_to", "move_at"))
+    if sc == "targets":
+        input_keys.extend(("amp", "freq", "max_delay"))
+    if sc in FAULT_SCENARIOS:
+        input_keys.append("fault_at")
+    if args.net_load:
+        input_keys.append("net_load")
+    res.inputs = {key.replace("_", "-"): getattr(args, key) for key in input_keys}
     if sc == "commands":
         op.schedule(args.settle, "set", param="kp", value=1.2)
         op.schedule(args.settle + 0.5, "set", param="abs_max_rpm", value=7000)   # safety limit: refused
@@ -600,7 +627,7 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     clear_at = fault_at + 1.0 if fault_at is not None else None
     restart_at = fault_at + 2.0 if fault_at is not None else None
 
-    out_dir = MODULE / "reports" / "generated"
+    out_dir = args.output_dir or MODULE / "reports" / "generated"
     out_dir.mkdir(parents=True, exist_ok=True)
     log_path = out_dir / (time.strftime(f"hil_{sc}_{mode}_%Y-%m-%d_%H-%M-%S") + f"_{time.time_ns()}.csv")
     res.log = str(log_path)
@@ -624,9 +651,11 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     errs: list[float] = []
     usb_text = b""
     lo, hi = float("inf"), float("-inf")
-    peak = float("-inf")
-    last_out_of_band = None
+    step_direction = 1 if args.step_to >= args.step_from else -1
+    overshoot = None
+    settled_since = None
     off_at = fault_seen_at = None
+    fault_latched = True
     last_real_before_fault = last_fs_before_fault = None
     output_decoder = ct.Decoder()
     from_board = b""
@@ -637,7 +666,7 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     with log_path.open("w", newline="", encoding="utf-8") as fh:
         log = csv.writer(fh)
         log.writerow(["t_s", "true_h_mm", "meas_mm", "board_target_mm", "ref_mm", "rpm", "rpm_cmd",
-                      "m1_state", "board_state"])
+                      "m1_state", "board_state", "requested_rpm"])
         while now < args.duration:
             if board:
                 step_ms += 1
@@ -677,10 +706,11 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
                 rig.next_fs = now
                 rig.m1.clear()
             if restart_at is not None and now >= restart_at and res.in_fault_until_reset is None:
-                res.in_fault_until_reset = board_state() == "Fault"
+                res.in_fault_until_reset = fault_latched and fault_seen_at is not None and board_state() == "Fault"
                 op.restart(now)
 
-            if fault_at is not None and now >= fault_at and last_real_before_fault is None:
+            if fault_at is not None and now >= fault_at and res.pre_fault_running is None:
+                res.fault_injected_s = now
                 res.pre_fault_running = board_state() == "Run"
                 last_real_before_fault = rig.last_real_rx_s
                 last_fs_before_fault = rig.last_fan_state_rx_s
@@ -729,28 +759,38 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
                 time.sleep(0.0005)
             op.receive(now, replies)
             for frame in output_decoder.feed(from_board):
-                if frame.type != ct.FAN_CMD or fault_at is None or now < fault_at:
+                if frame.type != ct.FAN_CMD or res.pre_fault_running is not True or now >= restart_at:
                     continue
                 rpm, top, flags = ct.unpack(ct.FAN_CMD, frame.payload)
                 if off_at is None and not (flags & ct.FCMD_ENABLE):
                     off_at = now
+                    res.output_disabled_s = now
                     res.disabled_command_zero = rpm == 0 and top == 0
-                elif off_at is not None and now < restart_at and flags & ct.FCMD_ENABLE:
-                    res.unexpected_reenable = True
+                    res.unexpected_reenable = False
+                elif off_at is not None:
+                    if flags & ct.FCMD_ENABLE:
+                        res.unexpected_reenable = True
+                    elif rpm != 0 or top != 0:
+                        res.disabled_command_zero = False
 
             ref = m4.target(now) if m4 else args.target
             h = rig.plant.h_mm
 
             if fault_at is not None and now >= fault_at:
-                if fault_seen_at is None and board_state() == "Fault":
+                state = board_state()
+                if fault_seen_at is not None and now < restart_at and state != "Fault":
+                    fault_latched = False
+                if res.pre_fault_running is True and fault_seen_at is None and now < restart_at and state == "Fault":
                     fault_seen_at = now
-                if res.fault_cause is None and op.status and op.status.get("state") == "fault" and \
+                if fault_seen_at is not None and res.fault_cause is None and op.status and op.status.get("state") == "fault" and \
                         op.status_log and op.status_log[-1][0] >= fault_at:
                     res.fault_cause = op.status.get("fault")
             elif step_at is not None and now >= step_at:
-                peak = max(peak, h)
+                overshoot = max(overshoot or 0.0, step_direction * (h - args.step_to))
                 if abs(h - ref) > SETTLED_BAND_MM:
-                    last_out_of_band = now
+                    settled_since = None
+                elif settled_since is None:
+                    settled_since = now
                 if now >= step_at + 4.0:
                     errs.append(abs(h - ref))
                     lo, hi = min(lo, h), max(hi, h)
@@ -769,11 +809,13 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
                           "last_ack": op.acks[-1] if op.acks else None}
                 log.writerow([f"{now:.3f}", f"{h:.1f}", "" if rig.last_meas is None else f"{rig.last_meas:.1f}",
                               "" if bt is None else bt, f"{ref:.1f}", f"{rig.plant.rpm:.0f}",
-                              f"{rig.m1.rpm_cmd:.0f}", rig.m1.state, sample["state"]])
+                              f"{rig.m1.rpm_cmd:.0f}", rig.m1.state, sample["state"],
+                              "" if rig.m1.requested_rpm is None else rig.m1.requested_rpm])
                 if on_sample:
                     on_sample(sample)
 
     res.final_state = board_state()
+    res.simulated_elapsed_s = now
     if usb_text:
         # The firmware writes nothing on its USB serial; anything there is from the ESP32 ROM
         # or a crash: "rst:" = it restarted, "Guru Meditation" / "Backtrace" = a crash report.
@@ -787,14 +829,16 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     if board:
         board.close()
     if errs:
-        res.mean_err_mm = round(sum(errs) / len(errs), 2)
-        res.p2p_mm = round(hi - lo, 2)
-    if step_at is not None and peak > float("-inf"):
-        res.overshoot_mm = round(max(0.0, peak - args.step_to), 1)
-        res.settle_s = round((last_out_of_band or step_at) - step_at, 2)
+        res.mean_err_mm = sum(errs) / len(errs)
+        res.p2p_mm = hi - lo
+    if overshoot is not None:
+        res.overshoot_mm = overshoot
+        if settled_since is not None and res.final_state == "Run":
+            res.settle_s = settled_since - step_at
     if fault_at is not None:
         if off_at is not None:
-            res.off_after_loss_ms = round((off_at - fault_at) * 1000.0, 1)
+            elapsed_ms = (off_at - fault_at) * 1000.0
+            res.off_after_loss_ms = round(elapsed_ms, 1) if board else elapsed_ms
             if last_real_before_fault is not None:
                 res.last_real_to_disable_ms = round((off_at - last_real_before_fault) * 1000.0, 3)
             if last_fs_before_fault is not None:
@@ -838,8 +882,8 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
             if t_board >= args.settle and st.get("target_mm") is not None:
                 errs_t.append(abs(st["target_mm"] - m4.target(t_board)))
         if errs_t:
-            res.target_err_mean_mm = round(sum(errs_t) / len(errs_t), 2)
-            res.target_err_max_mm = round(max(errs_t), 2)
+            res.target_err_mean_mm = sum(errs_t) / len(errs_t)
+            res.target_err_max_mm = max(errs_t)
 
     res.fan_timing = timing.summary()
 
@@ -850,6 +894,7 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     timing.save(timing_path)
 
     res.fan_timing_log = str(timing_path)
+    res.execution_seconds = time.perf_counter() - started
 
     return res
 
@@ -857,6 +902,7 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--config", type=Path, default=CONFIG)
+    ap.add_argument("--output-dir", type=Path, help="directory for HIL CSV traces")
     ap.add_argument("--scenario", choices=SCENARIOS, default="hold")
     ap.add_argument("--virtual", type=Path, help="path to the vboard program; omit for a real board")
     ap.add_argument("--duration", type=float, default=30.0)
@@ -876,6 +922,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--realtime", action="store_true", help="virtual board: run at wall-clock speed")
     ap.add_argument("--no-restart", action="store_true", help="real board: do not restart it before the run")
+    ap.add_argument("--manual-start", action="store_true", help="manual scenario: wait for operator Reset and Start")
     ap.add_argument("--net-load", type=float, default=0.0,
                     help="extra UDP datagrams per second to the board (~900 bytes each), Wi-Fi traffic for R3.3")
     ap.add_argument("--plot", action="store_true", help="live plot (implies --realtime); needs matplotlib")

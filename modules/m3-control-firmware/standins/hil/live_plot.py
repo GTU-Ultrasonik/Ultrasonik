@@ -39,12 +39,12 @@ def _setup(title: str, panel: bool = False):
         fig.subplots_adjust(left=0.06, right=0.70, top=0.92, bottom=0.08)
     fig.suptitle(title)
     lines = {
-        "h": ax_h.plot([], [], color="black", lw=1.6, label="true height")[0],
-        "meas": ax_h.plot([], [], ".", color="tab:orange", ms=2, label="height sent to the board")[0],
+        "h": ax_h.plot([], [], color="black", lw=1.6, label="true simulated height")[0],
+        "meas": ax_h.plot([], [], ".", color="tab:orange", ms=2, label="last M2 stand-in filtered height")[0],
         "board_target": ax_h.plot([], [], color="tab:blue", lw=1.2, label="board's target (status)")[0],
         "ref": ax_h.plot([], [], "--", color="tab:gray", lw=1, label="reference")[0],
-        "rpm_cmd": ax_n.plot([], [], color="tab:red", lw=1.2, label="wanted speed (fan_cmd)")[0],
-        "rpm": ax_n.plot([], [], color="tab:green", lw=1.2, label="blower speed")[0],
+        "rpm_cmd": ax_n.plot([], [], color="tab:red", lw=1.2, label="M1 stand-in applied target")[0],
+        "rpm": ax_n.plot([], [], color="tab:green", lw=1.2, label="simulated blower speed")[0],
     }
     ax_h.set_ylabel("height (mm)")
     ax_h.set_ylim(0, 960)
@@ -151,23 +151,27 @@ def _panel(fig, control: queue.Queue, level0: float):
     return w
 
 
-def _status_text(s: dict | None) -> str:
+def _status_text(s: dict | None, virtual: bool = False) -> str:
     st = (s or {}).get("status") or {}
     if not st:
         return "waiting for the board ..."
     d = st.get("diag") or {}
-    m1 = st.get("m1_state", 0)
+    m1 = st.get("m1_state")
+    def reading(value, unit):
+        return f"{value:g} {unit}" if type(value) in (int, float) else "unavailable"
+
     lines = [
         f"state       {st.get('state', '?')}",
         f"fault       {st.get('fault', '?')}",
-        f"height      {st.get('h_used_mm', 0):.0f} mm",
-        f"target      {st.get('target_mm', 0):.0f} mm",
-        f"wanted      {st.get('n_wanted_rpm', 0):.0f} rpm",
-        f"M1 state    {M1_STATES[m1] if 0 <= m1 < len(M1_STATES) else '?'}",
+        f"height      {reading(st.get('h_used_mm'), 'mm')}",
+        f"target      {reading(st.get('target_mm'), 'mm')}",
+        f"wanted      {reading(st.get('n_wanted_rpm'), 'rpm')}",
+        f"M1 state    {M1_STATES[m1] if type(m1) is int and 0 <= m1 < len(M1_STATES) else '?'}",
         f"stuck ball  {st.get('ball_stuck')}",
-        f"R3.3 worst  {d.get('lat_max_us', 0) / 1000:.2f} ms",
-        f"heights     {d.get('heights_used', 0)} (lost {d.get('heights_lost', 0)})",
+        f"heights     {d.get('heights_used', '?')} (lost {d.get('heights_lost', '?')})",
     ]
+    if not virtual:
+        lines.append(f"R3.3 worst  {reading(d.get('lat_max_us'), 'µs')}")
     a = (s or {}).get("last_ack")
     if a:
         lines.append(f"last ack    {a.get('cmd')}: {'ok' if a.get('ok') else 'REFUSED'} ({a.get('reason')})")
@@ -227,7 +231,7 @@ def run_with_plot(run, args):
         else:
             _update(samples, lines, ax_h, ax_n, state_text, drawn, WINDOW_S)
             if manual and samples:
-                widgets["status"].set_text(_status_text(samples[-1]))
+                widgets["status"].set_text(_status_text(samples[-1], bool(args.virtual)))
         return list(lines.values())
 
     anim = FuncAnimation(fig, tick, interval=100, cache_frame_data=False)
