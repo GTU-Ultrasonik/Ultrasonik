@@ -20,6 +20,7 @@ Everything here is S level on the virtual board: tests that need the real board
 from __future__ import annotations
 
 import json
+import math
 import os
 import platform
 import re
@@ -60,10 +61,17 @@ def parse_junit(path: Path, suite: str) -> list[tuple[str, str, bool, str]]:
     if not path.exists():
         return [(suite, "<no result file>", False, "test run did not produce a report")]
     out = []
-    for case in ET.parse(path).iter("testcase"):
+    try:
+        cases = list(ET.parse(path).iter("testcase"))
+    except (ET.ParseError, OSError) as exc:
+        return [(suite, "<invalid report>", False, str(exc))]
+    if not cases:
+        return [(suite, "<empty report>", False, "no test cases")]
+    for case in cases:
         fail = case.find("failure") if case.find("failure") is not None else case.find("error")
-        msg = (fail.get("message") or fail.text or "").strip().splitlines()[0][:120] if fail is not None else ""
-        out.append((case.get("classname") or suite, case.get("name", "?"), fail is None, msg))
+        skipped = case.find("skipped") is not None
+        msg = ((fail.get("message") or fail.text or "test failed").strip().splitlines() or ["test failed"])[0][:120] if fail is not None else ("test skipped" if skipped else "")
+        out.append((case.get("classname") or suite, case.get("name", "?"), fail is None and not skipped, msg))
     return out
 
 
@@ -80,8 +88,21 @@ HIL_CHECKS = [
     ("R3.9", "hold_bad_data", "p2p_mm", 50.0, "<=", "mm oscillation, 5 mm noise, 5 % drops"),
     ("R3.11", "m1_fault", "fault_after_ms", 100.0, "<=", "ms to Fault after an M1 fault"),
     ("R3.11", "estop", "fault_after_ms", 100.0, "<=", "ms to Fault after the E-stop"),
-    ("R3.11", "fan_state_lost", "fault_after_ms", 110.0, "<=", "ms to Fault, fan_state lost (100 ms + one frame)"),
+    ("R3.11", "fan_state_lost", "fault_after_ms", 100.0, "<=", "ms to Fault, fan_state lost"),
 ]
+
+
+def measurement_pass(value, limit, op):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return False
+    return value <= limit if op == "<=" else value < limit
+
+
+def software_pass(rc_c, rc_py, rc_fw, results, hil_res):
+    return (rc_c == 0 and rc_py == 0 and rc_fw in (None, 0)
+            and bool(results) and all(row[2] for row in results)
+            and all(measurement_pass((hil_res.get(scen) or {}).get(key), limit, op)
+                    for _, scen, key, limit, op, _ in HIL_CHECKS))
 
 
 def git_info() -> str:
@@ -103,6 +124,8 @@ def main() -> int:
     c_xml = REPORTS / f"native_{osname}.xml"
     py_xml = REPORTS / f"python_{osname}.xml"
 
+    for report in (c_xml, py_xml):
+        report.unlink(missing_ok=True)
     rc_fw = None
     if build_fw:
         rc_fw = run([sys.executable, "-m", "platformio", "run", "-e", "esp32", "-e", "esp32_simball"], ROOT)
@@ -139,7 +162,16 @@ def main() -> int:
         lines.append(f"| {rid} | {level} | {text} | {len(tests)} | {status} |")
 
     hil = REPORTS / f"hil_virtual_{osname}.json"
+    hil_res = {}
     if hil.exists():
+        try:
+            candidate = json.loads(hil.read_text(encoding="utf-8"))
+            if not isinstance(candidate, dict) or not all(isinstance(r, dict) for r in candidate.values()):
+                raise ValueError("invalid HIL report structure")
+            hil_res = candidate
+        except (ValueError, OSError) as exc:
+            lines += ["", f"FAIL: invalid HIL evidence: {exc}"]
+    if hil_res:
         lines += ["", "## HIL simulator, virtual board", "",
                   "| Scenario | Board state | Mean error mm | Peak-to-peak mm | Overshoot mm | Settled s "
                   "| Target vs sent max mm | Fault after ms | Cause | Fault until Reset | Acks | Status msgs "
@@ -149,7 +181,7 @@ def main() -> int:
         def cell(v):
             return "-" if v is None else v
 
-        for name, r in json.loads(hil.read_text(encoding="utf-8")).items():
+        for name, r in hil_res.items():
             lines.append(f"| {name} | {r['final_state']} | {cell(r['mean_err_mm'])} | {cell(r['p2p_mm'])} | "
                          f"{cell(r.get('overshoot_mm'))} | {cell(r.get('settle_s'))} | "
                          f"{cell(r.get('target_err_max_mm'))} | {cell(r.get('fault_after_ms'))} | "
@@ -159,14 +191,13 @@ def main() -> int:
         lines += ["", "Mean error in the targets scenario is the ball's tracking error without "
                   "feed-forward (M4's job, R4.7); T3.7 is the target column."]
 
-        hil_res = json.loads(hil.read_text(encoding="utf-8"))
         lines += ["", "## Measured against the limits (HIL, virtual board)", "",
                   "| Req | Scenario | Measured | Limit | Result |", "|---|---|---|---|---|"]
         for rid, scen, key, limit, op, what in HIL_CHECKS:
             v = (hil_res.get(scen) or {}).get(key)
-            ok = v is not None and (v <= limit if op == "<=" else v < limit)
+            ok = measurement_pass(v, limit, op)
             lines.append(f"| {rid} | {scen} | {'-' if v is None else v} {what} | {op} {limit:g} | "
-                         f"{'PASS' if ok else 'FAIL' if v is not None else 'not run'} |")
+                         f"{'PASS' if ok else 'FAIL (missing)' if v is None else 'FAIL'} |")
 
         try:  # one plot per scenario; matplotlib is optional (demo only)
             os.environ.setdefault("MPLBACKEND", "Agg")
@@ -185,6 +216,10 @@ def main() -> int:
         except Exception as e:  # noqa: BLE001 - the report must still be written
             lines += ["", f"Plots skipped: {e}"]
 
+    if not hil_res:
+        lines += ["", "FAIL: required virtual HIL evidence missing."]
+    passed = software_pass(rc_c, rc_py, rc_fw, results, hil_res)
+    lines += ["", f"**Software gate: {'PASS' if passed else 'FAIL'}** (physical board and rig excluded)."]
     lines += ["", "## All test cases", "", "| Suite | Test | Result | Message |", "|---|---|---|---|"]
     for suite, name, ok, msg in results:
         lines.append(f"| {suite} | {name} | {'PASS' if ok else 'FAIL'} | {msg} |")
@@ -192,7 +227,7 @@ def main() -> int:
     report = REPORTS / f"report_{osname}_{stamp}.md"
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"\nreport: {report}")
-    return 0 if rc_c == 0 and rc_py == 0 and rc_fw in (None, 0) else 1
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":
