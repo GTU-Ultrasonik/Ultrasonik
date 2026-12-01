@@ -52,13 +52,17 @@ jobs:
       - name: Single command (tests/run_all.py)
         run: python tests/run_all.py
       - name: Verification Center helper tests
-        run: python verification_ui/test_verification_ui.py
+        run: |
+          python verification_ui/test_verification_ui.py
+          python verification_ui/test_demo_readiness.py
       - name: Extended virtual safety and performance verification
         run: |
           binary=".pio/vboard/vboard"
           if [ "$RUNNER_OS" = "Windows" ]; then binary="$binary.exe"; fi
           python verification_ui/verification.py safety "$binary"
           python verification_ui/verification.py performance "$binary"
+          python verification_ui/custom.py "$binary" --scenario hold --noise-mm 15 --drop 0.2 --seed 7
+          python verification_ui/custom.py "$binary" --scenario camera_loss --seed 8
       - name: Report to job summary
         if: always()
         run: |
