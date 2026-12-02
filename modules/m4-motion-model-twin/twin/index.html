@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ultrasonik digital twin</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./src/page.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <h1>Ultrasonik <span>digital twin</span></h1>
+      <div class="group">
+        <label class="button" for="session-file">Open session file</label>
+        <input id="session-file" type="file" accept=".jsonl,.json,.log,.txt" />
+        <button id="sample" type="button">Sample session</button>
+      </div>
+      <div class="group player" id="player" hidden>
+        <button id="play" type="button" aria-label="Play or pause">Pause</button>
+        <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Position" />
+        <output id="time">0.0 s</output>
+        <label class="inline" for="speed">Speed</label>
+        <select id="speed">
+          <option value="0.25">0.25x</option>
+          <option value="0.5">0.5x</option>
+          <option value="1" selected>1x</option>
+          <option value="2">2x</option>
+          <option value="4">4x</option>
+        </select>
+      </div>
+      <p id="note" class="note" role="status">Open a session file, or drop one on this page.</p>
+    </header>
+    <main id="twin" aria-label="3D view of the rig"></main>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

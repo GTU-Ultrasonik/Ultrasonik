@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Host page with the twin (test fixture)</title>
+    <link rel="icon" href="data:," />
+    <style>
+      body { font: 14px system-ui, sans-serif; margin: 16px; }
+      #panel { width: 800px; height: 480px; margin-top: 12px; }
+    </style>
+  </head>
+  <body>
+    <h1>Host page</h1>
+    <p>Stands in for the dashboard: its own controls must keep working whatever the 3D view does.</p>
+    <button id="count" type="button">Clicked 0 times</button>
+    <button id="break" type="button">Break the 3D view</button>
+    <div id="panel"></div>
+    <script type="module" src="./embed.ts"></script>
+  </body>
+</html>
