@@ -83,7 +83,8 @@ Keys: Up/Down level, s Stop, g Start. Closing the window ends the run.
 Wiring (all 3.3 V, common ground; on many DevKit boards the pins are printed D16, D17):
 - board USB → computer (directly, no hub): height link and flashing
 - USB–UART adapter TXD → GPIO16 (RX2), RXD → GPIO17 (TX2), GND → GND: M1 link (fan_cmd / fan_state)
-- second adapter on GPIO26/27: game-board link (firmware implemented; physical link verification pending)
+- second adapter TXD → GPIO26 (RX1), RXD → GPIO27 (TX1), GND → GND: game-board link (game_out / game_in);
+  the `game` scenario plays the game board on it (Section 6.6). Without it, run with `--no-game`.
 
 Do not connect the adapters' 3.3 V/5 V pins; the board is powered from its USB.
 
@@ -92,7 +93,8 @@ Do not connect the adapters' 3.3 V/5 V pins; the board is powered from its USB.
    The computer must be on the same network, with the network profile set to Private and inbound
    UDP 5010 allowed for Python in the firewall.
 2. Copy `config/hil_config.example.json` to `config/hil_config.json` and set `height_port` (board)
-   and `m1_port` (adapter). `board_ip: auto` takes the address from the board's status.
+   and `m1_port` (adapter), `game_port` (second adapter). `board_ip: auto` takes the address from
+   the board's status.
 3. First check, simulated ball inside the board:
    ```
    python -m platformio run -e esp32_simball -t upload --upload-port COM9
