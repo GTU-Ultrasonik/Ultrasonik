@@ -49,3 +49,11 @@ Only `twin/index.html` and `twin/src/main.ts`; the twin library is unchanged.
 - Browser tests: "a followed session file is opened again when it changes", "the Scenario
   button opens the scenario flight and follows it"; the 7.5 test opens the sample with the
   file dialog instead of the removed button.
+
+## Documentation
+
+- **`demo/README.md`**: what is in `demo/` and how to start the demo.
+- **`demo/sessions/sample_with_fault.jsonl`**: a copy of the twin's sample session, to open
+  with "Open session file" next to the other demo files.
+- **README**: section "Demo with a scenario file"; the twin section no longer mentions the
+  sample button.
