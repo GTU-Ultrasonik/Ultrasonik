@@ -109,3 +109,11 @@ module layout, names) is unchanged; no other module and no message is affected.
   after forced restarts in the middle of a wave; `velocity_from_heights`.
 - Regenerated: `twin/public/sample_session.jsonl` and its copy
   `demo/sessions/sample_with_fault.jsonl` (the ghost-ball heights changed).
+
+## Programs (`programs.py`)
+
+- **Unexpected errors no longer stop the programs.** A command whose handling raises is
+  refused with `internal error: <type>` (the `ack` still goes out); a target message that
+  raises is skipped (M3 keeps its targets); a `status` that makes the ghost ball raise is
+  skipped. Each is logged with its traceback and counted (`internal_errors`).
+- Tests: `tests/test_programs.py`, the three error cases.

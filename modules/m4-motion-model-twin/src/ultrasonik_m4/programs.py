@@ -6,7 +6,10 @@
 
 Both use their own monotonic clock, counted in milliseconds from the moment they start,
 pick a random session id at start and read every address and port from the configuration.
-A network error never stops them: it is logged and the loop carries on.
+Neither a network error nor an unexpected error inside the generator or the predictor
+stops them: it is logged and the loop carries on. A command that fails that way is refused
+with the reason "internal error"; a target message that fails is skipped (the control board
+keeps its last targets).
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from . import wire
 from .config import M4Config
 from .ghost import GhostPredictor
 from .model_file import load_model_or_builtin
-from .trajectory import TrajectoryGenerator
+from .trajectory import Decision, TrajectoryGenerator
 
 _NS_PER_MS = 1_000_000
 _NS_PER_S = 1_000_000_000
@@ -91,6 +94,7 @@ class TrajectoryProgram:
         self.commands_refused = 0
         self.datagrams_dropped = 0
         self.ticks_skipped = 0
+        self.internal_errors = 0
 
     def run(self, stop: threading.Event | None = None, duration_s: float | None = None) -> None:
         """Runs until ``stop`` is set or ``duration_s`` has passed."""
@@ -109,7 +113,7 @@ class TrajectoryProgram:
                 if end_ns is not None and now_ns >= end_ns:
                     break
                 if now_ns >= next_tick_ns:
-                    self._send_targets((now_ns - start_ns) // _NS_PER_MS)
+                    self._tick((now_ns - start_ns) // _NS_PER_MS)
                     next_tick_ns += self._period_ns
                     late_ns = time.monotonic_ns() - next_tick_ns
                     if late_ns > self._period_ns:
@@ -137,6 +141,13 @@ class TrajectoryProgram:
         self._receiver.close()
         self._sender.close()
 
+    def _tick(self, t_ms: int) -> None:
+        try:
+            self._send_targets(t_ms)
+        except Exception:
+            self.internal_errors += 1
+            self.log.exception("target message at %d ms failed; skipped", t_ms)
+
     def _send_targets(self, t_ms: int) -> None:
         generator = self.generator
         points = []
@@ -154,6 +165,14 @@ class TrajectoryProgram:
         self.messages_sent += 1
         if self.messages_sent % 64 == 0:
             generator.prune(t_ms / 1000.0 - 5.0)
+
+    def _decide(self, now_s: float, command: wire.Command) -> Decision:
+        try:
+            return self.generator.request(now_s, command.parameter, command.value)
+        except Exception as error:
+            self.internal_errors += 1
+            self.log.exception("command %s = %r failed", command.parameter, command.value)
+            return Decision(False, None, f"internal error: {type(error).__name__}")
 
     def _receive_commands(self, now_s: float) -> None:
         while True:
@@ -173,7 +192,7 @@ class TrajectoryProgram:
                 self.datagrams_dropped += 1
                 self.log.warning("dropped a datagram: %s", error)
                 continue
-            decision = self.generator.request(now_s, command.parameter, command.value)
+            decision = self._decide(now_s, command)
             t_ms = int(now_s * 1000.0)
             self._sender.send(
                 wire.encode_ack(
@@ -221,6 +240,7 @@ class ModelProgram:
         self.statuses_received = 0
         self.heights_sent = 0
         self.datagrams_dropped = 0
+        self.internal_errors = 0
 
     def run(self, stop: threading.Event | None = None, duration_s: float | None = None) -> None:
         """Runs until ``stop`` is set or ``duration_s`` has passed."""
@@ -266,7 +286,13 @@ class ModelProgram:
         self.statuses_received += 1
         if self.predictor is None:
             return
-        height = self.predictor.update(status)
+        try:
+            height = self.predictor.update(status)
+        except Exception:
+            # A status that breaks the prediction is skipped; the next one is used.
+            self.internal_errors += 1
+            self.log.exception("ghost-ball prediction failed; status skipped")
+            return
         if height is not None:
             self._sender.send(wire.encode_model_height(self.session, t_ms, height), self._gateway)
             self.heights_sent += 1
