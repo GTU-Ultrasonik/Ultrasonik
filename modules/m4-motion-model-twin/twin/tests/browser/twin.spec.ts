@@ -4,7 +4,7 @@
 // Durations: the `full` profile uses the times of the documentation (5 minutes of wave for
 // R4.11); the `quick` profile (default) shortens them.
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { expect, test, type Page } from '@playwright/test';
@@ -132,6 +132,64 @@ test('R4.13: the twin page opens a session file', async ({ page }) => {
     measured: `${SAMPLE_MESSAGES} messages opened; player advanced ${Math.round(second - first)} ms in 600 ms; ${colours} colours drawn`,
     passed: errors.length === 0,
   });
+  expect(errors).toEqual([]);
+});
+
+test('a followed session file is opened again when it changes', async ({ page }) => {
+  // run_scenario.py --watch rewrites the session file; with &follow=1 the page picks it up.
+  const errors = watchErrors(page);
+  const lines = readFileSync(SAMPLE, 'utf-8').split('\n').filter((line) => line.trim() !== '');
+  const name = 'follow_test_session.jsonl';
+  const file = fileURLToPath(new URL(`../../public/${name}`, import.meta.url));
+  const half = Math.floor(lines.length / 2);
+  writeFileSync(file, lines.slice(0, half).join('\n') + '\n');
+  try {
+    await page.goto(`/?session=${name}&follow=1`);
+    await expect(page.locator('#note')).toContainText(`${half} messages`);
+    writeFileSync(file, lines.join('\n') + '\n');
+    await expect(page.locator('#note')).toContainText('updated', { timeout: 10_000 });
+    await expect(page.locator('#note')).toContainText(`${lines.length} messages`);
+    await expect(source(page)).toHaveText(/replay/i);
+  } finally {
+    rmSync(file, { force: true });
+  }
+  expect(errors).toEqual([]);
+});
+
+test('the Scenario button opens the scenario flight and follows it', async ({ page }) => {
+  // scripts/run_scenario.py writes public/scenario_session.jsonl; the button opens it. A
+  // scenario file of the person running the tests is put back afterwards.
+  const errors = watchErrors(page);
+  const file = fileURLToPath(new URL('../../public/scenario_session.jsonl', import.meta.url));
+  const kept = existsSync(file) ? readFileSync(file) : null;
+  const lines = readFileSync(SAMPLE, 'utf-8').split('\n').filter((line) => line.trim() !== '');
+  const half = Math.floor(lines.length / 2);
+  try {
+    rmSync(file, { force: true });
+    await page.goto('/');
+    await page.locator('#scenario').click();
+    await expect(page.locator('#note')).toContainText('No scenario flown yet');
+
+    writeFileSync(file, lines.slice(0, half).join('\n') + '\n');
+    await page.locator('#scenario').click();
+    await expect(page.locator('#note')).toContainText(`scenario_session.jsonl: ${half} messages`);
+    writeFileSync(file, lines.join('\n') + '\n');
+    await expect(page.locator('#note')).toContainText('updated', { timeout: 10_000 });
+    await expect(page.locator('#note')).toContainText(`${lines.length} messages`);
+
+    // Opening another file stops following the scenario.
+    await page.setInputFiles('#session-file', SAMPLE);
+    await expect(page.locator('#note')).toContainText('sample_session.jsonl');
+    writeFileSync(file, lines.slice(0, half).join('\n') + '\n');
+    await page.waitForTimeout(3000);
+    await expect(page.locator('#note')).toContainText('sample_session.jsonl');
+  } finally {
+    if (kept === null) {
+      rmSync(file, { force: true });
+    } else {
+      writeFileSync(file, kept);
+    }
+  }
   expect(errors).toEqual([]);
 });
 
@@ -402,7 +460,7 @@ test('7.5: without WebGL the page shows a message and keeps working', async ({ p
   expect(await page.evaluate(() => window.twin?.running)).toBe(false);
 
   // The rest of the page still answers.
-  await page.locator('#sample').click();
+  await page.setInputFiles('#session-file', SAMPLE);
   await expect(page.locator('#note')).toContainText('cannot be shown');
   expect(errors).toEqual([]);
 });
