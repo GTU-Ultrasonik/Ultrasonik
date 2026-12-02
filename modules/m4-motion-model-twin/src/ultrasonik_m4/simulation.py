@@ -23,7 +23,7 @@ from . import wire
 from .config import M4Config
 from .ghost import GhostPredictor
 from .model import ModelParameters, PlantSimulator
-from .trajectory import TrajectoryGenerator
+from .trajectory import Decision, TrajectoryGenerator
 
 
 @dataclass(frozen=True)
@@ -55,6 +55,7 @@ class SimulationResult:
     feed_forward_rpm: np.ndarray
     assist_level: np.ndarray
     refused: list[tuple[Change, str]] = field(default_factory=list)
+    decisions: list[tuple[Change, Decision]] = field(default_factory=list)
     session_lines: list[tuple[int, dict[str, Any]]] = field(default_factory=list)
 
     def tracking_error_rms(self, skip_s: float = 0.0) -> float:
@@ -79,6 +80,7 @@ def simulate_closed_loop(
     fault_at_s: float | None = None,
     record_session: bool = False,
     ghost_model: ModelParameters | None = None,
+    record_commands: bool = False,
 ) -> SimulationResult:
     """Simulates the rig following the trajectory generator for ``duration_s`` seconds.
 
@@ -86,6 +88,8 @@ def simulate_closed_loop(
     feasibility); ``plant_model`` is the simulated truth, so the two can differ on purpose.
     With ``start_on_grille`` the run begins idle with the ball on the bottom grille, is
     started after one second and launched; otherwise the ball starts floating at the target.
+    With ``record_session`` and ``record_commands`` every change also goes into the session
+    as the gateway's ``command`` and the trajectory program's ``ack``.
     """
     gains = gains or ControllerGains()
     rng = np.random.default_rng(seed)
@@ -125,6 +129,7 @@ def simulate_closed_loop(
         assist_level=np.zeros(frames, dtype=int),
     )
     board_session, vision_session, model_session = 0x3C0FFEE1, 0x2B1D0C02, 0x4D0DE104
+    gateway_session, trajectory_session = 0x5A7E1A05, 0x4D0DE103
     board_clock_offset_ms = 5000
 
     for frame in range(frames):
@@ -132,8 +137,33 @@ def simulate_closed_loop(
         while next_change < len(pending) and pending[next_change].time_s <= t:
             change = pending[next_change]
             decision = generator.request(t, change.parameter, change.value)
+            result.decisions.append((change, decision))
             if not decision.accepted:
                 result.refused.append((change, decision.reason))
+            if record_session and record_commands:
+                t_ms = int(round(t * 1000.0))
+                request_id = len(result.decisions)
+                result.session_lines.append(
+                    (
+                        t_ms,
+                        wire.command_dict(
+                            gateway_session, t_ms, change.parameter, change.value, request_id
+                        ),
+                    )
+                )
+                result.session_lines.append(
+                    (
+                        t_ms + 1,
+                        wire.ack_dict(
+                            trajectory_session,
+                            t_ms,
+                            request_id,
+                            decision.accepted,
+                            decision.applied,
+                            decision.reason,
+                        ),
+                    )
+                )
             next_change += 1
 
         measured = plant.ball.height_mm + (rng.normal(0.0, noise_mm) if noise_mm > 0.0 else 0.0)

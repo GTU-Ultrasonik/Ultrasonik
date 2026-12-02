@@ -1,0 +1,34 @@
+# Changes: demo with a scenario file (December 2026)
+
+Only an addition for the demo. The existing programs, model, fitting, ghost ball and tests
+are unchanged; no other module and no message is affected.
+
+*Why:* in the demo a visitor chooses the inputs by editing a file, with nothing typed in a
+terminal, and sees the result in the twin.
+
+## Scenario files and `run_scenario.py`
+
+- **`demo/scenario_*.toml`**: `scenario_easy.toml` (60 s, 9 commands, 1 refused),
+  `scenario_hard.toml` (120 s, every mode, 5 refused), `scenario_game.toml` (game mode on
+  and off), `scenario_blank.toml` (no commands, for writing your own). TOML with comments:
+  flight length, model parameter file, camera noise, optional `fault_at_s`, and the
+  gateway's commands with their times.
+- **`demo/model_parameters.json`**: the demo's model (a fit of synthetic data), separate
+  from the programs' `data/model_parameters.json`.
+- **`src/ultrasonik_m4/scenario.py`**: reads and checks a scenario file (unknown keys and
+  settings, times outside the flight, flight-wide keys written inside a command and broken
+  TOML give a message naming the line), flies it with the existing closed-loop simulation on
+  the synthetic rig, and writes a plain-text result: the answer to every command, the
+  tracking error and the ghost ball vs the ball (before a fault, if there is one).
+- **`scripts/run_scenario.py [--scenario FILE] [--watch]`**: writes
+  `twin/public/scenario_session.jsonl`, `demo/sessions/last_scenario.jsonl` and
+  `data/scenario_result.txt`; with `--watch` it flies again whenever the scenario file or
+  its model file is saved. A missing or broken model file falls back to the built-in values,
+  as in the programs (R4.8).
+- **`simulation.simulate_closed_loop(..., record_commands=False)`**: new optional argument.
+  When on, every decision is kept (`SimulationResult.decisions`) and each change's `command`
+  and `ack` are written into the session. Off by default: existing sessions and tests are
+  unchanged.
+- **`tests/test_scenario.py`**: file checks, command order, answers, session content, fault,
+  the script, and that every shipped scenario loads and refuses what its comments say.
+- **`.gitignore`**: the generated scenario sessions.
