@@ -10,14 +10,20 @@ The fit runs in three steps, each using the part of the dataset that determines 
    measured blower speed and top power, and compared with the measured height.
 
 In step 3 the unknown start height of each run is removed by comparing the shapes of the
-simulated and measured curves (their mean difference is subtracted), and the start
-velocity is the steady velocity of the model at the run's first blower speed. Runs should
-therefore begin with a short stretch at constant speed, and the ball must stay clear of
-the grilles.
+simulated and measured curves (their mean difference is subtracted). The start velocity of
+each run is fitted too (one extra unknown per run, started at the steady velocity of the
+model at the run's first blower speed), so a run need not begin at a steady speed. The
+ball must stay clear of the grilles.
 
 Heights from the camera arrive late (camera and filter of M2). ``fit_model`` undoes a
 known constant delay before fitting (``camera_delay_s``); left in, the delay would be hidden
-in the coefficients. Between two samples the measured blower speed is taken as a straight line
+in the coefficients.
+
+Besides the coefficients the fit reports how far it can be trusted: the relative standard
+error of each ball coefficient and the correlation of every pair (from the Jacobian at the
+solution), and the ratio of the height error to the measurement noise estimated from the
+data. A ratio well above 1 means the rig does not follow the model, however good the
+coefficients look. Between two samples the measured blower speed is taken as a straight line
 (it is a continuous quantity), while the top power of a sample holds until the next
 sample (it is a switched command).
 """
@@ -42,6 +48,15 @@ COEFFICIENT_NAMES = (
 )
 
 
+# The speed a run's start velocity may take during the search, and its scale (mm/s).
+START_VELOCITY_BOUND_MM_S = 3000.0
+START_VELOCITY_SCALE_MM_S = 100.0
+# Above these the fit adds a note: two coefficients the data cannot tell apart, and a height
+# error clearly larger than the measurement noise (the rig does not follow the model).
+CORRELATION_WARNING = 0.95
+MISMATCH_WARNING = 2.0
+
+
 class FitError(RuntimeError):
     """The dataset does not allow a usable fit."""
 
@@ -56,7 +71,17 @@ class FitResult:
     fitted: tuple[str, ...]
     kept: tuple[str, ...]
     notes: list[str] = field(default_factory=list)
+    relative_error: dict[str, float] = field(default_factory=dict)
+    correlation: dict[str, float] = field(default_factory=dict)
     camera_delay_s: float = 0.0
+    height_noise_mm: float = float("nan")
+
+    @property
+    def mismatch_ratio(self) -> float:
+        """Height error / measurement noise: about 1 when the rig follows the model."""
+        if not np.isfinite(self.height_noise_mm) or self.height_noise_mm <= 0.0:
+            return float("nan")
+        return self.height_rms_mm / self.height_noise_mm
 
     def summary(self) -> dict:
         return {
@@ -67,6 +92,9 @@ class FitResult:
             "fitted": list(self.fitted),
             "kept_from_start_values": list(self.kept),
             "camera_delay_ms": round(self.camera_delay_s * 1000.0, 1),
+            "height_noise_mm": round(self.height_noise_mm, 3),
+            "relative_error": {k: round(v, 4) for k, v in self.relative_error.items()},
+            "correlation": {k: round(v, 3) for k, v in self.correlation.items()},
             "notes": list(self.notes),
         }
 
@@ -177,11 +205,25 @@ def _pack(runs: Sequence[Run]) -> _Packed:
     return _Packed(steps, speed, power, height, np.isfinite(height))
 
 
-def _simulate_packed(trial: _Trial, packed: _Packed) -> np.ndarray:
-    """Simulated heights of all packed runs, each starting at height 0."""
-    count, samples = packed.speed.shape
+def _steady_start_velocity(trial: _Trial, packed: _Packed) -> np.ndarray:
+    """Velocity of each run's ball if it starts at the steady velocity of its first speed."""
     first_speed = packed.speed[:, 0] + trial.top_speed_equivalent(packed.power[:, 0])
-    velocity = trial.terminal_velocity_mm_s * (first_speed / trial.hover_rpm - 1.0)
+    return trial.terminal_velocity_mm_s * (first_speed / trial.hover_rpm - 1.0)
+
+
+def _simulate_packed(
+    trial: _Trial, packed: _Packed, start_velocity: np.ndarray | None = None
+) -> np.ndarray:
+    """Simulated heights of all packed runs, each starting at height 0.
+
+    Each run starts at ``start_velocity`` (mm/s), or at the steady velocity of its first
+    speed when it is not given."""
+    count, samples = packed.speed.shape
+    velocity = (
+        _steady_start_velocity(trial, packed)
+        if start_velocity is None
+        else np.asarray(start_velocity, dtype=float).copy()
+    )
     height = np.zeros(count)
     top_effect = packed.power[:, 0].copy()
     simulated = np.zeros((count, samples))
@@ -201,18 +243,51 @@ def _simulate_packed(trial: _Trial, packed: _Packed) -> np.ndarray:
     return simulated
 
 
-def _ball_residuals(trial: _Trial, packed: _Packed) -> np.ndarray:
-    simulated = _simulate_packed(trial, packed)
+def _ball_residuals(
+    trial: _Trial, packed: _Packed, start_velocity: np.ndarray | None = None
+) -> np.ndarray:
+    simulated = _simulate_packed(trial, packed, start_velocity)
     difference = np.where(packed.valid, simulated - packed.height, 0.0)
     counts = packed.valid.sum(axis=1)
     offset = difference.sum(axis=1) / np.maximum(counts, 1)
     return (difference - offset[:, None])[packed.valid]
 
 
-def fit_ball(
-    runs: Sequence[Run], start: ModelParameters
-) -> tuple[dict[str, float], float, tuple[str, ...]]:
-    """Returns (ball coefficients, rms height error in mm, names actually fitted)."""
+def _uncertainty(
+    jacobian: np.ndarray, residuals: np.ndarray, values: np.ndarray, names: Sequence[str]
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Relative standard errors and pairwise correlations of the first ``len(names)``
+    unknowns, from the Jacobian at the solution (Gauss-Newton covariance)."""
+    count, unknowns = jacobian.shape
+    dof = max(count - unknowns, 1)
+    variance = float(residuals @ residuals) / dof
+    covariance = np.linalg.pinv(jacobian.T @ jacobian) * variance
+    size = len(names)
+    sigma = np.sqrt(np.clip(np.diag(covariance)[:size], 0.0, None))
+    relative = {
+        name: float(sigma[i] / abs(values[i])) if values[i] != 0.0 else float("inf")
+        for i, name in enumerate(names)
+    }
+    correlation: dict[str, float] = {}
+    for i in range(size):
+        for j in range(i + 1, size):
+            denominator = sigma[i] * sigma[j]
+            value = float(covariance[i, j] / denominator) if denominator > 0.0 else 0.0
+            correlation[f"{names[i]}~{names[j]}"] = value
+    return relative, correlation
+
+
+@dataclass
+class BallFit:
+    coefficients: dict[str, float]
+    height_rms_mm: float
+    names: tuple[str, ...]
+    relative_error: dict[str, float]
+    correlation: dict[str, float]
+
+
+def fit_ball(runs: Sequence[Run], start: ModelParameters) -> BallFit:
+    """Fits the ball coefficients and the start velocity of every run with a ball."""
     ball_runs = [run for run in runs if run.has_ball]
     if not ball_runs:
         raise FitError("the dataset has no run with ball heights; the ball cannot be fitted")
@@ -223,9 +298,10 @@ def fit_ball(
         names += ["top_gain_rpm", "tau_top_s"]
     start_values = np.array([getattr(start, name) for name in names], dtype=float)
     start_values = np.maximum(start_values, 1e-3)
+    size = len(names)
 
     def trial_of(x: np.ndarray) -> _Trial:
-        values = dict(zip(names, x.tolist(), strict=True))
+        values = dict(zip(names, x[:size].tolist(), strict=True))
         return _Trial(
             values["hover_rpm"],
             values["terminal_velocity_mm_s"],
@@ -233,18 +309,59 @@ def fit_ball(
             values.get("tau_top_s", start.tau_top_s),
         )
 
+    # One extra unknown per run: its start velocity, started at the steady velocity.
+    start_velocity = _steady_start_velocity(trial_of(start_values), packed)
+    x0 = np.concatenate([start_values, start_velocity])
     lower = {"hover_rpm": 100.0, "terminal_velocity_mm_s": 300.0, "top_gain_rpm": 0.0}
     upper = {"hover_rpm": 50000.0, "terminal_velocity_mm_s": 30000.0, "top_gain_rpm": 50000.0}
     lower["tau_top_s"], upper["tau_top_s"] = 0.02, 5.0
+    runs_count = len(ball_runs)
+    bound = START_VELOCITY_BOUND_MM_S
     solution = least_squares(
-        lambda x: _ball_residuals(trial_of(x), packed),
-        x0=start_values,
-        bounds=([lower[name] for name in names], [upper[name] for name in names]),
-        x_scale=start_values,
+        lambda x: _ball_residuals(trial_of(x), packed, x[size:]),
+        x0=np.clip(
+            x0,
+            [*[lower[n] for n in names], *[-bound] * runs_count],
+            [*[upper[n] for n in names], *[bound] * runs_count],
+        ),
+        bounds=(
+            [*[lower[name] for name in names], *[-bound] * runs_count],
+            [*[upper[name] for name in names], *[bound] * runs_count],
+        ),
+        x_scale=np.concatenate([start_values, np.full(runs_count, START_VELOCITY_SCALE_MM_S)]),
     )
-    residuals = _ball_residuals(trial_of(solution.x), packed)
-    coefficients = dict(zip(names, (float(value) for value in solution.x), strict=True))
-    return coefficients, float(np.sqrt(np.mean(residuals**2))), tuple(names)
+    residuals = _ball_residuals(trial_of(solution.x), packed, solution.x[size:])
+    relative, correlation = _uncertainty(solution.jac, residuals, solution.x, names)
+    coefficients = dict(zip(names, (float(value) for value in solution.x[:size]), strict=True))
+    return BallFit(
+        coefficients,
+        float(np.sqrt(np.mean(residuals**2))),
+        tuple(names),
+        relative,
+        correlation,
+    )
+
+
+def height_noise_mm(runs: Sequence[Run]) -> float:
+    """Measurement noise of the heights (standard deviation, mm), from the data alone.
+
+    Uses second differences of consecutive valid heights: for white noise of deviation s
+    they have deviation s * sqrt(6), while the ball's own motion adds almost nothing at the
+    camera's frame rate. A median-based estimate keeps single outliers from dominating.
+    """
+    parts = []
+    for run in runs:
+        if not run.has_ball:
+            continue
+        heights = run.height_mm
+        valid = np.isfinite(heights[:-2]) & np.isfinite(heights[1:-1]) & np.isfinite(heights[2:])
+        parts.append((heights[2:] - 2.0 * heights[1:-1] + heights[:-2])[valid])
+    if not parts:
+        return float("nan")
+    second = np.concatenate(parts)
+    # 1.4826 * median absolute deviation estimates a normal standard deviation.
+    spread = 1.4826 * float(np.median(np.abs(second - np.median(second))))
+    return spread / float(np.sqrt(6.0))
 
 
 # --- The whole fit -----------------------------------------------------------------------------
@@ -259,6 +376,7 @@ def fit_model(
 
     ``camera_delay_s``: constant delay of the measured heights, undone before the fit."""
     notes: list[str] = []
+    noise = height_noise_mm(runs)
     runs = [shift_for_delay(run, camera_delay_s) for run in runs]
     values = {
         "hover_rpm": start.hover_rpm,
@@ -281,11 +399,23 @@ def fit_model(
     values["tau_bottom_s"], speed_rms = fit_bottom_lag(runs, start.tau_bottom_s)
     fitted.append("tau_bottom_s")
 
-    ball, height_rms, ball_names = fit_ball(runs, start)
-    values.update(ball)
-    fitted += list(ball_names)
-    if "top_gain_rpm" not in ball_names:
+    ball = fit_ball(runs, start)
+    values.update(ball.coefficients)
+    fitted += list(ball.names)
+    height_rms = ball.height_rms_mm
+    if "top_gain_rpm" not in ball.names:
         notes.append("the top blower is never on: its coefficients kept from the start values")
+    for pair, value in ball.correlation.items():
+        if abs(value) > CORRELATION_WARNING:
+            notes.append(
+                f"{pair.replace('~', ' and ')} are correlated ({value:+.2f}): the dataset "
+                "hardly tells them apart; add a test that moves one of them alone"
+            )
+    if np.isfinite(noise) and noise > 0.0 and height_rms / noise > MISMATCH_WARNING:
+        notes.append(
+            f"height error {height_rms:.1f} mm is {height_rms / noise:.1f} times the "
+            f"measurement noise ({noise:.1f} mm): the rig does not follow the model well"
+        )
 
     try:
         parameters = ModelParameters(assist_duty_permille=start.assist_duty_permille, **values)
@@ -302,7 +432,10 @@ def fit_model(
         fitted=tuple(fitted),
         kept=kept,
         notes=notes,
+        relative_error=ball.relative_error,
+        correlation=ball.correlation,
         camera_delay_s=camera_delay_s,
+        height_noise_mm=noise,
     )
 
 

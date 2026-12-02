@@ -8,6 +8,7 @@ the known ones, so a fit that only returned its start values would fail.
 from __future__ import annotations
 
 import subprocess
+from dataclasses import replace
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -32,6 +33,7 @@ from ultrasonik_m4.fitting import (
     _simulate_packed,
     _Trial,
     fit_model,
+    split_holdout,
 )
 from ultrasonik_m4.model import BUILTIN_PARAMETERS, ModelParameters
 from ultrasonik_m4.model_file import load_model_file
@@ -253,3 +255,47 @@ def test_the_camera_delay_is_read_in_seconds(tmp_path, config):
     path.write_text(text.replace("camera_delay_ms = 0.0", "camera_delay_ms = -5"), "utf-8")
     with pytest.raises(Exception, match="camera_delay_ms"):
         load_config(path)
+
+
+# --- Beyond R4.5: how far the fit can be trusted ------------------------------------------
+#
+# The R4.5 data are made by the very model being fitted, so they cannot show what happens
+# when the rig does not follow the model. Here the hover speed drifts between runs (as a
+# warming blower might).
+
+HOVER_DRIFT = 0.01
+
+
+def _drifting_rig_runs(config) -> list[Run]:
+    """Every second run measured with the hover speed 1 % higher, the others 1 % lower."""
+    hover = SYNTHETIC_RIG.hover_rpm
+    high = make_synthetic_dataset(
+        replace(SYNTHETIC_RIG, hover_rpm=hover * (1 + HOVER_DRIFT)), config.rig, seed=7
+    )
+    low = make_synthetic_dataset(
+        replace(SYNTHETIC_RIG, hover_rpm=hover * (1 - HOVER_DRIFT)), config.rig, seed=8
+    )
+    return [run if index % 2 == 0 else low[index] for index, run in enumerate(high)]
+
+
+def test_fit_reports_a_rig_that_does_not_follow_the_model(config, synthetic):
+    training, _ = split_holdout(_drifting_rig_runs(config))
+    mismatched = fit_model(training)
+    # On data made by the model the fit error is about the measurement noise ...
+    assert synthetic.fit.mismatch_ratio < 1.5
+    assert not any("does not follow the model" in note for note in synthetic.fit.notes)
+    # ... on a rig that is not the model it is many times the noise, and the fit says so.
+    assert mismatched.mismatch_ratio > 3.0
+    assert any("does not follow the model" in note for note in mismatched.notes)
+
+
+def test_fit_reports_how_well_each_coefficient_is_determined(synthetic):
+    fit = synthetic.fit
+    ball = ("hover_rpm", "terminal_velocity_mm_s", "top_gain_rpm", "tau_top_s")
+    assert set(fit.relative_error) == set(ball)
+    assert all(0.0 < value < 0.05 for value in fit.relative_error.values())
+    assert len(fit.correlation) == 6
+    assert all(-1.0 <= value <= 1.0 for value in fit.correlation.values())
+    summary = fit.summary()
+    assert set(summary["relative_error"]) == set(ball)
+    assert 1.0 < summary["height_noise_mm"] < 2.0  # the synthetic noise is 1.5 mm

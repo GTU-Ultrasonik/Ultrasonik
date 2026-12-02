@@ -50,9 +50,15 @@ def main() -> int:
     print(f"dataset: {arguments.dataset} ({len(runs)} runs, {len(holdout)} kept back)")
     for name in (*COEFFICIENT_NAMES, "bottom_min_rpm", "bottom_max_rpm"):
         origin = "fitted" if name in result.fitted else "start value"
-        print(f"  {name:<24} {getattr(result.parameters, name):>10.3f}   ({origin})")
+        spread = result.relative_error.get(name)
+        error_text = f"   +-{spread * 100:.1f} %" if spread is not None else ""
+        print(f"  {name:<24} {getattr(result.parameters, name):>10.3f}   ({origin}){error_text}")
     print(f"  camera delay undone: {delay * 1000:.0f} ms (config [model] camera_delay_ms)")
-    print(f"  height error of the fit: {result.height_rms_mm:.2f} mm RMS")
+    print(
+        f"  height error of the fit: {result.height_rms_mm:.2f} mm RMS; "
+        f"measurement noise {result.height_noise_mm:.2f} mm (ratio {result.mismatch_ratio:.1f}, "
+        "about 1 when the rig follows the model)"
+    )
     for note in result.notes:
         print(f"  note: {note}")
 

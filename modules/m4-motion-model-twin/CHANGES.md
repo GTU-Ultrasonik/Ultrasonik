@@ -74,3 +74,22 @@ module layout, names) is unchanged; no other module and no message is affected.
   undone, every coefficient is within 1 %.
 - Tests (`tests/test_r4_05_fitting.py`): a 40 ms delay is undone; the setting is read in
   seconds and checked.
+
+## How far the fit can be trusted
+
+- **Standard errors and correlations.** The ball fit computes the covariance from the
+  Jacobian at the solution and reports each coefficient's relative standard error and the
+  correlation of every pair (`FitResult.relative_error`, `FitResult.correlation`, also in
+  `summary()` and so in the model parameter file). A correlation above 0.95 adds a note.
+  *Why:* the RMS error alone cannot show that the data fail to tell two coefficients apart.
+- **Does the rig follow the model?** The measurement noise is estimated from the data
+  (`height_noise_mm`, second differences); `FitResult.mismatch_ratio` = fit error / noise.
+  Above 2 a note says the rig does not follow the model well. *Why:* synthetic data are made
+  by the model itself, so a wrong model shape was never visible.
+- **Start velocity of every run is fitted** (one extra unknown per run, started at the
+  steady velocity of the first speed). *Why:* the rig's runs need not start at a steady
+  speed.
+- `scripts/fit_model.py` prints each coefficient's standard error and the noise ratio.
+- Tests: a rig whose hover speed drifts 1 % between runs makes the fit report the mismatch
+  (ratio about 20, against about 1.1 on matching data); standard errors and correlations are
+  reported.
