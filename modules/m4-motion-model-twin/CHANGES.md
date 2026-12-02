@@ -93,3 +93,19 @@ module layout, names) is unchanged; no other module and no message is affected.
 - Tests: a rig whose hover speed drifts 1 % between runs makes the fit report the mismatch
   (ratio about 20, against about 1.1 on matching data); standard errors and correlations are
   reported.
+
+## Ghost ball (`ghost.py`)
+
+- **Velocity at a restart.** A restart (Start, gap above 10 cm, silence) takes the ball's
+  velocity from a straight-line fit through the measured heights of the last 150 ms
+  (`velocity_from_heights`; at least 3 heights, otherwise 0). Before, it always started at
+  rest. After a restart in the middle of a wave the error was 16 mm; now 2.7 mm.
+- **Top power held between messages**, as the fit and the simulator do (before, the ghost
+  ball ramped it linearly: the model was fitted with one assumption and used with another).
+- **Top-blower effect kept at a restart** when a prediction is running.
+- Tests (`tests/test_r4_09_ghost_ball.py`): R4.9 compares the program with the offline
+  computation, but both use the same predictor. New: the ghost ball against the true
+  (simulated) ball, within 2 mm in hold, sine and asymmetric modes, and within 5 mm right
+  after forced restarts in the middle of a wave; `velocity_from_heights`.
+- Regenerated: `twin/public/sample_session.jsonl` and its copy
+  `demo/sessions/sample_with_fault.jsonl` (the ghost-ball heights changed).

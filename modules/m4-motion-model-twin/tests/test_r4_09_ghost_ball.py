@@ -6,6 +6,12 @@ port records every ``model_height`` it sends. The same messages are then given t
 offline predictor. Both results must agree within 1 mm, and the program must send at 30 Hz.
 
 Duration: the whole session in the ``full`` profile, its first 22 seconds in ``quick``.
+
+That comparison shows the program computes what the offline code computes, but both use the
+same ``GhostPredictor``. The tests under "The ghost ball against the true ball" check the
+predictor itself independently: in a simulated session whose ghost model is the simulated
+plant, the ghost ball must lie on the true ball (not the measured one), also right after a
+restart in the middle of a wave.
 """
 
 from __future__ import annotations
@@ -17,13 +23,22 @@ import numpy as np
 from helpers import finish, free_udp_port, start_script, wait_until_bound, write_test_config
 
 from ultrasonik_m4 import wire
-from ultrasonik_m4.ghost import GhostPredictor, predict_offline
+from ultrasonik_m4.ghost import GhostPredictor, predict_offline, velocity_from_heights
+from ultrasonik_m4.model import BallState
 from ultrasonik_m4.model_file import load_model_file
 from ultrasonik_m4.session import read_session
+from ultrasonik_m4.simulation import Change, simulate_closed_loop
 from ultrasonik_m4.standins import StatusPlayer, UdpRecorder
+from ultrasonik_m4.synthetic import SYNTHETIC_RIG
 
 LIMIT_MM = 1.0
 QUICK_S = 22.0
+# The ghost ball against the true ball when the ghost model is the plant: the status
+# messages round speeds and heights to whole numbers and come only every 33 ms, so a
+# millimetre or two of difference remains.
+TRUTH_LIMIT_MM = 2.0
+# Right after a restart in the middle of a wave (velocity taken from recent heights).
+RESTART_LIMIT_MM = 5.0
 
 
 def status(
@@ -233,3 +248,87 @@ def test_replayed_session_matches_offline_prediction(
     )
     assert difference <= LIMIT_MM
     assert steady, (mean_rate, counts.min(), counts.max())
+
+
+# --- The ghost ball against the true ball --------------------------------------------------
+
+
+def _truth_session(config, mode: str, **settings):
+    changes = [Change(2.0, wire.PARAM_MODE, mode)]
+    changes += [Change(2.0, name, value) for name, value in settings.items()]
+    return simulate_closed_loop(
+        config,
+        SYNTHETIC_RIG,
+        SYNTHETIC_RIG,
+        24.0,
+        changes=changes,
+        start_on_grille=True,
+        record_session=True,
+        ghost_model=SYNTHETIC_RIG,
+    )
+
+
+def _true_height_at(result, board_t_ms: int, offset_ms: int = 5000) -> float:
+    index = int(round((board_t_ms - offset_ms) / 1000.0 * 60.0))
+    return float(result.height_mm[index])
+
+
+def test_ghost_ball_lies_on_the_true_ball(config):
+    """With the plant's own model, the ghost ball follows the simulated ball."""
+    for mode, settings in (
+        (wire.MODE_HOLD, {}),
+        (wire.MODE_SINE, {wire.PARAM_FREQUENCY: 0.3}),
+        (
+            wire.MODE_ASYMMETRIC,
+            {
+                wire.PARAM_FREQUENCY: 0.2,
+                wire.PARAM_RISE_FALL_RATIO: 0.3,
+                wire.PARAM_TOP_ASSIST: 1000,
+            },
+        ),
+    ):
+        result = _truth_session(config, mode, **settings)
+        gaps = [
+            message[wire.KEY_MODEL_HEIGHT] - _true_height_at(result, message[wire.KEY_T] + 5000)
+            for _, message in result.session_lines
+            if message[wire.KEY_TYPE] == wire.TYPE_MODEL_HEIGHT
+        ]
+        assert len(gaps) > 500, mode
+        worst = float(np.max(np.abs(gaps)))
+        assert worst <= TRUTH_LIMIT_MM, f"{mode}: ghost ball {worst:.2f} mm from the true ball"
+
+
+def test_restart_in_the_middle_of_a_wave_keeps_the_ball_moving(config):
+    """After a restart the ghost ball starts with the measured velocity, not at rest."""
+    result = _truth_session(config, wire.MODE_SINE, **{wire.PARAM_FREQUENCY: 0.3})
+    statuses = [
+        wire.status_from(message)
+        for _, message in result.session_lines
+        if message[wire.KEY_TYPE] == wire.TYPE_STATUS
+    ]
+    ghost = GhostPredictor(SYNTHETIC_RIG, config.ghost, config.rig)
+    after_restart: list[float] = []
+    restarts_before = 0
+    for index, message in enumerate(statuses):
+        forced = index > 150 and index % 40 == 0 and ghost._ball is not None
+        if forced:
+            # Push the prediction far away so this status restarts it (gap above 10 cm).
+            ball = ghost._ball
+            ghost._ball = BallState(ball.height_mm + 300.0, ball.velocity_mm_s, ball.top_effect)
+            restarts_before = ghost.restarts
+        predicted = ghost.update(message)
+        if forced:
+            assert ghost.restarts == restarts_before + 1
+        if index > 150 and 1 <= (index - 150) % 40 <= 10 and predicted is not None:
+            after_restart.append(abs(predicted - _true_height_at(result, message.header.t_ms)))
+    assert len(after_restart) > 50
+    worst = max(after_restart)
+    assert worst <= RESTART_LIMIT_MM, f"{worst:.1f} mm from the true ball after a restart"
+
+
+def test_velocity_from_heights():
+    assert velocity_from_heights([]) == 0.0
+    assert velocity_from_heights([(0, 500.0), (33, 510.0)]) == 0.0  # too few samples
+    rising = [(t, 500.0 + 0.2 * t) for t in (0, 33, 66, 100, 133)]
+    assert abs(velocity_from_heights(rising) - 200.0) < 1e-9
+    assert velocity_from_heights([(5, 500.0)] * 4) == 0.0
