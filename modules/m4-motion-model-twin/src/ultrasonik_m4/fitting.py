@@ -13,7 +13,11 @@ In step 3 the unknown start height of each run is removed by comparing the shape
 simulated and measured curves (their mean difference is subtracted), and the start
 velocity is the steady velocity of the model at the run's first blower speed. Runs should
 therefore begin with a short stretch at constant speed, and the ball must stay clear of
-the grilles. Between two samples the measured blower speed is taken as a straight line
+the grilles.
+
+Heights from the camera arrive late (camera and filter of M2). ``fit_model`` undoes a
+known constant delay before fitting (``camera_delay_s``); left in, the delay would be hidden
+in the coefficients. Between two samples the measured blower speed is taken as a straight line
 (it is a continuous quantity), while the top power of a sample holds until the next
 sample (it is a switched command).
 """
@@ -26,7 +30,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.optimize import least_squares
 
-from .dataset import TEST_SPEED_SWEEP, Run
+from .dataset import TEST_SPEED_SWEEP, Run, shift_for_delay
 from .model import BUILTIN_PARAMETERS, ModelError, ModelParameters, rk4_ball_step
 
 COEFFICIENT_NAMES = (
@@ -52,6 +56,7 @@ class FitResult:
     fitted: tuple[str, ...]
     kept: tuple[str, ...]
     notes: list[str] = field(default_factory=list)
+    camera_delay_s: float = 0.0
 
     def summary(self) -> dict:
         return {
@@ -61,6 +66,7 @@ class FitResult:
             "speed_runs": self.speed_runs,
             "fitted": list(self.fitted),
             "kept_from_start_values": list(self.kept),
+            "camera_delay_ms": round(self.camera_delay_s * 1000.0, 1),
             "notes": list(self.notes),
         }
 
@@ -244,9 +250,16 @@ def fit_ball(
 # --- The whole fit -----------------------------------------------------------------------------
 
 
-def fit_model(runs: Sequence[Run], start: ModelParameters = BUILTIN_PARAMETERS) -> FitResult:
-    """Fits every coefficient the dataset determines; the others keep their start values."""
+def fit_model(
+    runs: Sequence[Run],
+    start: ModelParameters = BUILTIN_PARAMETERS,
+    camera_delay_s: float = 0.0,
+) -> FitResult:
+    """Fits every coefficient the dataset determines; the others keep their start values.
+
+    ``camera_delay_s``: constant delay of the measured heights, undone before the fit."""
     notes: list[str] = []
+    runs = [shift_for_delay(run, camera_delay_s) for run in runs]
     values = {
         "hover_rpm": start.hover_rpm,
         "terminal_velocity_mm_s": start.terminal_velocity_mm_s,
@@ -289,6 +302,7 @@ def fit_model(runs: Sequence[Run], start: ModelParameters = BUILTIN_PARAMETERS) 
         fitted=tuple(fitted),
         kept=kept,
         notes=notes,
+        camera_delay_s=camera_delay_s,
     )
 
 
@@ -296,7 +310,10 @@ def fit_model(runs: Sequence[Run], start: ModelParameters = BUILTIN_PARAMETERS) 
 
 
 def prediction_error_rms(
-    parameters: ModelParameters, runs: Sequence[Run], window_s: float = 2.0
+    parameters: ModelParameters,
+    runs: Sequence[Run],
+    window_s: float = 2.0,
+    camera_delay_s: float = 0.0,
 ) -> float:
     """RMS error (mm) of the predicted height over windows of ``window_s`` seconds.
 
@@ -312,7 +329,7 @@ def prediction_error_rms(
         parameters.tau_top_s,
     )
     pieces: list[Run] = []
-    for run in runs:
+    for run in (shift_for_delay(run, camera_delay_s) for run in runs):
         if not run.has_ball:
             continue
         begin = 0

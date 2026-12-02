@@ -57,3 +57,20 @@ Only `twin/index.html` and `twin/src/main.ts`; the twin library is unchanged.
   with "Open session file" next to the other demo files.
 - **README**: section "Demo with a scenario file"; the twin section no longer mentions the
   sample button.
+
+# Changes: critical fixes (December 2026)
+
+Fixes that matter once real rig data arrive. The structure of the code (model functions,
+module layout, names) is unchanged; no other module and no message is affected.
+
+## Camera delay
+
+- New `[model] camera_delay_ms` in `config/m4.toml` (0 until M2 measures it).
+  `fit_model(..., camera_delay_s=...)` and `prediction_error_rms(..., camera_delay_s=...)`
+  move the heights back by that delay before fitting (`dataset.shift_for_delay`);
+  `scripts/fit_model.py` passes it and prints it.
+- *Why:* M2's heights arrive late (camera and filter). Left in, the delay hides in the
+  coefficients: with 40 ms, `tau_top_s` comes out 21 % off while the fit error stays small;
+  undone, every coefficient is within 1 %.
+- Tests (`tests/test_r4_05_fitting.py`): a 40 ms delay is undone; the setting is read in
+  seconds and checked.

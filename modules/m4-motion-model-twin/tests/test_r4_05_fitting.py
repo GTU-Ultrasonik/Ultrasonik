@@ -14,11 +14,13 @@ import numpy as np
 import pytest
 from helpers import script_command, write_test_config
 
+from ultrasonik_m4.config import load_config
 from ultrasonik_m4.dataset import (
     TEST_BALL_STEP,
     TEST_TOP_ASSIST,
     DatasetError,
     Run,
+    delayed,
     make_synthetic_dataset,
     read_dataset,
     write_dataset,
@@ -209,3 +211,45 @@ def test_record_r4_05(requirement_log, plot_dir, synthetic):
         worst <= LIMIT_PERCENT,
         plot="r4_05_fitting.png",
     )
+
+
+# --- Beyond R4.5: a camera that reports heights late --------------------------------------
+#
+# The R4.5 data are made by the very model being fitted, with heights reported on time. The
+# real camera and filter of M2 report them late; config [model] camera_delay_ms undoes that.
+
+CAMERA_DELAY_S = 0.040
+
+
+def test_camera_delay_is_undone_before_the_fit(synthetic):
+    late = [
+        Run(
+            run.run,
+            run.test,
+            run.time_s,
+            run.wanted_rpm,
+            run.bottom_rpm,
+            run.top_power,
+            delayed(run.time_s, run.height_mm, CAMERA_DELAY_S) if run.has_ball else run.height_mm,
+        )
+        for run in synthetic.training
+    ]
+    corrected = percent_errors(
+        fit_model(late, camera_delay_s=CAMERA_DELAY_S).parameters, SYNTHETIC_RIG
+    )
+    assert max(abs(error) for error in corrected.values()) < LIMIT_PERCENT, corrected
+    # Without the correction the delay hides in the coefficients: at least one is off by
+    # more than the R4.5 limit, although the fit error stays small.
+    uncorrected = percent_errors(fit_model(late).parameters, SYNTHETIC_RIG)
+    assert max(abs(error) for error in uncorrected.values()) > LIMIT_PERCENT, uncorrected
+
+
+def test_the_camera_delay_is_read_in_seconds(tmp_path, config):
+    text = config.source.read_text(encoding="utf-8")
+    path = tmp_path / "delay.toml"
+    path.write_text(text.replace("camera_delay_ms = 0.0", "camera_delay_ms = 35"), "utf-8")
+    assert load_config(path).camera_delay_s == pytest.approx(0.035)
+    assert config.camera_delay_s == 0.0
+    path.write_text(text.replace("camera_delay_ms = 0.0", "camera_delay_ms = -5"), "utf-8")
+    with pytest.raises(Exception, match="camera_delay_ms"):
+        load_config(path)
