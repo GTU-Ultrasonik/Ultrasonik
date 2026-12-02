@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import platform
 import sys
 import time
@@ -43,15 +44,28 @@ RUNS = [
     ("estop", ["--scenario", "estop", "--duration", "16", "--fault-at", "10"],
      [("off_after_loss_ms", "<=", 100), ("in_fault_until_reset", "==", True)]),
     ("fan_state_lost", ["--scenario", "fan_state_lost", "--duration", "16", "--fault-at", "10"],
-     [("off_after_loss_ms", "<=", 110), ("in_fault_until_reset", "==", True)]),
+     [("off_after_loss_ms", "<=", 100), ("in_fault_until_reset", "==", True)]),
 ]
 
 
 def check(r: dict, key: str, op: str, limit) -> bool:
     v = r.get(key)
-    if v is None:
+    if type(limit) is bool:
+        return v is limit
+    if type(v) not in (int, float) or not math.isfinite(v) or v < 0:
         return False
-    return v <= limit if op == "<=" else v < limit if op == "<" else v == limit
+    return {"<=": v <= limit, "<": v < limit, ">=": v >= limit, "==": v == limit}[op]
+
+
+def r33_pass(result: dict) -> bool:
+    diag = result.get("board_diag") or {}
+    return (result.get("mode") == "serial"
+            and check(result, "simulated_elapsed_s", ">=", 600)
+            and check(result, "net_load_sent", ">=", 1)
+            and check(diag, "heights_used", ">=", 1)
+            and check(diag, "lat_max_us", "<=", 5000)
+            and check(diag, "lat_over_5ms", "==", 0)
+            and check(diag, "heights_lost", "==", 0))
 
 
 def main() -> int:
@@ -76,11 +90,19 @@ def main() -> int:
             c = check(res, key, op, limit)
             ok &= c
             results.append(f"{key}={res.get(key)} {op} {limit}: {'PASS' if c else 'FAIL'}")
+        if name in hil_sim.FAULT_SCENARIOS:
+            cause = "no_height" if name in ("camera_loss", "bridged_only") else name
+            c = (res.get("pre_fault_running") is True and res.get("disabled_command_zero") is True
+                 and res.get("unexpected_reenable") is False and res.get("fault_cause") == cause)
+            ok &= c
+            results.append(f"expected cause {cause}, prior Run and zero disabled output held until Reset: "
+                           f"{'PASS' if c else 'FAIL'}")
         if name == "r33_latency":  # R3.3: every height used within 5 ms, none lost
-            c = diag.get("lat_over_5ms") == 0 and diag.get("heights_lost") == 0 and (diag.get("lat_max_us") or 1e9) <= 5000
+            c = r33_pass(res)
             ok &= c
             results.append(f"lat_max_us={diag.get('lat_max_us')} lat_over_5ms={diag.get('lat_over_5ms')} "
-                           f"heights_lost={diag.get('heights_lost')} heights_used={diag.get('heights_used')}: "
+                           f"heights_lost={diag.get('heights_lost')} heights_used={diag.get('heights_used')} "
+                           f"elapsed_s={res.get('simulated_elapsed_s')} load_sent={res.get('net_load_sent')}: "
                            f"{'PASS' if c else 'FAIL'}")
         if name == "commands":
             reasons = [a.get("reason") for a in res["acks"][2:]]
@@ -95,9 +117,12 @@ def main() -> int:
               f"udp_dropped={res.get('udp_send_dropped')} | " + " | ".join(results), flush=True)
         time.sleep(1.0)
 
-    dst = hil_sim.MODULE / "reports" / "generated" / time.strftime(f"hil_board_{platform.system().lower()}_%Y-%m-%d_%H-%M-%S.json")
+    dst = hil_sim.MODULE / "reports" / "generated" / (
+        time.strftime(f"hil_board_{platform.system().lower()}_%Y-%m-%d_%H-%M-%S") + f"_{time.time_ns()}.json"
+    )
     dst.write_text(json.dumps(out, indent=2, default=str), encoding="utf-8")
     print(f"\n{'ALL PASS' if all_ok else 'SOME FAILED'}  ->  {dst}")
+    print(f"Evidence: {dst}", flush=True)
     return 0 if all_ok else 1
 
 

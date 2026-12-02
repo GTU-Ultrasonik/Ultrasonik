@@ -4,7 +4,7 @@
 
 **Stack:** C (hardware-free core) and C++ (ESP32 glue) with PlatformIO; Python for the HIL simulator and reports.
 
-**Status:** Native and virtual-board software regression passes on Windows and Linux in prior CI. The Windows V0.3 verification run recorded 111 native tests, 24 Python tests, 7 verification helper tests, 110 safety runs, 10 performance runs and both firmware builds passing ([report](reports/2026-11-30_virtual_windows/)). Extended Linux CI is tracked separately. The earlier ESP32 HIL report ([2026-11-28](reports/2026-11-28_board/)) predates the communication changes; it recorded 2.08 ms worst height-to-command latency, zero lost heights, and 100.1 ms fan-state loss response (above the strict 100 ms limit). Current firmware board timing and physical rig tests remain unverified.
+**Status (2026-12-01):** The local Windows working tree based on `9f0082e` passed 112 native C tests, 25 Python tests, 24 Verification Center tests, 110 virtual safety scenarios and 10 virtual performance scenarios. Both firmware build targets (`esp32`, `esp32_simball`) compiled. These are local software results (281 test/scenario executions, excluding builds), not clean-commit or physical-board verification. See [requirement traceability](REQUIREMENTS_TRACEABILITY.md) for evidence paths and limitations. The current clean-checkout Windows/Linux CI results are pending. Prior Windows V0.3 evidence is available in [the historical report](reports/2026-11-30_virtual_windows/). The earlier ESP32 HIL report ([2026-11-28](reports/2026-11-28_board/)) predates the communication changes; it recorded 2.08 ms worst height-to-command latency, zero lost heights, and a 100.1 ms fan-state loss response (above the strict 100 ms limit). Current physical board timing and rig tests remain unverified.
 
 ## Interface
 - Inputs: height (serial, M2), fan_state (serial, M1), target_points (UDP, M4), game_out (serial, game board), command (UDP, M5).
@@ -36,7 +36,7 @@
 `platformio.ini` because the repository `.gitignore` ignores every `lib/` folder.
 
 ## Run and test (Windows and Linux)
-Requirements: Python 3.11+, `gcc` on PATH (MinGW-w64 on Windows). From this folder:
+Requirements: Python 3.11+, `gcc` on PATH (MinGW-w64 recommended on Windows), and Tk for the GUI. Use a normal PowerShell on Windows and activate an existing virtual environment (or create one first). From this folder:
 
 ```
 python -m pip install -r requirements.txt
@@ -44,9 +44,11 @@ python tests/run_all.py                # firmware build + native tests + HIL on 
 python tests/run_all.py --no-firmware  # skip the ESP32 build (no toolchain download)
 ```
 
-The report goes to `reports/generated/report_<os>_<time>.md`: commit and environment, every
+The report goes to `reports/generated/report_<os>_<time>_<id>.md`: commit and environment, every
 requirement with its tests and result, the HIL measurements against their limits, and one plot per
-scenario (`reports/generated/plots/`). The first firmware build downloads the ESP32 toolchain.
+scenario. Each report links to its own run directory with JUnit results, virtual HIL JSON, CSV
+traces and plots. The software gate returns a failing exit code when required checks or evidence
+are missing or fail. The first firmware build downloads the ESP32 toolchain.
 CI: `.github/workflows/m3-control-firmware.yml` runs the same command on `ubuntu-latest` and `windows-latest`.
 
 ### HIL simulator without a board
@@ -64,7 +66,7 @@ Scenarios: `hold`; `step` (M4 stand-in holds 500 mm, moves to 300 mm, then the m
 `targets` (M4 wave, clock offset, random network delay up to 150 ms; T3.7); `commands` (live changes
 and refusals while flying; T3.10); failures `camera_loss`, `bridged_only`, `m1_fault`, `estop`,
 `fan_state_lost`, `repeated_frame`, `m2_restart` (failure at 10 s, cause cleared at 11 s, Reset/Start at 12 s; T3.2, T3.5, T3.6, T3.11).
-Every run starts the board with JSON Reset and Start commands, as M5 would. `--plot` needs matplotlib.
+Automated scenarios send JSON Reset and Start commands, as M5 would. The manual scenario waits for the operator. `--plot` needs matplotlib.
 
 ### Control panel (demo)
 ```
@@ -124,13 +126,15 @@ board sees, the connection attempts and the disconnect reasons on its USB serial
 From the module directory, with dependencies installed and GCC/Tk available:
 
 ```sh
-python verification_ui/test_verification_ui.py
+python -m unittest discover -s verification_ui -p "test_*.py"
 python verification_ui/app.py
 ```
 
-The tool launches existing tests and the HIL control panel, adds live parameter commands via the M5 stand-in, and displays saved measurement evidence. Select the virtual board for a hardware-free demo. It is not the M5 dashboard. See [verification_ui/README.md](verification_ui/README.md). Historical Windows JSON retains original local CSV references; raw CSVs are not included in the curated report. Re-run the batches for replayable traces. The extended batches are included in CI; physical tests are separate.
+The **Test Laboratory** exposes presets, editable simulation inputs and fixed verification suites. Results open in **Evidence and Graphs** with their exact artifacts. **Live Control** launches the HIL operator and sends parameter commands through the M5 stand-in. Select **Virtual board** for a hardware-free demo. See [verification_ui/README.md](verification_ui/README.md). Historical snapshots can lack their original CSV traces. The extended suites run in CI. Physical HIL runs separately.
 
 ## Requirement traceability
+See [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md) for acceptance criteria, the latest reported Windows evidence and the distinction between software coverage and full documented HIL acceptance. The table below is a coverage summary, not a declaration that every requirement is fully verified.
+
 | Req | Level | Tests | Issue | State |
 |---|---|---|---|---|
 | R3.1 PID | S | `test_pid` | #13 | pass (native) |
@@ -140,9 +144,9 @@ The tool launches existing tests and the HIL control panel, adds live parameter 
 | R3.5, R3.6 timeout, raw fallback, bridged | S | `test_height_gate`, `test_ctrl`, HIL | #16 | pass (native/virtual; prior board evidence only) |
 | R3.7, R3.10 targets, commands | S | `test_target_buffer`, `test_command`, `test_net`, HIL | #17 | pass (native/virtual; prior board evidence only) |
 | R3.8, R3.9 hold, step, robustness | S | `test_ctrl`, HIL, `standins/tuning` | #18 | pass (native/virtual; prior board evidence only) |
-| R3.11 faults, stuck ball | S | `test_ctrl`, `test_stuck`, HIL | #19 | pass (native/virtual; prior board evidence only) |
+| R3.11 faults, stuck ball | S | `test_ctrl`, `test_stuck`, HIL | #19 | partial: software fault tests and conditional stuck warning pass; timing origin needs documented agreement, current board pending |
 | R3.12 real ball | R | — | #21 | not run (rig) |
-| R3.13 Windows and Linux | S | `tests/run_all.py`, CI | #20 | prior software CI passes on both; extended CI separately tracked |
+| R3.13 Windows and Linux | S | `tests/run_all.py`, CI | #20 | partial: local Windows pass, prior CI on both; current clean checkout and CI pending |
 
 ## Control decisions
 - **Gains** kp 1.8, ki 0.8, kd 0.5 (`standins/tuning/tune_gains.c`): R3.9 worst case over 27 model
@@ -152,9 +156,9 @@ The tool launches existing tests and the HIL control panel, adds live parameter 
   starts at the ball and catches a ball that is already ahead. M4 waves (≤ 190 mm/s) are not changed.
 - **M2 stand-in sends a filtered height** as M2 does, with a filter that is deliberately weaker than M2's
   own pass conditions (R2.5: 0.62 > 0.5; R2.4: 6.5 > 5 mm RMS; R2.10: lag 6 ms), checked in `tests/python/test_m2_standin.py`.
-- **Stuck-ball warning (T3.11b):** the 3.5 s are counted from the moment all conditions hold
+- **Stuck-ball warning (T3.11b):** in the current implementation, the 3.5 s are counted from the moment all conditions hold
   (wanted speed ≥ 90 % of n_max), team decision 25.11.2026. With the current gains the speed reaches
-  90 % about 26 s after the ball sticks.
+  90 % about 26 s after the ball sticks. This does not establish a warning within 3.5 s of the initial obstruction; the timing origin must be explicitly agreed against T3.11b before claiming full acceptance.
 - **Launch push** starts at 1.15 × hover and rises at 2000 rpm/s up to n_max until the ball lifts,
   so the ball lifts even when the hover speed is 30 % off the model.
 
@@ -174,6 +178,9 @@ The tool launches existing tests and the HIL control panel, adds live parameter 
   `m3_elapsed_ms()` (`src/core/m3_core/m3_time.h`); `test_R3_5_and_R3_11_receive_times_slightly_out_of_order_no_false_fault`.
 
 ## Next
+- Preserve a curated, commit-identified evidence snapshot or CI artifact; `reports/generated/` is local-only.
+- Confirm the stuck-ball timing origin against T3.11b and complete the current clean-checkout Windows/Linux CI.
+- Rehearse the virtual demo and the documented December 4 real-board HIL demo (Section 6.6) separately; use the virtual version only as a clearly labelled fallback when hardware is unavailable.
 - Verify game-board UART and fan_config on the current physical ESP32; agree M1 configuration policy.
 - Repeat real-board latency and safety measurements against strict limits; confirm physical UART timing.
 - Adopt the frozen shared contract (issue #1) for payload layouts and JSON names

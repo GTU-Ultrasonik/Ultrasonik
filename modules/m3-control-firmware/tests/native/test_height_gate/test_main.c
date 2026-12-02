@@ -91,12 +91,10 @@ void test_R3_6_only_five_bridged_in_a_row_used(void)
     m3_hgate_init(&g);
     ct_height_t m = h(1, REAL, 500, 500);
     m3_hgate_on_height(&g, 7, &m, 0);
-    int used = 0;
     for (uint32_t f = 2; f < 12; f++) { /* 10 bridged */
         m = h(f, BRIDGED, 0, 500);
-        if (m3_hgate_on_height(&g, 7, &m, f * 16).src != HG_SRC_NONE) used++;
+        TEST_ASSERT_EQUAL(f < 7, m3_hgate_on_height(&g, 7, &m, f * 16).src != HG_SRC_NONE);
     }
-    TEST_ASSERT_EQUAL(5, used);
 }
 
 void test_dt_from_capture_times(void)

@@ -1,356 +1,736 @@
-"""M3 verification launcher: additive UI over the existing M3 tools."""
+"""Tk Verification Center for the existing M3 tools and recorded evidence."""
 from __future__ import annotations
-import csv
+
 import json
-import math
 import os
 import queue
+import re
 import subprocess
 import sys
+import tempfile
 import threading
-from pathlib import Path
+import time
 import tkinter as tk
-from tkinter import ttk, messagebox
-from verification import REQS, evidence_rows
+from pathlib import Path
+from tkinter import messagebox, ttk
+
+import custom
+import graphs
+import laboratory as lab
+from verification import REQS, VIRTUAL_CONFIG, evidence_rows
 
 ROOT = Path(__file__).resolve().parents[1]
-REPORTS = ROOT / 'reports'
-GENERATED = REPORTS / 'generated'
-HIL = ROOT / 'standins' / 'hil'
-SCENARIOS = ('manual', 'hold', 'step', 'targets', 'commands', 'camera_loss', 'bridged_only', 'm1_fault', 'estop', 'fan_state_lost', 'repeated_frame', 'm2_restart')
-CATEGORIES = ('All evidence', 'PID / robustness', 'Safety', 'Communication / timing', 'Network / commands', 'Reports')
+REPORTS = ROOT / "reports"
+GENERATED = REPORTS / "generated"
+HIL = ROOT / "standins" / "hil"
+HERE = Path(__file__).resolve().parent
+BG = "#eef2f7"
+INK = "#162940"
+MUTED = "#425772"
+ACCENT = "#154a87"
+RESULT_COLORS = {"PASS": "#126248", "FAIL": "#a72231", "FAILED EXECUTION": "#a72231",
+                 "EXPLORATORY": ACCENT, "NOT RUN": MUTED}
+FILE_TYPES = {".json", ".csv", ".png", ".md", ".xml", ".log"}
 
 
-def category(path: Path) -> str:
-    n = path.stem.lower()
-    if 'fan_timing' in n or 'uart' in n or 'latency' in n: return CATEGORIES[3]
-    if any(s in n for s in ('fault', 'camera_loss', 'bridged', 'estop', 'fan_state_lost', 'repeated', 'm2_restart', 'safety')): return CATEGORIES[2]
-    if any(s in n for s in ('hold', 'step', 'pid', 'robust', 'r38', 'r39', 'performance')): return CATEGORIES[1]
-    if any(s in n for s in ('targets', 'network', 'commands')): return CATEGORIES[4]
-    return CATEGORIES[5]
+def evidence_files():
+    if not REPORTS.exists():
+        return []
+    paths = (path for path in REPORTS.rglob("*") if path.suffix.lower() in FILE_TYPES
+             and "verification_ui" not in path.relative_to(REPORTS).parts and path.is_file())
+    return sorted(paths, key=lambda path: (-path.stat().st_mtime, str(path)))
 
 
-def evidence_files(root: Path | None = None) -> list[Path]:
-    root = REPORTS if root is None else root
-    if not root.exists(): return []
-    return sorted((p for p in root.rglob('*') if p.is_file() and p.suffix.lower() in {'.png', '.csv', '.json', '.md', '.xml', '.log'} and 'verification_ui' not in p.relative_to(root).parts), key=lambda p: (-p.stat().st_mtime, str(p)))
+def source_label(path):
+    name = path.stem.lower()
+    folders = path.relative_to(REPORTS).parts[:-1] if path.is_relative_to(REPORTS) else ()
+    if "virtual" in name or any("_virtual_" in folder for folder in folders):
+        return "Virtual board"
+    if "_board" in name or "board_" in name or "_serial_" in name or any(folder.endswith("_board") for folder in folders):
+        return "ESP32 HIL with simulated peripherals"
+    return "Unidentified source"
 
 
-def source_label(path: Path) -> str:
-    n = str(path).lower()
-    if 'virtual' in n: return 'Virtual board'
-    if '_board' in n or 'board_' in n: return 'ESP32 HIL'
-    return 'Source not identified by filename — inspect report'
+def build_command(binary):
+    core = ROOT / "src/core"
+    sources = [ROOT / "standins/vboard/vboard.c", *sorted((core / "contract").glob("*.c")),
+               *sorted((core / "m3_core").glob("*.c"))]
+    return ["gcc", "-O2", "-std=gnu11", "-I" + str(core / "contract"), "-I" + str(core / "m3_core"),
+            *map(str, sources), "-lm", "-o", str(binary)]
 
 
-def numeric(value):
-    try:
-        f = float(value)
-        return f if math.isfinite(f) else None
-    except (TypeError, ValueError): return None
+class ScrollPane(ttk.Frame):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.canvas = tk.Canvas(self, background=BG, highlightthickness=0, takefocus=False)
+        scrollbar = ttk.Scrollbar(self, command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.content = ttk.Frame(self.canvas, padding=(1, 0, 10, 0))
+        self.window = self.canvas.create_window(0, 0, window=self.content, anchor="nw")
+        self.content.bind("<Configure>", lambda _: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>", lambda event: self.canvas.itemconfigure(self.window, width=event.width))
 
 
-def read_timing(path: Path):
-    with path.open(encoding='utf-8-sig', newline='') as f: rows = list(csv.DictReader(f))
-    values = [(numeric(r.get('t_s')), numeric(r.get('interval_ms')), numeric(r.get('seq_delta')), numeric(r.get('batch_size'))) for r in rows]
-    return [r for r in values if r[0] is not None and r[1] is not None]
+def text_view(parent, mono=False, wrap="word"):
+    frame = ttk.Frame(parent)
+    frame.pack(fill="both", expand=True)
+    text = tk.Text(frame, wrap=wrap, background="#ffffff", foreground=INK, relief="flat", borderwidth=0,
+                   height=6, width=20, padx=14, pady=11, state="disabled",
+                   font=("Consolas", 10) if mono else ("Segoe UI", 11))
+    scroll = ttk.Scrollbar(frame, command=text.yview)
+    text.configure(yscrollcommand=scroll.set)
+    scroll.pack(side="right", fill="y")
+    text.pack(fill="both", expand=True)
+    text.tag_configure("heading", font=("Segoe UI", 12, "bold"), foreground=ACCENT, spacing1=9, spacing3=4)
+    for verdict, color in RESULT_COLORS.items():
+        text.tag_configure(verdict, foreground=color, font=("Segoe UI", 11, "bold"))
+    return text
 
 
-def build_command(binary: Path) -> list[str]:
-    sources = [ROOT / 'standins/vboard/vboard.c', *sorted((ROOT / 'src/core/contract').glob('*.c')), *sorted((ROOT / 'src/core/m3_core').glob('*.c'))]
-    return ['gcc', '-O2', '-std=gnu11', '-Isrc/core/contract', '-Isrc/core/m3_core', *map(str,sources), '-lm', '-o', str(binary)]
+def write(widget, value, append=False):
+    widget.configure(state="normal")
+    if not append:
+        widget.delete("1.0", "end")
+    widget.insert("end", value)
+    if append:
+        widget.see("end")
+    widget.configure(state="disabled")
 
 
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title('Ultrasonik | M3 Verification Center V0.3')
-        self.geometry('1220x800'); self.minsize(900,620)
-        self.style = ttk.Style(self)
-        if 'clam' in self.style.theme_names(): self.style.theme_use('clam')
-        self.configure(bg='#f1f5f9')
-        self.style.configure('TFrame',background='#f1f5f9'); self.style.configure('TLabel',background='#f1f5f9',foreground='#172638')
-        self.style.configure('TButton',background='#e2e8f0',foreground='#172638'); self.style.map('TButton',background=[('active','#cbd5e1')])
-        self.style.configure('Nav.TButton',anchor='w',padding=(12,10)); self.style.configure('Hidden.TNotebook',background='#f1f5f9',borderwidth=0); self.style.layout('Hidden.TNotebook.Tab',[])
-        self.style.configure('Treeview',rowheight=26,background='white',fieldbackground='white',foreground='#172638')
-        self.style.configure('Title.TLabel', font=('Segoe UI', 20, 'bold'))
-        self.style.configure('Heading.TLabel', font=('Segoe UI', 12, 'bold'))
-        self.style.configure('TButton', padding=7)
-        self.events = queue.Queue(); self.busy = False; self.files = []; self.canvas = None; self.figure = None
-        self.protocol('WM_DELETE_WINDOW', self.close_app)
-        header = ttk.Frame(self,padding=(18,14)); header.pack(fill='x')
-        ttk.Label(header,text='ULTRASONIK / M3',style='Title.TLabel').pack(anchor='w')
-        ttk.Label(header,text='Control Firmware  •  Stand-alone verification  •  Existing test tools and evidence').pack(anchor='w')
-        self.status = tk.StringVar(value='Ready — no tests run by this session')
-        ttk.Label(self,textvariable=self.status,padding=(18,8)).pack(side='bottom',fill='x')
-        body=ttk.Frame(self,padding=(18,0,18,8));body.pack(fill='both',expand=True)
-        nav=ttk.Frame(body,padding=(0,4,12,0));nav.pack(side='left',fill='y')
-        self.nb=ttk.Notebook(body,style='Hidden.TNotebook');self.nb.pack(side='left',fill='both',expand=True)
-        self.run_tab=ttk.Frame(self.nb,padding=16);self.req_tab=ttk.Frame(self.nb,padding=12);self.ev_tab=ttk.Frame(self.nb,padding=12);self.log_tab=ttk.Frame(self.nb,padding=12)
-        for tab,label in [(self.run_tab,'Live & run tests'),(self.req_tab,'Requirements R3.1–13'),(self.ev_tab,'Evidence & graphs'),(self.log_tab,'Execution log')]:
-            self.nb.add(tab,text=label);ttk.Button(nav,text=label,style='Nav.TButton',command=lambda t=tab:self.nb.select(t)).pack(fill='x',pady=3)
-        self.make_run();self.make_requirements();self.make_evidence();self.log=self.make_text(self.log_tab)
-        self.refresh(); self.after(100,self.poll)
+        self.title("Ultrasonik | M3 Verification Center")
+        self.geometry("1160x800")
+        self.minsize(860, 580)
+        self.configure(background=BG)
+        self.setup_styles()
+        self.protocol("WM_DELETE_WINDOW", self.close_app)
+        self.events = queue.Queue()
+        self.busy = False
+        self.buttons = []
+        self.latest = None
+        self.files = []
+        self.figure = None
+        self.canvas = None
+        self.current = None
 
-    def make_text(self,parent):
-        frame=ttk.Frame(parent); frame.pack(fill='both',expand=True)
-        w=tk.Text(frame,wrap='word',font=('Consolas',10),padx=10,pady=10,state='disabled')
-        s=ttk.Scrollbar(frame,command=w.yview); w.configure(yscrollcommand=s.set)
-        s.pack(side='right',fill='y'); w.pack(side='left',fill='both',expand=True); return w
+        head = ttk.Frame(self, style="Header.TFrame", padding=(22, 13))
+        head.pack(fill="x")
+        ttk.Label(head, text="M3 Verification Center", style="Header.TLabel").pack(anchor="w")
+        ttk.Label(head, text="GTU Ultrasonik  /  Control Firmware", style="HeaderSub.TLabel").pack(anchor="w")
+        footer = ttk.Frame(self, padding=(20, 6))
+        footer.pack(side="bottom", fill="x")
+        self.status = tk.StringVar(value="Ready")
+        ttk.Label(footer, textvariable=self.status, style="Status.TLabel").pack(side="left", fill="x", expand=True)
+        self.progress = ttk.Progressbar(footer, mode="indeterminate", length=135)
+        self.progress.pack(side="right")
 
-    def write(self,widget,text,append=False):
-        widget.configure(state='normal')
-        if not append: widget.delete('1.0','end')
-        widget.insert('end',text)
-        if append: widget.see('end')
-        widget.configure(state='disabled')
+        self.tabs = ttk.Notebook(self)
+        self.tabs.pack(fill="both", expand=True, padx=16, pady=(12, 0))
+        self.live_tab, self.lab_tab, self.req_tab, self.ev_tab, self.log_tab = (
+            ttk.Frame(self.tabs, padding=14) for _ in range(5)
+        )
+        for tab, label in zip((self.live_tab, self.lab_tab, self.req_tab, self.ev_tab, self.log_tab),
+                              ("Live Control", "Test Laboratory", "Requirements", "Evidence and Graphs", "Execution Logs")):
+            self.tabs.add(tab, text=label)
+        self.make_live()
+        self.make_lab()
+        self.make_requirements()
+        self.make_evidence()
+        self.log = text_view(self.log_tab, mono=True)
+        write(self.log, "No command has run in this session.")
+        self.refresh()
+        self.tabs.select(self.lab_tab)
+        self.bind("<MouseWheel>", self.on_wheel, add="+")
+        self.bind("<Button-4>", self.on_wheel, add="+")
+        self.bind("<Button-5>", self.on_wheel, add="+")
+        self.after(100, self.poll)
 
-    def make_run(self):
-        p=self.run_tab
-        ttk.Label(p,text='Live control — existing HIL panel',style='Heading.TLabel').pack(anchor='w')
-        ttk.Label(p,text='Opens Rüya’s existing Matplotlib panel in a separate window. Close it to return.',wraplength=800).pack(anchor='w',pady=(2,12))
-        row=ttk.Frame(p); row.pack(fill='x')
-        self.mode=tk.StringVar(value='Virtual board'); self.scenario=tk.StringVar(value='manual')
-        ttk.Label(row,text='Target').pack(side='left'); ttk.Combobox(row,textvariable=self.mode,values=('Virtual board','ESP32 HIL'),state='readonly',width=18).pack(side='left',padx=(8,20))
-        ttk.Label(row,text='Scenario').pack(side='left'); ttk.Combobox(row,textvariable=self.scenario,values=SCENARIOS,state='readonly',width=18).pack(side='left',padx=8)
-        self.buttons=[]; self.add_button(row,'Open live demo',self.live).pack(side='left',padx=8)
-        self.add_button(p,'Manual demo + live PID parameters',lambda:self.live(True)).pack(anchor='w',pady=(10,0))
-        ttk.Separator(p).pack(fill='x',pady=20)
-        ttk.Label(p,text='Automated verification',style='Heading.TLabel').pack(anchor='w')
-        ttk.Label(p,text='Runs the existing module test commands; no tests are duplicated or replaced.',wraplength=800).pack(anchor='w',pady=(2,10))
-        row=ttk.Frame(p); row.pack(fill='x')
-        self.add_button(row,'Run all software tests',lambda:self.launch([[sys.executable,'tests/run_all.py']])).pack(side='left',padx=(0,8))
-        self.add_button(row,'Software tests (skip builds)',lambda:self.launch([[sys.executable,'tests/run_all.py','--no-firmware']])).pack(side='left',padx=8)
-        row=ttk.Frame(p); row.pack(fill='x',pady=10)
-        self.add_button(row,'ESP32 HIL suite',lambda:self.board_run(False)).pack(side='left',padx=(0,8))
-        self.add_button(row,'ESP32 HIL + R3.3 (600 s)',lambda:self.board_run(True)).pack(side='left',padx=8)
-        ttk.Label(p,text='Board HIL requires a flashed ESP32, configured ports and stand-ins. Never use these HIL commands with the physical rig connected.',wraplength=850).pack(anchor='w',pady=10)
-        row=ttk.Frame(p);row.pack(fill='x',pady=6)
-        self.add_button(row,'Virtual safety batch (110 runs)',lambda:self.batch('safety')).pack(side='left',padx=(0,8))
-        self.add_button(row,'Virtual performance batch',lambda:self.batch('performance')).pack(side='left')
-        ttk.Label(p,text='Batch runs save JSON and a Markdown summary. Includes repeated frames and M2 restart; strict timeout and reset checks.',wraplength=740).pack(anchor='w')
-        ttk.Separator(p).pack(fill='x',pady=12)
-        ttk.Label(p,text='Demo workflow',style='Heading.TLabel').pack(anchor='w')
-        ttk.Label(p,text='1. Open the manual panel and demonstrate hold, target changes and fault recovery.\n2. Close the panel and open Evidence & reports to review saved runs.\n3. Use the execution log to see actual command output and exit codes.\n4. Distinguish virtual measurements, ESP32 HIL and rig tests; missing evidence is not PASS.',justify='left').pack(anchor='w',pady=8)
+    def setup_styles(self):
+        style = ttk.Style(self)
+        if "clam" in style.theme_names():
+            style.theme_use("clam")
+        style.configure(".", font=("Segoe UI", 11), background=BG, foreground=INK)
+        style.configure("Header.TFrame", background="#102842")
+        style.configure("Header.TLabel", font=("Segoe UI", 20, "bold"), background="#102842", foreground="white")
+        style.configure("HeaderSub.TLabel", font=("Segoe UI", 10), background="#102842", foreground="#c8d9ee")
+        style.configure("Heading.TLabel", font=("Segoe UI", 15, "bold"))
+        style.configure("Column.TLabel", font=("Segoe UI", 10, "bold"), foreground=ACCENT)
+        style.configure("Hint.TLabel", foreground=MUTED, font=("Segoe UI", 10))
+        style.configure("Error.TLabel", foreground="#a72231")
+        style.configure("Status.TLabel", font=("Segoe UI", 10, "bold"))
+        style.configure("TButton", padding=(10, 6))
+        style.configure("Run.TButton", padding=(12, 7), background=ACCENT, foreground="white")
+        style.map("Run.TButton", background=[("disabled", "#b4c3d2"), ("active", "#2163ae")])
+        style.configure("TNotebook.Tab", padding=(12, 7))
+        style.map("TNotebook.Tab", background=[("selected", "#ffffff")], foreground=[("selected", ACCENT)])
+        style.configure("Treeview", rowheight=27, background="#ffffff", fieldbackground="#ffffff")
 
-    def add_button(self,p,label,command):
-        b=ttk.Button(p,text=label,command=command); self.buttons.append(b); return b
+    def on_wheel(self, event):
+        widget = event.widget
+        while widget is not None and not isinstance(widget, ScrollPane):
+            widget = getattr(widget, "master", None)
+        if widget is not None:
+            delta = -1 if event.num == 4 or event.delta > 0 else 1
+            widget.canvas.yview_scroll(delta * 3, "units")
+            return "break"
+
+    def run_button(self, parent, title, command, primary=False):
+        button = ttk.Button(parent, text=title, command=command, style="Run.TButton" if primary else "TButton")
+        self.buttons.append(button)
+        return button
+
+    def make_live(self):
+        pane = ScrollPane(self.live_tab)
+        pane.pack(fill="both", expand=True)
+        parent = pane.content
+        ttk.Label(parent, text="Manual HIL control", style="Heading.TLabel").pack(anchor="w")
+        ttk.Label(parent, text="Reset, Start and Stop through the M5 stand-in. Change the M4 target and inspect the board’s state, RPM and ACKs.",
+                  wraplength=720).pack(anchor="w", pady=(4, 14))
+        row = ttk.Frame(parent)
+        row.pack(fill="x", pady=(0, 14))
+        self.mode = tk.StringVar(value="Virtual board")
+        ttk.Combobox(row, textvariable=self.mode, values=("Virtual board", "ESP32 HIL"), state="readonly", width=19).pack(side="left")
+        self.run_button(row, "Open live control and PID", self.live, primary=True).pack(side="left", padx=8)
+        procedure = (
+            ("Start and change target", "Send Reset, then Start. Adjust the M4 hold slider. Press Stop to return to Idle."),
+            ("Inspect actual SET replies", "Open Live PID / parameters. Try Kp 2.2, Kp 999 and the read-only rejection action."),
+            ("Inject and clear a fault", "Toggle camera off, bridged only, fan_state off, M1 fault or E-stop. Clear the cause, then send Reset and Start."),
+            ("Review this session", "Close the live plot to view the trace, command replies and saved artifacts."),
+        )
+        for title, note in procedure:
+            ttk.Label(parent, text=title, style="Column.TLabel").pack(anchor="w", pady=(10, 2))
+            ttk.Label(parent, text=note, wraplength=720).pack(anchor="w")
+
+    def make_lab(self):
+        tabs = ttk.Notebook(self.lab_tab)
+        tabs.pack(fill="both", expand=True)
+        exploration = ttk.Frame(tabs, padding=12)
+        official = ttk.Frame(tabs, padding=12)
+        tabs.add(exploration, text="Explore scenarios")
+        tabs.add(official, text="Fixed verification suites")
+
+        controls = ttk.Frame(exploration)
+        controls.pack(fill="x", pady=(0, 9))
+        self.scenario = tk.StringVar(value=lab.SCENARIOS["hold"][0])
+        self.presets = tk.StringVar()
+        ttk.Label(controls, text="Scenario", style="Column.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(controls, text="Load a preset", style="Column.TLabel").grid(row=0, column=1, sticky="w", padx=12)
+        self.scenario_box = ttk.Combobox(controls, textvariable=self.scenario, values=tuple(name for name, _ in lab.SCENARIOS.values()),
+                                         state="readonly", width=22)
+        self.scenario_box.grid(row=1, column=0, sticky="ew")
+        self.scenario_box.bind("<<ComboboxSelected>>", self.change_scenario)
+        self.preset_box = ttk.Combobox(controls, textvariable=self.presets, values=tuple(lab.PRESETS), state="readonly", width=33)
+        self.preset_box.grid(row=1, column=1, sticky="ew", padx=12)
+        self.preset_box.bind("<<ComboboxSelected>>", self.load_preset)
+        ttk.Button(controls, text="Reset defaults", command=self.change_scenario).grid(row=1, column=2, sticky="w")
+        self.expect = tk.StringVar()
+        ttk.Label(exploration, textvariable=self.expect, style="Hint.TLabel", wraplength=720).pack(anchor="w", pady=(0, 9))
+        bottom = ttk.Frame(exploration)
+        bottom.pack(side="bottom", fill="x", pady=(8, 0))
+        self.form_error = tk.StringVar()
+        ttk.Label(bottom, textvariable=self.form_error, style="Error.TLabel", wraplength=720).pack(anchor="w")
+        self.run_button(bottom, "Run exploratory test", self.run_custom, primary=True).pack(side="left")
+        ttk.Label(bottom, text="Virtual board · exploratory results", style="Hint.TLabel").pack(side="left", padx=10)
+        self.form = ScrollPane(exploration)
+        self.form.pack(fill="both", expand=True)
+        self.entries = {}
+        self.render_form("hold")
+
+        pane = ScrollPane(official)
+        pane.pack(fill="both", expand=True)
+        actions = (
+            ("Software gate", "Build ESP32 binaries locally, then run native and Python suites and the required virtual measurements.",
+             (("Run full software gate", lambda: self.software(True)), ("Skip firmware builds", lambda: self.software(False)))),
+            ("Virtual board verification", "Run fixed seeds, scenarios and read-only acceptance limits.",
+             (("Safety · 110 runs", lambda: self.batch("safety")), ("Performance · 10 runs", lambda: self.batch("performance")))),
+            ("Physical ESP32 HIL", "Requires a configured ESP32 and simulated peripherals.",
+             (("ESP32 HIL suite", lambda: self.board_run(False)), ("ESP32 HIL + R3.3 · 600 s", lambda: self.board_run(True)))),
+        )
+        for title, note, launchers in actions:
+            ttk.Label(pane.content, text=title, style="Heading.TLabel").pack(anchor="w", pady=(4, 2))
+            ttk.Label(pane.content, text=note, wraplength=720).pack(anchor="w", pady=(0, 5))
+            row = ttk.Frame(pane.content)
+            row.pack(fill="x", pady=(0, 15))
+            for label, command in launchers:
+                self.run_button(row, label, command).pack(side="left", padx=(0, 8))
+
+    def scenario_key(self):
+        return next(key for key, (label, _) in lab.SCENARIOS.items() if label == self.scenario.get())
+
+    def change_scenario(self, _=None):
+        self.presets.set("")
+        self.render_form(self.scenario_key())
+
+    def load_preset(self, _=None):
+        scenario, inputs = lab.preset(self.presets.get())
+        self.scenario.set(lab.SCENARIOS[scenario][0])
+        self.render_form(scenario, inputs)
+
+    def render_form(self, scenario, values=None):
+        parent = self.form.content
+        for widget in parent.winfo_children():
+            widget.destroy()
+        self.entries.clear()
+        self.form_error.set("")
+        self.expect.set(lab.expectation(scenario))
+        parent.columnconfigure(3, weight=1)
+        for index, label in enumerate(("Input", "Value", "Valid range", "Purpose")):
+            ttk.Label(parent, text=label, style="Column.TLabel").grid(row=0, column=index, sticky="w", padx=(0, 12), pady=4)
+        for row, (key, value) in enumerate(lab.entry_scenario(scenario, values or {}).items(), 1):
+            label, limits, purpose = lab.field_detail(scenario, key)
+            ttk.Label(parent, text=label, width=24).grid(row=row, column=0, sticky="w", pady=4)
+            variable = tk.StringVar(value=f"{value:g}")
+            entry = ttk.Entry(parent, textvariable=variable, width=12)
+            entry.grid(row=row, column=1, sticky="w", padx=(0, 12), pady=3)
+            entry.bind("<Return>", lambda _: self.run_custom())
+            self.entries[key] = variable
+            ttk.Label(parent, text=limits, style="Hint.TLabel", width=16).grid(row=row, column=2, sticky="w")
+            ttk.Label(parent, text=purpose, style="Hint.TLabel", wraplength=315).grid(row=row, column=3, sticky="w")
+        self.form.canvas.yview_moveto(0)
 
     def confirm_board(self):
-        if not (ROOT/'config/hil_config.json').exists():
-            messagebox.showerror('Configuration missing','Configure config/hil_config.json before running real-board HIL. See the module README.'); return False
-        return messagebox.askyesno('ESP32 HIL only','Confirm the latest ESP32 firmware is flashed, the stand-in serial links are ready, and no real blowers or physical rig are connected.')
+        if not (ROOT / "config/hil_config.json").is_file():
+            messagebox.showerror("Configuration missing", "Configure config/hil_config.json before running ESP32 HIL.", parent=self)
+            return False
+        return messagebox.askyesno("ESP32 HIL", "Confirm the flashed board and stand-ins are connected with the physical rig and blowers disconnected.", parent=self)
 
-    def live(self,extended=False):
-        argv=[sys.executable,str(Path(__file__).with_name('parameters.py') if extended else HIL/'hil_sim.py'),'--scenario','manual' if extended else self.scenario.get(),'--plot']
-        if self.mode.get()=='Virtual board':
-            folder=GENERATED/'verification_ui'; folder.mkdir(parents=True,exist_ok=True)
-            binary=folder/('vboard.exe' if os.name=='nt' else 'vboard')
-            self.launch([build_command(binary),argv+['--virtual',str(binary)]], show_log=False)
-        elif self.confirm_board(): self.launch([argv],show_log=False)
+    def live(self):
+        argv = [sys.executable, str(HERE / "parameters.py"), "--scenario", "manual", "--plot", "--manual-start"]
+        if self.mode.get() == "Virtual board":
+            self.virtual_run("Live virtual control", lambda binary: argv + ["--virtual", str(binary), "--config", str(VIRTUAL_CONFIG)])
+        elif self.confirm_board():
+            self.launch("Live ESP32 HIL", [argv])
 
-    def batch(self,kind):
-        folder=GENERATED/'verification_ui';folder.mkdir(parents=True,exist_ok=True)
-        binary=folder/('vboard.exe' if os.name=='nt' else 'vboard')
-        self.launch([build_command(binary),[sys.executable,str(Path(__file__).with_name('verification.py')),kind,str(binary)]])
+    def software(self, build):
+        self.launch("Software gate", [[sys.executable, str(ROOT / "tests/run_all.py"), *([] if build else ["--no-firmware"])]])
 
-    def board_run(self,long):
-        if self.confirm_board(): self.launch([[sys.executable,str(HIL/'run_board_hil.py')]+(['--r33','600'] if long else [])])
+    def batch(self, kind):
+        self.virtual_run(f"Virtual {kind} suite", lambda binary: [sys.executable, str(HERE / "verification.py"), kind, str(binary)])
 
-    def launch(self, commands, show_log=True):
-        if self.busy: return
-        self.busy=True
-        for b in self.buttons: b.state(['disabled'])
-        self.status.set('Running existing tool — see Execution log')
-        self.write(self.log,'')
-        if show_log: self.nb.select(self.log_tab)
+    def board_run(self, long_test):
+        if self.confirm_board():
+            self.launch("ESP32 HIL suite", [[sys.executable, str(HIL / "run_board_hil.py"), *(["--r33", "600"] if long_test else [])]])
+
+    def run_custom(self):
+        if self.busy:
+            return
+        scenario = self.scenario_key()
+        try:
+            options = custom.validate(scenario, {key: value.get() for key, value in self.entries.items()})
+        except ValueError as exc:
+            self.form_error.set(str(exc))
+            return
+        self.form_error.set("")
+        args = [part for key, value in options.items() for part in ("--" + key, str(value))]
+        self.virtual_run(lab.SCENARIOS[scenario][0], lambda binary: [
+            sys.executable, str(HERE / "custom.py"), str(binary), "--scenario", scenario, *args])
+
+    def virtual_run(self, title, command):
+        if self.busy:
+            return
+        folder = GENERATED / "verification_ui"
+        folder.mkdir(parents=True, exist_ok=True)
+        temporary = tempfile.TemporaryDirectory(prefix="run_", dir=folder)
+        binary = Path(temporary.name) / ("vboard.exe" if os.name == "nt" else "vboard")
+        self.launch(title, [build_command(binary), command(binary)], temporary)
+
+    def launch(self, title, commands, temporary=None, produces_evidence=True):
+        if self.busy:
+            return
+        self.busy = True
+        self.started = time.monotonic()
+        self.stage = "Building virtual board" if temporary is not None else "Starting"
+        self.title_running = title
+        for button in self.buttons:
+            button.state(["disabled"])
+        write(self.log, "")
+        self.progress.configure(mode="indeterminate", value=0)
+        self.progress.start(11)
+
         def worker():
-            rc=1
+            path = None
+            code = 1
             try:
-                for cmd in commands:
-                    self.events.put(('line','\n$ '+subprocess.list2cmdline(cmd)+'\n'))
-                    env=os.environ.copy(); env['PYTHONUNBUFFERED']='1'
-                    # Do not inherit a headless backend for interactive plots.
-                    if '--plot' in cmd: env.pop('MPLBACKEND',None)
-                    with subprocess.Popen(cmd,cwd=ROOT,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace') as proc:
-                        assert proc.stdout is not None
-                        for line in proc.stdout: self.events.put(('line',line))
-                        rc=proc.wait()
-                    self.events.put(('line',f'\nExit code: {rc}\n'))
-                    if rc: break
-            except Exception as exc: self.events.put(('line',f'\nERROR: {exc}\n')); rc=1
-            finally: self.events.put(('done',rc))
-        threading.Thread(target=worker,daemon=True).start()
+                for index, command in enumerate(commands):
+                    self.events.put(("stage", "Building virtual board" if temporary is not None and index == 0 else "Running"))
+                    self.events.put(("line", "$ " + subprocess.list2cmdline(command) + "\n"))
+                    env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
+                    if "--plot" in command or not produces_evidence:
+                        env.pop("MPLBACKEND", None)
+                    with subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                          text=True, encoding="utf-8", errors="replace") as process:
+                        for line in process.stdout:
+                            self.events.put(("line", line))
+                            match = re.match(r"^\[(\d+)/(\d+)\] (.+)", line)
+                            if match:
+                                self.events.put(("progress", match.groups()))
+                            if index == len(commands) - 1 and produces_evidence:
+                                path = lab.evidence_path(line, GENERATED) or path
+                        code = process.wait()
+                    self.events.put(("line", f"Exit code {code}\n"))
+                    if code:
+                        break
+            except Exception as exc:
+                code = 1
+                self.events.put(("line", f"Error: {exc}\n"))
+            finally:
+                if temporary is not None:
+                    try:
+                        temporary.cleanup()
+                    except OSError as exc:
+                        self.events.put(("line", f"Could not remove temporary executable: {exc}\n"))
+                self.events.put(("done", (code, path, produces_evidence)))
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def poll(self):
-        while True:
-            try: kind,val=self.events.get_nowait()
-            except queue.Empty: break
-            if kind=='line': self.write(self.log,val,True)
+        # Keep each polling cycle bounded so long test logs cannot starve Tk.
+        chunks = []
+        for _ in range(250):
+            try:
+                kind, value = self.events.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "line":
+                chunks.append(value)
+            elif kind == "stage":
+                self.stage = value
+            elif kind == "progress":
+                done, total, case = value
+                self.stage = f"{done}/{total} · {case}"
+                self.progress.stop()
+                self.progress.configure(mode="determinate", maximum=int(total), value=int(done) - 1)
             else:
-                self.busy=False
-                for b in self.buttons: b.state(['!disabled'])
-                self.status.set(f'Tool exited with code {val}. Inspect report for requirement results; exit code alone is not proof.')
-                self.refresh()
-        self.after(100,self.poll)
+                if chunks:
+                    write(self.log, "".join(chunks), append=True)
+                    chunks.clear()
+                self.finish(*value)
+        if chunks:
+            write(self.log, "".join(chunks), append=True)
+        if self.busy:
+            self.status.set(f"{self.title_running} · {self.stage} · {time.monotonic() - self.started:.0f} s")
+        self.after(100, self.poll)
 
-    def make_requirements(self):
-        p=self.req_tab
-        ttk.Label(p,text='Requirement-based verification',style='Heading.TLabel').pack(anchor='w')
-        ttk.Label(p,text='Select a requirement and a saved JSON run. Measurement checks are not full requirement certification.',wraplength=730).pack(anchor='w',pady=6)
-        row=ttk.Frame(p);row.pack(fill='x',pady=6)
-        self.req=tk.StringVar(value='R3.1'); c=ttk.Combobox(row,textvariable=self.req,values=list(REQS),state='readonly',width=10);c.pack(side='left');c.bind('<<ComboboxSelected>>',lambda _:self.show_requirement())
-        self.dataset=tk.StringVar();self.dsbox=ttk.Combobox(row,textvariable=self.dataset,state='readonly',width=50);self.dsbox.pack(side='left',fill='x',expand=True,padx=8);self.dsbox.bind('<<ComboboxSelected>>',lambda _:self.show_requirement())
-        ttk.Button(row,text='Refresh',command=self.refresh_requirements).pack(side='left')
-        self.reqdetail=tk.StringVar();ttk.Label(p,textvariable=self.reqdetail,wraplength=750,justify='left').pack(anchor='w',pady=10)
-        self.reqtree=ttk.Treeview(p,columns=('metric','measured','limit','result'),show='tree headings',height=11);self.reqtree.heading('#0',text='Scenario / seed');self.reqtree.column('#0',width=175)
-        for key,w in [('metric',145),('measured',115),('limit',110),('result',90)]:self.reqtree.heading(key,text=key.title());self.reqtree.column(key,width=w)
-        self.reqtree.tag_configure('FAIL',foreground='#b91c1c');self.reqtree.tag_configure('PASS',foreground='#166534')
-        self.reqtree.pack(fill='both',expand=True)
-        self.reqsummary=tk.StringVar();ttk.Label(p,textvariable=self.reqsummary,wraplength=750).pack(anchor='w',pady=8)
-        self.req_paths={}
-
-    def refresh_requirements(self):
-        if not hasattr(self,'dsbox'):return
-        self.req_paths={str(p.relative_to(REPORTS)):p for p in evidence_files() if p.suffix=='.json' and ('hil_virtual' in p.name or 'hil_board' in p.name or 'verification_' in p.name or p.name=='results.json')}
-        self.dsbox['values']=list(self.req_paths)
-        if self.dataset.get() not in self.req_paths:self.dataset.set(next(iter(self.req_paths),''))
-        self.show_requirement()
-
-    def show_requirement(self):
-        rid=self.req.get();title,inputs,outputs,limit,tests=REQS[rid]
-        self.reqdetail.set(f'{rid} — {title}\nInput: {inputs}\nOutput: {outputs}\nExpected: {limit}\nProcedure / evidence: {tests}')
-        self.reqtree.delete(*self.reqtree.get_children());p=self.req_paths.get(self.dataset.get());matches=[]
-        if p:
-            try: matches=[(n,c) for n,c in evidence_rows(p) if c['requirement']==rid]
-            except Exception as e:self.reqsummary.set(f'Cannot read evidence: {e}');return
-        for name,c in matches:self.reqtree.insert('','end',text=name,values=(c['metric'],str(c['value']),c['limit'],c['result']),tags=(c['result'],))
-        if not matches:self.reqsummary.set('No matching measurements in selected run. Inspect native/CI reports separately. NOT RUN here does not mean failure.')
+    def finish(self, code, path, produces_evidence):
+        self.busy = False
+        self.progress.stop()
+        self.progress.configure(mode="determinate", value=0)
+        for button in self.buttons:
+            button.state(["!disabled"])
+        elapsed = f"{time.monotonic() - self.started:.1f} s"
+        if path is not None and path.is_file():
+            self.latest = path
+            self.latest_button.state(["!disabled"])
+            self.refresh()
+            self.open_latest(code)
+            self.status.set(f"{self.title_running} · exit {code} · {elapsed} · Evidence opened")
+        elif produces_evidence:
+            self.status.set(f"{self.title_running} · exit {code} · {elapsed} · No result file")
+            self.tabs.select(self.log_tab)
         else:
-            n=sum(c['result']=='PASS' for _,c in matches);self.reqsummary.set(f'{source_label(p)} | {n}/{len(matches)} individual checks PASS. Not full requirement status; review run notes, coverage and original reports.')
-
-    def make_evidence(self):
-        p=self.ev_tab
-        top=ttk.Frame(p); top.pack(fill='x',pady=(0,8))
-        ttk.Label(top,text='Category').pack(side='left')
-        self.filter=tk.StringVar(value=CATEGORIES[0]); box=ttk.Combobox(top,textvariable=self.filter,values=CATEGORIES,state='readonly',width=24); box.pack(side='left',padx=8); box.bind('<<ComboboxSelected>>',lambda e:self.refresh())
-        ttk.Button(top,text='Refresh saved evidence',command=self.refresh).pack(side='left',padx=6)
-        ttk.Button(top,text='Replay selected HIL CSV',command=self.replay).pack(side='left',padx=6)
-        split=ttk.Panedwindow(p,orient='horizontal'); split.pack(fill='both',expand=True)
-        left=ttk.Frame(split); right=ttk.Frame(split); split.add(left,weight=1); split.add(right,weight=3)
-        self.tree=ttk.Treeview(left,columns=('type',),show='tree headings',selectmode='browse'); self.tree.heading('#0',text='Saved evidence'); self.tree.heading('type',text='Type'); self.tree.column('#0',width=310); self.tree.column('type',width=65,stretch=False)
-        sb=ttk.Scrollbar(left,command=self.tree.yview); self.tree.configure(yscrollcommand=sb.set); sb.pack(side='right',fill='y'); self.tree.pack(fill='both',expand=True); self.tree.bind('<<TreeviewSelect>>',self.select)
-        self.meta=tk.StringVar(value='Select a file'); ttk.Label(right,textvariable=self.meta,wraplength=650,padding=8).pack(fill='x')
-        self.preview=ttk.Frame(right); self.preview.pack(fill='both',expand=True)
-
-    def refresh(self):
-        if not hasattr(self,'tree'): return
-        self.files=[p for p in evidence_files() if self.filter.get()==CATEGORIES[0] or category(p)==self.filter.get()]
-        self.tree.delete(*self.tree.get_children())
-        for i,p in enumerate(self.files): self.tree.insert('', 'end', iid=str(i), text=str(p.relative_to(REPORTS)),values=(p.suffix[1:].upper(),))
-        self.refresh_requirements()
-        self.clear_preview(); self.meta.set(f'{len(self.files)} saved files — select one. No evidence is fabricated.' if self.files else 'No matching files. Run tests or choose another category.')
-
-    def clear_preview(self):
-        if self.figure is not None: self.figure.clear(); self.figure=None
-        for w in self.preview.winfo_children(): w.destroy()
-        self.canvas=None
-
-    def selected(self):
-        ids=self.tree.selection(); return self.files[int(ids[0])] if ids else None
-
-    def select(self,_event=None):
-        p=self.selected()
-        if p is None: return
-        self.clear_preview(); self.meta.set(f'{p.relative_to(ROOT)}\n{source_label(p)} | Saved evidence (not a live run)')
-        try:
-            if p.suffix.lower()=='.png':
-                from matplotlib.image import imread
-                fig,ax=self.new_figure(); ax.imshow(imread(p)); ax.axis('off'); self.draw(fig)
-            elif p.suffix.lower()=='.csv' and 'fan_timing' in p.stem:
-                self.show_timing(p)
-            elif p.suffix.lower()=='.csv':
-                self.show_hil_csv(p)
-            elif p.suffix.lower()=='.json':
-                data=json.loads(p.read_text(encoding='utf-8-sig'))
-                if isinstance(data,dict) and isinstance(data.get('runs'),list):
-                    self.meta.set(self.meta.get()+f" | {len(data['runs'])}/{data.get('expected_runs','?')} runs | complete: {data.get('complete','unknown')}");self.show_batch(p,data);return
-                self.write(self.make_text(self.preview),json.dumps(data,indent=2,ensure_ascii=False))
-            else:
-                self.write(self.make_text(self.preview),p.read_text(encoding='utf-8',errors='replace')[:500_000])
-        except Exception as exc: self.write(self.make_text(self.preview),f'Cannot preview: {exc}')
-
-    def show_batch(self,p,data):
-        from collections import defaultdict
-        from matplotlib.figure import Figure
-        groups=defaultdict(list);limits={}
-        for run in data['runs']:
-            for c in run.get('checks',[]):
-                expected={'camera_loss':'last_real_to_disable_ms','bridged_only':'last_real_to_disable_ms','repeated_frame':'last_real_to_disable_ms','m2_restart':'last_real_to_disable_ms','fan_state_lost':'last_fan_state_to_disable_ms'}.get(run['name'],'off_after_loss_ms')
-                if c['metric']!=expected:continue
-                v=numeric(c['value']);
-                if v is not None:groups[run['name']].append(v);limits[run['name']]=float(c['limit'].split()[-1])
-        if not groups:
-            if data.get('kind')=='performance':
-                fig=Figure(figsize=(8,6),layout='constrained'); axes=fig.subplots(2,2)
-                for ax,metric,title in zip(axes.flat,('mean_err_mm','p2p_mm','overshoot_mm','settle_s'),('Mean error (mm)','Peak-to-peak (mm)','Step overshoot (mm)','Step settling (s)')):
-                    points=[(x['name'],numeric(c['value']),float(c['limit'].split()[-1])) for x in data['runs'] for c in x.get('checks',[]) if c['metric']==metric and numeric(c['value']) is not None]
-                    if points:
-                        names,values,thresholds=zip(*points); xs=range(len(names));ax.bar(xs,values,color='#2563eb');ax.scatter(xs,thresholds,marker='_',s=160,color='#dc2626');ax.set_xticks(list(xs),names,rotation=30,ha='right',fontsize=8)
-                    else: ax.text(.5,.5,'No measurement',ha='center',transform=ax.transAxes)
-                    ax.set_title(title);ax.grid(axis='y',alpha=.2)
-                fig.suptitle('Virtual performance — measured values / red limits');self.draw(fig);return
-            self.write(self.make_text(self.preview),json.dumps(data,indent=2,ensure_ascii=False));return
-        fig=Figure(figsize=(7,5),layout='constrained');ax=fig.add_subplot(111);names=list(groups);xs=list(range(len(names)))
-        ax.bar(xs,[max(groups[n]) for n in names],label='Worst observed',color='#2563eb');ax.scatter(xs,[limits[n] for n in names],marker='_',s=350,color='#dc2626',label='Limit')
-        for i,n in enumerate(names):ax.text(i,max(groups[n])+2,f'{max(groups[n]):g} ms\nn={len(groups[n])}',ha='center',fontsize=8)
-        ax.set_xticks(xs,names,rotation=20,ha='right');ax.set_ylabel('Disable latency (ms)');ax.legend();ax.set_title('Virtual safety — worst case\nTimeouts: last valid frame; M1 fault/E-stop: injection');ax.grid(axis='y',alpha=.2);self.draw(fig)
-
-    def new_figure(self):
-        from matplotlib.figure import Figure
-        fig=Figure(figsize=(7,5),layout='constrained'); return fig,fig.add_subplot(111)
-
-    def draw(self,fig):
-        from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
-        self.figure=fig; self.canvas=FigureCanvasTkAgg(fig,master=self.preview); self.canvas.draw()
-        toolbar=NavigationToolbar2Tk(self.canvas,self.preview,pack_toolbar=False); toolbar.update(); toolbar.pack(side='bottom',fill='x')
-        self.canvas.get_tk_widget().pack(fill='both',expand=True)
-
-    def show_timing(self,p):
-        values=read_timing(p)
-        if not values: raise ValueError('No interval samples')
-        from matplotlib.figure import Figure
-        fig=Figure(figsize=(7,5),layout='constrained'); a,b=fig.subplots(2,1)
-        t,dt,seq,batch=zip(*values); a.plot(t,dt,lw=.7); a.axhline(12,ls='--',color='red',label='12 ms limit'); a.set(ylabel='Interval (ms)',xlabel='Time (s)'); a.legend(); a.grid(alpha=.2)
-        b.hist(dt,bins=40); b.axvline(12,ls='--',color='red'); b.set(xlabel='Interval (ms)',ylabel='Count'); b.grid(alpha=.2)
-        violations=sum(v>12+1e-6 for v in dt); seq_errors=sum(v!=1 for v in seq if v is not None); batched=sum(v is not None and v>1 for v in batch)
-        fig.suptitle(f'Max {max(dt):.3f} ms | >12 ms: {violations} | sequence errors: {seq_errors}\nBatched observations: {batched} — physical UART timing needs independent verification')
-        self.draw(fig)
-
-    def show_hil_csv(self,p):
-        with p.open(encoding='utf-8-sig',newline='') as f: rows=list(csv.DictReader(f))
-        if not rows or 't_s' not in rows[0]: raise ValueError('Not a supported HIL time-series CSV')
-        from matplotlib.figure import Figure
-        fig=Figure(figsize=(7,5),layout='constrained'); a,b=fig.subplots(2,1,sharex=True)
-        for ax,keys in [(a,('true_h_mm','meas_mm','board_target_mm','ref_mm')),(b,('rpm_cmd','rpm'))]:
-            for key in keys:
-                pts=[(numeric(r.get('t_s')),numeric(r.get(key))) for r in rows]; pts=[(x,y) for x,y in pts if x is not None and y is not None]
-                if pts: x,y=zip(*pts); ax.plot(x,y,lw=1,label=key)
-            if ax.lines: ax.legend(fontsize=8)
-            ax.grid(alpha=.2)
-        a.set_ylabel('Height (mm)'); b.set_ylabel('Speed (rpm)'); b.set_xlabel('Time (s)'); self.draw(fig)
-
-    def replay(self):
-        p=self.selected()
-        if p is None or p.suffix.lower()!='.csv' or 'fan_timing' in p.stem:
-            messagebox.showinfo('Replay','Select a HIL scenario CSV (not a fan timing CSV).'); return
-        self.launch([[sys.executable,str(HIL/'live_plot.py'),str(p)]],show_log=False)
+            self.status.set(f"{self.title_running} · exit {code} · {elapsed}")
 
     def close_app(self):
-        if self.busy: messagebox.showinfo('Tool running','Close the live plot or let the current test command finish first.'); return
-        self.destroy()
+        if self.busy:
+            messagebox.showinfo("Tool running", "Close the live plot or wait for the command to finish.", parent=self)
+        else:
+            self.destroy()
 
-if __name__=='__main__':
-    if not (ROOT/'tests/run_all.py').is_file() or not (HIL/'hil_sim.py').is_file():
-        raise SystemExit('Copy verification_ui/ into modules/m3-control-firmware/ before launching.')
+    def make_requirements(self):
+        parent = self.req_tab
+        row = ttk.Frame(parent)
+        row.pack(fill="x", pady=(0, 8))
+        self.requirement = tk.StringVar(value="R3.1")
+        self.dataset = tk.StringVar()
+        requirement = ttk.Combobox(row, textvariable=self.requirement, values=list(REQS), state="readonly", width=9)
+        requirement.pack(side="left")
+        self.dataset_box = ttk.Combobox(row, textvariable=self.dataset, state="readonly", width=43)
+        self.dataset_box.pack(side="left", fill="x", expand=True, padx=8)
+        for box in (requirement, self.dataset_box):
+            box.bind("<<ComboboxSelected>>", lambda _: self.show_requirement())
+        ttk.Button(row, text="Refresh evidence", command=self.refresh).pack(side="right")
+        self.requirement_detail = tk.StringVar()
+        ttk.Label(parent, textvariable=self.requirement_detail, wraplength=740).pack(anchor="w", pady=(0, 10))
+        self.requirement_status = tk.StringVar()
+        ttk.Label(parent, textvariable=self.requirement_status, style="Hint.TLabel", wraplength=740).pack(side="bottom", anchor="w", pady=(6, 0))
+        frame = ttk.Frame(parent)
+        frame.pack(fill="both", expand=True)
+        self.requirements = ttk.Treeview(frame, columns=("metric", "measured", "limit", "result"), show="tree headings")
+        self.requirements.heading("#0", text="Case")
+        self.requirements.column("#0", width=162)
+        for key, width in (("metric", 205), ("measured", 115), ("limit", 125), ("result", 105)):
+            self.requirements.heading(key, text=key.title())
+            self.requirements.column(key, width=width, minwidth=80)
+        for result, color in RESULT_COLORS.items():
+            self.requirements.tag_configure(result, foreground=color)
+        scroll = ttk.Scrollbar(frame, command=self.requirements.yview)
+        self.requirements.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.requirements.pack(fill="both", expand=True)
+        self.req_paths = {}
+
+    def show_requirement(self):
+        rid = self.requirement.get()
+        title, inputs, outputs, limit, tests = REQS[rid]
+        self.requirement_detail.set(f"{rid} · {title}\nInputs: {inputs}\nOutputs: {outputs}\nCriteria: {limit}\nEvidence: {tests}")
+        self.requirements.delete(*self.requirements.get_children())
+        rows = []
+        path = self.req_paths.get(self.dataset.get())
+        if path is not None:
+            try:
+                rows = [(name, item) for name, item in evidence_rows(path) if item["requirement"] == rid]
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                self.requirement_status.set(f"NOT RUN · {exc}")
+                return
+        for name, item in rows:
+            self.requirements.insert("", "end", text=name, tags=(item["result"],),
+                                     values=(item["metric"], lab.display(item["value"]), item["limit"], item["result"]))
+        total = len(rows)
+        passed = sum(item["result"] == "PASS" for _, item in rows)
+        self.requirement_status.set(f"Saved evidence · {passed}/{total} individual checks passed" if rows else "NOT RUN · No matching measurement in the selected dataset")
+
+    def make_evidence(self):
+        parent = self.ev_tab
+        actions = ttk.Frame(parent)
+        actions.pack(fill="x", pady=(0, 8))
+        self.latest_button = ttk.Button(actions, text="Latest saved run", command=self.open_latest, style="Run.TButton")
+        self.latest_button.state(["disabled"])
+        self.latest_button.pack(side="left")
+        ttk.Button(actions, text="Refresh files", command=self.refresh).pack(side="left", padx=8)
+        self.file_filter = tk.StringVar(value="Run summaries")
+        filt = ttk.Combobox(actions, textvariable=self.file_filter, values=("Run summaries", "All files", "CSV traces", "Reports and plots"),
+                            state="readonly", width=19)
+        filt.pack(side="left")
+        filt.bind("<<ComboboxSelected>>", lambda _: self.refresh())
+        self.replay_button = self.run_button(actions, "Replay trace", self.replay)
+        self.replay_button.pack(side="right")
+        split = ttk.Panedwindow(parent, orient="horizontal")
+        split.pack(fill="both", expand=True)
+        left, right = ttk.Frame(split), ttk.Frame(split, padding=(8, 0, 0, 0))
+        split.add(left, weight=1)
+        split.add(right, weight=3)
+        self.tree = ttk.Treeview(left, show="tree", selectmode="browse", height=12)
+        self.tree.column("#0", width=220, minwidth=130, stretch=True)
+        scroll = ttk.Scrollbar(left, command=self.tree.yview)
+        hscroll = ttk.Scrollbar(left, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=scroll.set, xscrollcommand=hscroll.set)
+        hscroll.pack(side="bottom", fill="x")
+        scroll.pack(side="right", fill="y")
+        self.tree.pack(fill="both", expand=True)
+        self.tree.bind("<<TreeviewSelect>>", self.select_file)
+
+        self.meta = tk.StringVar(value="Select a run summary or trace.")
+        self.meta_label = ttk.Label(right, textvariable=self.meta, style="Status.TLabel", wraplength=540)
+        self.meta_label.pack(anchor="w", pady=(0, 6))
+        bar = ttk.Frame(right)
+        bar.pack(fill="x", pady=(0, 7))
+        self.case = tk.StringVar()
+        self.case_box = ttk.Combobox(bar, textvariable=self.case, state="disabled", width=22)
+        self.case_box.pack(side="left", fill="x", expand=True)
+        self.case_box.bind("<<ComboboxSelected>>", lambda _: self.render_report())
+        self.artifact = tk.StringVar()
+        self.artifact_box = ttk.Combobox(bar, textvariable=self.artifact, state="disabled", width=24)
+        self.artifact_box.pack(side="left", padx=6)
+        ttk.Button(bar, text="View", command=self.view_artifact).pack(side="left")
+        self.inspector = ttk.Notebook(right)
+        self.inspector.pack(fill="both", expand=True)
+        self.summary_tab = ttk.Frame(self.inspector)
+        self.graph_tab = ttk.Frame(self.inspector)
+        self.inspector.add(self.summary_tab, text="Result")
+        self.inspector.add(self.graph_tab, text="Artifact / graph")
+        self.summary = text_view(self.summary_tab)
+        self.preview = self.graph_tab
+        self.case_options = {}
+        self.artifacts = {}
+        self.trace_to_replay = None
+
+    def refresh(self):
+        paths = evidence_files()
+        self.req_paths = {str(path.relative_to(REPORTS)): path for path in paths if path.suffix == ".json" and (
+            path.name.startswith(("hil_virtual", "hil_board", "verification_", "report_")) or path.name == "results.json")}
+        self.dataset_box.configure(values=tuple(self.req_paths))
+        if self.dataset.get() not in self.req_paths:
+            self.dataset.set(next(iter(self.req_paths), ""))
+        self.show_requirement()
+        choice = self.file_filter.get()
+        extensions = {"Run summaries": {".json"}, "CSV traces": {".csv"}, "Reports and plots": {".md", ".png"}}
+        self.files = [path for path in paths if choice == "All files" or path.suffix in extensions[choice]]
+        self.tree.delete(*self.tree.get_children())
+        for index, path in enumerate(self.files):
+            self.tree.insert("", "end", iid=str(index), text=str(path.relative_to(REPORTS)))
+        if self.current in self.files:
+            self.tree.selection_set(str(self.files.index(self.current)))
+
+    def open_latest(self, code=None):
+        if self.latest is not None:
+            self.tabs.select(self.ev_tab)
+            self.open_file(self.latest, code)
+            if self.latest in self.files:
+                index = str(self.files.index(self.latest))
+                self.tree.selection_set(index)
+                self.tree.see(index)
+
+    def select_file(self, _=None):
+        selected = self.tree.selection()
+        if selected:
+            path = self.files[int(selected[0])]
+            if path != self.current:
+                self.open_file(path)
+
+    def open_file(self, path, code=None):
+        self.current = path
+        self.report_data = None
+        self.report_code = code
+        self.trace_to_replay = None
+        self.case_options.clear()
+        self.case.set("")
+        self.case_box.configure(state="disabled", values=())
+        self.set_artifacts([])
+        self.meta.set(str(path.relative_to(REPORTS)))
+        self.clear_preview()
+        self.inspector.select(self.summary_tab)
+        try:
+            if path.suffix == ".json":
+                data = json.loads(path.read_text(encoding="utf-8-sig"))
+                if isinstance(data, dict) and data.get("kind"):
+                    self.report_data = data
+                    for run in data.get("runs", []):
+                        suffix = f" · seed {run['seed']}" if "seed" in run else ""
+                        self.case_options[run["name"] + suffix] = run
+                    if self.case_options:
+                        self.case.set("Suite overview")
+                        self.case_box.configure(state="readonly", values=("Suite overview", *self.case_options))
+                    self.render_report()
+                    return
+                if isinstance(data, dict) and data and all(isinstance(value, dict) for value in data.values()):
+                    self.report_data = {"source": source_label(path),
+                                        "runs": [{"name": name, "result": result, "checks": []} for name, result in data.items()]}
+                    self.case_options = {case["name"]: case for case in self.report_data["runs"]}
+                    self.case.set(next(iter(self.case_options)))
+                    self.case_box.configure(state="readonly", values=tuple(self.case_options))
+                    self.render_report()
+                    return
+                write(self.summary, json.dumps(data, indent=2, ensure_ascii=False))
+            elif path.suffix in (".png", ".csv"):
+                write(self.summary, f"{source_label(path)}\n{path}")
+                self.trace_to_replay = path if path.suffix == ".csv" and "fan_timing" not in path.stem else None
+                self.view_path(path, {})
+            else:
+                write(self.summary, path.read_text(encoding="utf-8", errors="replace")[:500_000])
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            write(self.summary, f"Cannot read evidence: {exc}")
+
+    def render_report(self):
+        data = self.report_data
+        case = self.case_options.get(self.case.get())
+        verdict = lab.evidence_status(data, self.report_code)
+        label = "Suite" if data.get("runs") else data.get("scenario", "Evidence")
+        self.meta.set(f"{verdict} · {data.get('source', 'Unidentified source')} · {label}")
+        lines, measurements, criteria, paths = lab.inspect_report(self.current, data, case)
+        self.set_artifacts(paths)
+        if case is None and data.get("kind") in ("safety", "performance"):
+            self.artifact_box.configure(values=("Suite comparison graph", *self.artifacts), state="readonly")
+            self.artifact.set("Suite comparison graph")
+        result = case.get("result", {}) if case is not None else data.get("measurements", {})
+        self.trace_to_replay = Path(result["log"]) if result.get("log") else None
+        self.inspector.select(self.summary_tab)
+        widget = self.summary
+        widget.configure(state="normal")
+        widget.delete("1.0", "end")
+        for key, value in lines:
+            widget.insert("end", f"{key}  ·  {value}\n")
+        if case is None and data.get("runs"):
+            widget.insert("end", "\nCase results\n", "heading")
+            for name, run in self.case_options.items():
+                results = [check["result"] for check in run.get("checks", [])]
+                mark = "FAIL" if "FAIL" in results else "PASS" if results and all(item == "PASS" for item in results) else "NOT RUN"
+                widget.insert("end", f"{name}  ·  ")
+                widget.insert("end", f"{mark}\n", mark)
+        if measurements:
+            widget.insert("end", "\nRecorded output\n", "heading")
+            for key, value in measurements:
+                widget.insert("end", f"{key}  ·  {value}\n")
+        if criteria:
+            widget.insert("end", "\nReference thresholds for fixed cases\n" if verdict == "EXPLORATORY" else "\nAcceptance checks\n", "heading")
+            for name, value, limit, mark in criteria:
+                widget.insert("end", f"{name}  ·  {value}  |  {limit}  ·  ")
+                widget.insert("end", f"{mark}\n", mark if mark in RESULT_COLORS else ())
+        for error in data.get("errors", []):
+            widget.insert("end", f"\n{error}\n", "FAIL")
+        widget.insert("end", "\nArtifacts\n", "heading")
+        for name, path in paths:
+            availability = "" if path.is_file() else " (unavailable)"
+            widget.insert("end", f"{name}{availability}\n{path}\n")
+        widget.configure(state="disabled")
+        widget.yview_moveto(0)
+
+    def set_artifacts(self, paths):
+        self.artifacts = dict(paths)
+        self.artifact_box.configure(values=tuple(self.artifacts), state="readonly" if self.artifacts else "disabled")
+        self.artifact.set("Height / RPM trace (CSV)" if "Height / RPM trace (CSV)" in self.artifacts else next(iter(self.artifacts), ""))
+
+    def view_artifact(self):
+        if self.artifact.get() == "Suite comparison graph":
+            self.clear_preview()
+            self.inspector.select(self.graph_tab)
+            try:
+                self.draw(graphs.suite(self.report_data))
+            except (TypeError, ValueError, KeyError) as exc:
+                write(text_view(self.preview), f"Cannot plot suite: {exc}")
+            return
+        path = self.artifacts.get(self.artifact.get())
+        if path is None:
+            return
+        case = self.case_options.get(self.case.get())
+        context = case.get("result", {}) if case is not None else (self.report_data or {}).get("measurements", {})
+        self.view_path(path, context)
+
+    def clear_preview(self):
+        if self.figure is not None:
+            self.figure.clear()
+        for widget in self.preview.winfo_children():
+            widget.destroy()
+        self.figure = self.canvas = None
+
+    def view_path(self, path, context):
+        self.clear_preview()
+        self.inspector.select(self.graph_tab)
+        source = (self.report_data or {}).get("source") or source_label(path)
+        try:
+            if path.suffix == ".csv":
+                self.draw(graphs.timing(path, source) if "fan_timing" in path.stem else graphs.trajectory(path, source, context))
+            elif path.suffix == ".png":
+                from matplotlib.figure import Figure
+                from matplotlib.image import imread
+                figure = Figure(layout="constrained")
+                axis = figure.add_subplot()
+                axis.imshow(imread(path))
+                axis.axis("off")
+                self.draw(figure)
+            else:
+                write(text_view(self.preview, mono=True), path.read_text(encoding="utf-8", errors="replace")[:500_000])
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            write(text_view(self.preview), f"Cannot preview {path.name}: {exc}")
+
+    def draw(self, figure):
+        from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+        self.figure = figure
+        self.canvas = FigureCanvasTkAgg(figure, master=self.preview)
+        toolbar = NavigationToolbar2Tk(self.canvas, self.preview, pack_toolbar=False)
+        toolbar.pack(side="bottom", fill="x")
+        self.canvas.get_tk_widget().pack(fill="both", expand=True)
+        self.canvas.draw_idle()
+
+    def replay(self):
+        if self.trace_to_replay is None or not self.trace_to_replay.is_file():
+            messagebox.showinfo("Trace unavailable", "Choose a run with a recorded height CSV.", parent=self)
+            return
+        self.launch("Trace replay", [[sys.executable, str(HIL / "live_plot.py"), str(self.trace_to_replay)]], produces_evidence=False)
+
+
+if __name__ == "__main__":
     App().mainloop()

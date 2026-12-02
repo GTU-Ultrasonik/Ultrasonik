@@ -1,6 +1,6 @@
 """Additive manual HIL extension. Existing simulator, plot, and core are not edited."""
 from __future__ import annotations
-import json, math, queue, sys, time
+import json, math, queue, subprocess, sys, time, uuid
 from pathlib import Path
 from datetime import datetime
 import tkinter as tk
@@ -63,20 +63,29 @@ class ParameterWindow:
     def __init__(self,parent,bridge):
         self.bridge=bridge; self.window=tk.Toplevel(parent); self.window.title('M3 • Live parameter commands (HIL only)'); self.window.geometry('730x540')
         self.window.protocol('WM_DELETE_WINDOW',self.window.withdraw)
+        self.window.minsize(520, 365)
         p=ttk.Frame(self.window,padding=16); p.pack(fill='both',expand=True)
         ttk.Label(p,text='Live controller parameters',font=('Segoe UI',16,'bold')).pack(anchor='w')
         ttk.Label(p,text='Sends real SET messages through the existing M5 stand-in. Confirmed values come only from firmware ACKs.',wraplength=650).pack(anchor='w',pady=8)
         row=ttk.Frame(p);row.pack(fill='x',pady=4)
         self.name=tk.StringVar(value='kp');self.value=tk.StringVar(value='1.8'); self.info=tk.StringVar(); self.state=tk.StringVar(value='No request sent')
         cmb=ttk.Combobox(row,textvariable=self.name,values=list(PARAMS),state='readonly',width=17);cmb.pack(side='left');cmb.bind('<<ComboboxSelected>>',lambda _:self.update_range())
-        ttk.Entry(row,textvariable=self.value,width=14).pack(side='left',padx=8)
+        entry=ttk.Entry(row,textvariable=self.value,width=14)
+        entry.pack(side='left',padx=8)
+        entry.bind('<Return>',lambda _:self.apply())
         self.send=ttk.Button(row,text='Apply',command=self.apply);self.send.pack(side='left')
         ttk.Label(p,textvariable=self.info).pack(anchor='w'); self.update_range()
         ttk.Label(p,textvariable=self.state,wraplength=650).pack(anchor='w',pady=8)
-        self.table=ttk.Treeview(p,columns=('sent','result','applied','reason'),show='tree headings',height=7)
-        self.table.heading('#0',text='Parameter');self.table.column('#0',width=120)
-        for c in ('sent','result','applied','reason'): self.table.heading(c,text=c.title());self.table.column(c,width=115)
-        self.table.pack(fill='both',expand=True)
+        table_frame=ttk.Frame(p)
+        self.table=ttk.Treeview(table_frame,columns=('sent','result','applied','reason'),show='tree headings',height=7)
+        self.table.heading('#0',text='Parameter');self.table.column('#0',width=105)
+        for c in ('sent','result','applied','reason'):
+            self.table.heading(c,text=c.title());self.table.column(c,width=95,minwidth=65)
+        scrollbar=ttk.Scrollbar(table_frame,command=self.table.yview)
+        self.table.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side='right',fill='y')
+        self.table.pack(side='left',fill='both',expand=True)
+        table_frame.pack(fill='both',expand=True)
         ttk.Label(p,text='Fixed safety limits (read-only): 200 ms height, 100 ms fan state, 6000 rpm absolute, 900‰ power, 1500 ms launch.',wraplength=650).pack(anchor='w',pady=8)
         ttk.Button(p,text='Test read-only rejection (abs_max_rpm)',command=lambda:self.submit('abs_max_rpm',6000)).pack(anchor='w')
         self.waiting=False;self.window.after(100,self.poll)
@@ -95,8 +104,11 @@ class ParameterWindow:
             if e['kind']=='sent': continue
             self.waiting=False
             result='ACCEPTED' if e.get('ok') else 'REFUSED' if e['kind']=='ack' else 'UNCONFIRMED'
-            self.table.insert('',0,text=e['param'],values=(e['value'],result,e.get('applied','—'),e.get('reason','no ACK within 500 ms')))
-            self.state.set(f"{e['param']}: {result} | applied: {e.get('applied','unknown')} | {e.get('reason','no ACK')}")
+            applied=e.get('applied')
+            shown='Unavailable' if applied is None else applied
+            reason=e.get('reason') or 'no ACK within 500 ms'
+            self.table.insert('',0,text=e['param'],values=(e['value'],result,shown,reason))
+            self.state.set(f"{e['param']}: {result} | applied: {shown} | {reason}")
         self.window.after(100,self.poll)
 
 def main():
@@ -108,7 +120,18 @@ def main():
     args=hil_sim.parse_args(sys.argv[1:]);args.scenario='manual';args.realtime=True
     out=ROOT/'reports/generated';out.mkdir(parents=True,exist_ok=True)
     mode='virtual' if args.virtual else 'board'
-    bridge=Bridge(out/f'parameter_commands_{mode}_{datetime.now():%Y-%m-%d_%H-%M-%S}.log')
+    base=out/f'live_{mode}_{datetime.now():%Y-%m-%d_%H-%M-%S}_{uuid.uuid4().hex[:8]}'
+    args.output_dir = args.output_dir or base
+    args.output_dir.mkdir(parents=True,exist_ok=True)
+    bridge=Bridge(args.output_dir/f'parameter_commands_{mode}.log')
+    record={'kind':'live','source':'Virtual board' if args.virtual else 'ESP32 HIL',
+            'scenario':'manual','execution':'failed'}
+    for key, git in (('commit',['rev-parse','HEAD']),('working_tree',['status','--porcelain'])):
+        try:
+            record[key]=subprocess.check_output(['git',*git],cwd=ROOT,text=True).strip()
+        except (OSError, subprocess.CalledProcessError):
+            record[key]='unknown'
+    started=time.perf_counter()
     original_op=hil_sim.Operator; original_panel=live_plot._panel
     hil_sim.Operator=bridge.attach(original_op)
     def panel(fig,control,level0):
@@ -127,8 +150,18 @@ def main():
     live_plot._panel=panel
     try:
         result=live_plot.run_with_plot(hil_sim.run,args)
+        record.update(execution='completed',inputs=result.inputs,measurements=result.__dict__)
         print(json.dumps(result.__dict__,indent=2))
+    except Exception as exc:
+        record['error'] = str(exc)
+        raise
     finally:
         hil_sim.Operator=original_op;live_plot._panel=original_panel
+        record['execution_seconds']=time.perf_counter()-started
+        if bridge.path.is_file():
+            record['artifacts']=[str(bridge.path)]
+        manifest=base.with_suffix('.json')
+        manifest.write_text(json.dumps(record,indent=2),encoding='utf-8')
+        print(f'Evidence: {manifest}',flush=True)
 
 if __name__=='__main__': main()
