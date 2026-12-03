@@ -4,8 +4,9 @@
 
 **Stack:** Python 3.11+, OpenCV, NumPy; pyserial for the link to M3; matplotlib for the report and the live view.
 
-**Status:** all S-level requirements (R2.2, R2.4–R2.13) pass on synthetic videos with known ball positions
-(`python tests/run_all.py`, macOS during development; CI runs the same command on Windows and Linux).
+**Status:** all S-level requirements (R2.2, R2.4–R2.13) pass on synthetic videos with known ball positions, on
+Windows and Linux (`python tests/run_all.py` in CI, commit 089e545:
+[reports/2026-11-30_ci](reports/2026-11-30_ci/)), and on macOS during development.
 **Not run:** the B tests R2.1 (60 fps with manual exposure, camera delay) and R2.3 (calibration rod), and the live
 camera part of R2.13: they need the camera (`tools/bench_camera.py` is ready for them). Results are simulated,
 not measured on the rig.
@@ -122,7 +123,7 @@ written yet; until then `estimator.camera_delay_ms` is a provisional 30 ms.
 | Req | Level | Tests | Issue | State |
 |---|---|---|---|---|
 | R2.1 60 fps, camera delay | B | `tools/bench_camera.py fps` | #36 | not run (camera) |
-| R2.2 newest frame, < 10 ms | S | `test_R2_2_newest_frame` | #8 | pass (p95 0.6 ms, 120 fps feed) |
+| R2.2 newest frame, < 10 ms | S | `test_R2_2_newest_frame` | #8 | pass (p95 ≤ 1.1 ms, 120 fps feed) |
 | R2.3 rod, 10 mm | B | `tools/bench_camera.py rod` | #36 | not run (camera) |
 | R2.4 moving ball < 5 mm RMS | S | `test_R2_4_accuracy` | #9 | pass (wave 1.4, step 0.5 mm) |
 | R2.5 filtered < half raw spread | S | `test_R2_5_smoothing` | #9 | pass (0.21) |
@@ -131,11 +132,11 @@ written yet; until then `estimator.camera_delay_ms` is a provisional 30 ms.
 | R2.8 gaps | S | `test_R2_8_gaps` | #9 | pass (wave bridged ≤ 9.8 mm; invalid after 85 ms) |
 | R2.9 moved camera, no ball, low fps | S | `test_R2_9_invalid` | #8 | pass |
 | R2.10 delay compensated | S | `test_R2_10_delay` | #9 | pass (lag 0.3 ms with a 40 ms delay) |
-| R2.11 live settings, ack | S | `test_R2_11_commands` | #11 | pass (ack ≤ 16 ms) |
-| R2.12 failures, restart | S | `test_R2_12_recovery` | #11 | pass (restart 0.4 s) |
-| R2.13 Windows and Linux | S | `tests/run_all.py`, CI, `test_R2_13_portable` | #12 | pass on macOS; CI on both pending first run; live camera part not run |
+| R2.11 live settings, ack | S | `test_R2_11_commands` | #11 | pass (ack ≤ 20 ms) |
+| R2.12 failures, restart | S | `test_R2_12_recovery` | #11 | pass (restart ≤ 0.45 s) |
+| R2.13 Windows and Linux | S | `tests/run_all.py`, CI, `test_R2_13_portable` | #12 | pass on Windows and Linux (CI) and macOS; live camera part not run |
 
-Values from the development run; the report of each run is the evidence.
+Values from the CI run on Windows and Linux ([reports/2026-11-30_ci](reports/2026-11-30_ci/)); the report of each run is the evidence.
 
 ## Notes and open points
 - The mark check runs at start and every `checks.mark_check_interval_s` (60 s, as documented). A camera knocked

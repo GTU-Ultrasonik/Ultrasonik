@@ -6,6 +6,8 @@
 Real board wiring (copy config/hil_config.example.json to config/hil_config.json, set ports and IP):
     height_port : the control board's USB (it reads height here)
     m1_port     : USB-UART adapter on the board's Serial2 (GPIO16/17): fan_cmd in, fan_state out
+    game_port   : second USB-UART adapter on the board's Serial1 (GPIO26 RX / GPIO27 TX):
+                  game_in in, game_out out (scenario game only)
     board_ip    : the board on the rig Wi-Fi; commands and target_points go to board_ip:5005,
                   acks and status come back to this computer on hil_udp_port (5010, as the gateway)
 
@@ -31,6 +33,10 @@ Scenarios:
                  (slider, Up/Down), failure switches; runs until the window is closed
     commands     hold, then live changes: a valid gain, a safety limit, an out-of-range
                  value and a mode change while flying; the acks are checked (R3.10)
+    game         a script plays the game board (Section 6.6): game_out while flying in hold
+                 mode is ignored (T3.10); Stop, mode game, Start; game levels move the ball,
+                 the game board goes silent (last game target held), then a hit stops the
+                 blowers. game_in is read throughout: rate, ball height, range, enabled.
 """
 from __future__ import annotations
 
@@ -48,6 +54,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
+from m3sim.fan_timing import FanTiming
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from m3sim import contract as ct  # noqa: E402
@@ -76,6 +83,7 @@ class SimM1:
     def __init__(self) -> None:
         self.state = ct.M1_OFF
         self.rpm_cmd = 0.0
+        self.requested_rpm: int | None = None
         self.enabled = False
         self.last_cmd_t: float | None = None
         self.seq = ct.SeqTracker()
@@ -105,6 +113,7 @@ class SimM1:
         if self.seq.accept(frame.session, frame.seq) == "old":
             return  # repeated frames never count as valid commands
         rpm, _top, flags = ct.unpack(ct.FAN_CMD, frame.payload)
+        self.requested_rpm = rpm
         self.cmds += 1
         self.board_enable = bool(flags & ct.FCMD_ENABLE)  # the board's own decision, whatever M1 does
         self.last_cmd_t, self.last_seq = now, frame.seq
@@ -170,6 +179,9 @@ class Rig:
         self.camera = "ok"        # "ok", "off" (M2 silent) or "bridged" (only predicted heights)
         self.fan_state_on = True   # False: the fan_state link is cut
         self.last_meas: float | None = None
+        self.last_real_rx_s = None
+        self.last_real_payload = None
+        self.last_fan_state_rx_s = None
         self.m2f = M2Filter()
 
     def step(self, now: float, dt: float, from_board_m1: bytes) -> tuple[bytes, bytes]:
@@ -195,9 +207,14 @@ class Rig:
                 flags = ct.HFLAG_RAW_VALID | ct.HFLAG_FILT_VALID
                 if self.camera == "bridged":  # filter predicts, no real measurement behind it
                     flags = ct.HFLAG_FILT_VALID | ct.HFLAG_BRIDGED
-                self.last_meas = hf
                 payload = ct.pack(ct.HEIGHT, round(h), round(hf), round(self.m2f.v), flags,
                                   self.frame_no, int(seen[0] * 1e6), 600)
+                if self.camera == "repeated" and self.last_real_payload is not None:
+                    payload = self.last_real_payload  # fresh transport sequence, stale camera frame
+                elif self.camera == "ok":
+                    self.last_real_rx_s = now
+                    self.last_real_payload = payload
+                self.last_meas = ct.unpack(ct.HEIGHT, payload)[1]
                 usb = ct.encode_frame(ct.HEIGHT, self.m2_session, self.frame_no, payload)
             self.frame_no += 1
 
@@ -208,6 +225,7 @@ class Rig:
                               self.m1.last_seq)
             m1 = ct.encode_frame(ct.FAN_STATE, self.m1_session, self.fs_seq, payload)
             self.fs_seq += 1
+            self.last_fan_state_rx_s = now
         return usb, m1
 
 
@@ -225,14 +243,25 @@ class VirtualBoard:
     def _rec(kind: int, now_ms: int, data: bytes) -> bytes:
         return struct.pack("<BIH", kind, now_ms, len(data)) + data
 
-    def exchange(self, now_ms: int, usb: bytes, m1: bytes, datagrams: list[bytes]) -> tuple[bytes, list[bytes]]:
+    def exchange(self, now_ms: int, usb: bytes, m1: bytes, datagrams: list[bytes],
+                 game: bytes = b"", game_in: bool = False) -> tuple[bytes, list[bytes]]:
+        """game: bytes arriving on Serial1 (game_out); game_in: the board's game_in period is
+        due (main.cpp sends it every 33 ms), the frame is left in self.game_in_bytes."""
         out = b"".join(self._rec(2, now_ms, d) for d in datagrams)
         if usb:
             out += self._rec(0, now_ms, usb)
         if m1:
             out += self._rec(1, now_ms, m1)
+        if game:
+            out += self._rec(4, now_ms, game)
+        if game_in:
+            out += self._rec(5, now_ms, b"")
         self.p.stdin.write(out + self._rec(3, now_ms, b""))
         self.p.stdin.flush()
+        self.game_in_bytes = b""
+        if game_in:  # answered at once, before the end-of-millisecond reply
+            (n,) = struct.unpack("<H", self._read(2))
+            self.game_in_bytes = self._read(n)
         (n,) = struct.unpack("<H", self._read(2))
         serial_out = self._read(n)
         self.state, self.stuck = self._read(2)
@@ -251,7 +280,9 @@ class VirtualBoard:
 
     def close(self) -> None:
         self.p.stdin.close()
-        self.p.wait(timeout=5)
+        rc = self.p.wait(timeout=5)
+        if rc:
+            raise RuntimeError(f"virtual board exited (code {rc})")
 
 
 class UdpLink:
@@ -430,6 +461,9 @@ class Operator:
         """Recover after a fault the normal way: Reset (retried while refused), then Start."""
         self.started_at, self._reset_ok, self._next_try = None, False, now
 
+    def wait_for_manual_start(self) -> None:
+        self._next_try = math.inf
+
 
 class TargetSender:
     """Stands in for M4: target_points at 30 Hz, 200 ms ahead, its own clock, random network delay."""
@@ -493,6 +527,175 @@ class HoldTargets(TargetSender):
         return lv
 
 
+GAME_LEVELS = 8
+GAME_PLAYING, GAME_OVER = 2, 4  # game_out.phase (contract: 0 waiting, 1 countdown, 2 playing, 3 paused, 4 over)
+
+
+class GameBoard:
+    """Stands in for M5's game board on the control board's Serial1 (Section 6.6: "a script
+    plays the game board"). Sends game_out at 30 Hz with its own session, seq + 1 per frame:
+    the target level from plan [(from_s, level)], phase playing and a rising score; from
+    hit_at on the hit flag for 0.2 s, then phase over. Silent during silent = (from_s, to_s),
+    as a game board that stopped. Reads every game_in the board sends."""
+
+    PERIOD = 1 / 30
+
+    def __init__(self, plan: list[tuple[float, int]], hit_at: float | None,
+                 silent: tuple[float, float] | None = None) -> None:
+        self.session = new_session()
+        self.seq = 0
+        self.plan = sorted(plan)
+        self.hit_at, self.silent = hit_at, silent
+        self.next = 0.0
+        self.sent = 0
+        self.hit_sent_at: float | None = None
+        self.dec = ct.Decoder()
+        self.rx: list[tuple[float, int, tuple, float]] = []  # (rx time, seq, game_in fields, true h)
+
+    def level(self, t_s: float) -> int:
+        lv = self.plan[0][1]
+        for at, v in self.plan:
+            if at <= t_s:
+                lv = v
+        return lv
+
+    def game_in_due(self, now: float) -> bool:  # virtual board: main.cpp's 33 ms game_in period
+        due = not hasattr(self, "_next_in") or now >= self._next_in
+        if due:
+            self._next_in = now + 0.0333
+        return due
+
+    def step(self, now: float) -> bytes:
+        if now < self.next:
+            return b""
+        self.next = self.next + self.PERIOD if self.next + self.PERIOD > now else now + self.PERIOD
+        if self.silent and self.silent[0] <= now < self.silent[1]:
+            return b""
+        over = self.hit_at is not None and now >= self.hit_at
+        if over and self.hit_sent_at is None:
+            self.hit_sent_at = now
+        hit = 1 if over and now < self.hit_at + 0.2 else 0
+        score = min(65535, int(now * 10)) if not over else min(65535, int(self.hit_at * 10))
+        payload = ct.pack(ct.GAME_OUT, self.level(now), hit, GAME_OVER if over else GAME_PLAYING, score)
+        frame = ct.encode_frame(ct.GAME_OUT, self.session, self.seq, payload)
+        self.seq += 1
+        self.sent += 1
+        return frame
+
+    def feed(self, data: bytes, now: float, true_h: float) -> None:
+        for f in self.dec.feed(data):
+            if f.type == ct.GAME_IN:
+                self.rx.append((now, f.seq, ct.unpack(ct.GAME_IN, f.payload), true_h))
+
+
+def game_level_mm(level: int, lo: float = 100.0, hi: float = 850.0) -> float:
+    """Height of a game level inside the usable range, as m3_game_level_mm."""
+    return lo + (hi - lo) * level / (GAME_LEVELS - 1)
+
+
+# The game scenario's script (s). Phase 1, hold mode: the game board already sends level 7,
+# which M3 must ignore (T3.10). Phase 2, game mode: levels 4, 6, silence, 3, then a hit.
+GAME_PLAN = [(0.0, 7), (7.0, 4), (18.0, 6), (28.0, 3)]
+GAME_STOP_AT, GAME_MODE_AT, GAME_START_AT = 6.0, 8.0, 8.3
+GAME_SILENT = (25.0, 28.0)
+GAME_HIT_AT = 35.0
+GAME_DURATION = 38.0
+GAME_HOLD_WINDOWS = [(16.0, 18.0, 4), (26.0, 28.0, 6), (33.0, 35.0, 3)]  # (from, to, level)
+
+
+def game_summary(gb: GameBoard, status_log: list[tuple[float, dict]], samples: list[tuple[float, float]],
+                 hit_off_at: float | None, hold_target_mm: float) -> dict:
+    """Measurements of the game scenario (all times on this computer's clock)."""
+    g: dict = {"game_out_sent": gb.sent, "game_in_count": len(gb.rx)}
+    rx = [r for r in gb.rx if 1.0 <= r[0] < GAME_HIT_AT]
+    if len(rx) >= 2:
+        g["game_in_rate_hz"] = round((len(rx) - 1) / (rx[-1][0] - rx[0][0]), 2)
+        g["game_in_max_gap_ms"] = round(max(b[0] - a[0] for a, b in zip(rx, rx[1:])) * 1000.0, 1)
+        g["game_in_seq_gaps"] = sum(1 for a, b in zip(gb.rx, gb.rx[1:]) if b[1] != a[1] + 1)
+    if gb.rx:
+        lo, hi = gb.rx[-1][2][1], gb.rx[-1][2][2]
+        g["range_mm"] = [lo, hi]
+    else:
+        lo, hi = 100, 850
+    # ball height in game_in against the true height, while the ball holds a level
+    ball_err = [abs(f[0] - h) for t, _s, f, h in gb.rx
+                if f[0] != -32768 and any(a <= t < b for a, b, _ in GAME_HOLD_WINDOWS)]
+    if ball_err:
+        g["ball_err_mean_mm"] = round(sum(ball_err) / len(ball_err), 2)
+        g["ball_err_max_mm"] = round(max(ball_err), 2)
+    st = [(t, s) for t, s in status_log]
+
+    def states(a: float, b: float) -> list[dict]:
+        return [s for t, s in st if a <= t < b]
+
+    in_game = [f for t, _s, f, _h in gb.rx if GAME_START_AT + 3.0 <= t < GAME_HIT_AT]
+    g["enabled_while_flying"] = bool(in_game) and all(f[3] == 1 for f in in_game)
+    g["enabled_in_hold_mode"] = any(f[3] for t, _s, f, _h in gb.rx if 2.0 <= t < GAME_STOP_AT)
+    g["enabled_after_hit"] = any(f[3] for t, _s, f, _h in gb.rx if t >= GAME_HIT_AT + 0.5)
+    # phase 1: game_out while flying in hold mode changes nothing
+    ph1 = [s for s in states(3.0, GAME_STOP_AT) if s.get("state") == "run"]
+    g["ignored_target_dev_mm"] = (round(max(abs(s.get("target_mm", 0) - hold_target_mm) for s in ph1), 2)
+                                  if ph1 else None)
+    g["ignored_mode_hold"] = bool(ph1) and all(s.get("mode") == "hold" for s in ph1)
+    # phase 2: each level becomes the board's target, the ball follows it
+    g["levels"] = []
+    for a, b, lv in GAME_HOLD_WINDOWS:
+        want = game_level_mm(lv, lo, hi)
+        ss = states(a, b)
+        hs = [h for t, h in samples if a <= t < b]
+        g["levels"].append({
+            "level": lv, "level_mm": round(want, 1),
+            "target_err_max_mm": round(max(abs(s.get("target_mm", 0) - want) for s in ss), 2) if ss else None,
+            "all_run": bool(ss) and all(s.get("state") == "run" and s.get("mode") == "game" for s in ss),
+            "ball_mean_err_mm": round(sum(abs(h - want) for h in hs) / len(hs), 2) if hs else None,
+        })
+    silent = states(*GAME_SILENT)
+    g["held_while_silent"] = bool(silent) and all(s.get("state") == "run" for s in silent)
+    late = states(GAME_HIT_AT - 2.0, GAME_HIT_AT)
+    g["status_phase_score"] = [late[-1].get("game_phase"), late[-1].get("game_score")] if late else None
+    if hit_off_at is not None and gb.hit_sent_at is not None:
+        g["off_after_hit_ms"] = round((hit_off_at - gb.hit_sent_at) * 1000.0, 1)
+    after = states(GAME_HIT_AT + 0.5, 1e9)
+    g["idle_after_hit"] = bool(after) and all(s.get("state") == "idle" and s.get("fault") == "none" for s in after)
+    return g
+
+
+def game_checks(g: dict) -> list[tuple[str, bool]]:
+    """Pass/fail of the game scenario; the same limits for the virtual and the real board."""
+    def num(k, d=g):
+        v = d.get(k)
+        return v if type(v) in (int, float) and math.isfinite(v) else None
+
+    rate, gap = num("game_in_rate_hz"), num("game_in_max_gap_ms")
+    out = [
+        (f"game_in at 30 Hz: {rate} Hz, max gap {gap} ms, seq gaps {g.get('game_in_seq_gaps')}",
+         rate is not None and 27.0 <= rate <= 33.0 and gap is not None and gap <= 60.0
+         and g.get("game_in_seq_gaps") == 0),
+        (f"game_in range {g.get('range_mm')}", g.get("range_mm") == [100, 850]),
+        (f"game_in ball height vs true: mean {g.get('ball_err_mean_mm')} mm, max {g.get('ball_err_max_mm')} mm",
+         num("ball_err_mean_mm") is not None and num("ball_err_mean_mm") <= 15.0 and num("ball_err_max_mm") <= 50.0),
+        ("game_in enabled only while flying in game mode",
+         g.get("enabled_while_flying") is True and g.get("enabled_in_hold_mode") is False
+         and g.get("enabled_after_hit") is False),
+        (f"T3.10 game_out in hold mode ignored: target moved {g.get('ignored_target_dev_mm')} mm",
+         num("ignored_target_dev_mm") is not None and num("ignored_target_dev_mm") <= 1.0 and g.get("ignored_mode_hold")),
+    ]
+    for lv in g.get("levels", []):
+        out.append((f"level {lv['level']} ({lv['level_mm']} mm): target err {lv['target_err_max_mm']} mm, "
+                    f"ball mean err {lv['ball_mean_err_mm']} mm",
+                    lv["all_run"] and num("target_err_max_mm", lv) is not None and lv["target_err_max_mm"] <= 1.0
+                    and num("ball_mean_err_mm", lv) is not None and lv["ball_mean_err_mm"] <= 30.0))
+    out += [
+        ("game board silent: last game target held, still flying", g.get("held_while_silent") is True),
+        (f"status echoes phase and score: {g.get('status_phase_score')}",
+         bool(g.get("status_phase_score")) and g["status_phase_score"][0] == GAME_PLAYING
+         and (g["status_phase_score"][1] or 0) > 0),
+        (f"hit stops the blowers: off after {g.get('off_after_hit_ms')} ms, then Idle",
+         num("off_after_hit_ms") is not None and g["off_after_hit_ms"] <= 100.0 and g.get("idle_after_hit") is True),
+    ]
+    return out
+
+
 @dataclass
 class Result:
     scenario: str
@@ -500,11 +703,16 @@ class Result:
     system: str
     duration_s: float
     target_mm: float
+    inputs: dict = field(default_factory=dict)
+    simulated_elapsed_s: float | None = None
+    execution_seconds: float | None = None
     mean_err_mm: float | None = None
     p2p_mm: float | None = None
     final_state: str = ""
     m1_state: int = 0
     fan_cmds: int = 0
+    fan_timing: dict | None = None
+    fan_timing_log: str = ""
     crc_errors: int = 0
     started_at_s: float | None = None
     acks: list[dict] = field(default_factory=list)
@@ -524,17 +732,28 @@ class Result:
     overshoot_mm: float | None = None
     settle_s: float | None = None
     # failures (T3.5, T3.6, T3.11) and the reset sequence (T3.2)
+    fault_injected_s: float | None = None
+    output_disabled_s: float | None = None
     off_after_loss_ms: float | None = None   # fault injected -> blower commanded off
     fault_after_ms: float | None = None      # fault injected -> board in Fault
     fault_cause: str | None = None           # from status
     in_fault_until_reset: bool | None = None # still Fault when the operator sent Reset
     restarted_at_s: float | None = None      # Start accepted again after the recovery
     log: str = ""
+    last_real_to_disable_ms: float | None = None
+    last_fan_state_to_disable_ms: float | None = None
+    last_real_to_fault_ms: float | None = None
+    last_fan_state_to_fault_ms: float | None = None
+    session_restarted: bool = False
+    pre_fault_running: bool | None = None
+    disabled_command_zero: bool | None = None
+    unexpected_reenable: bool | None = None
+    game: dict | None = None                 # scenario game: see game_summary()
     notes: list[str] = field(default_factory=list)
 
 
-FAULT_SCENARIOS = ("camera_loss", "bridged_only", "m1_fault", "estop", "fan_state_lost")
-SCENARIOS = ("hold", "step", "targets", "commands", "manual") + FAULT_SCENARIOS
+FAULT_SCENARIOS = ("camera_loss", "bridged_only", "m1_fault", "estop", "fan_state_lost", "repeated_frame", "m2_restart")
+SCENARIOS = ("hold", "step", "targets", "commands", "manual", "game") + FAULT_SCENARIOS
 SETTLED_BAND_MM = 20.0
 
 
@@ -545,9 +764,14 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     ("target", mm) = M4 hold level, ("reset",), ("start",), ("stop",), ("go",) = Reset then
     Start, ("fault", name, on) with name camera_off / bridged / fan_state_off / m1_fault /
     estop, ("quit",)."""
-    cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
+    started = time.perf_counter()
+    config_path = Path(args.config)
+    if args.virtual and not config_path.exists() and config_path == CONFIG:
+        config_path = MODULE / "config" / "hil_config.example.json"
+    cfg = json.loads(config_path.read_text(encoding="utf-8"))
     params = PlantParams.load(cfg.get("plant_params")).scaled(args.model_scale)
     rig = Rig(params, args.noise_mm, args.drop, cfg.get("camera_delay_s", 0.030), args.seed)
+    timing = FanTiming()
     mode = "virtual" if args.virtual else "serial"
     sc = args.scenario
     # step: launch to --target (500 mm, the cleanest launch), move to --step-from at --move-at,
@@ -555,13 +779,37 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     hold_mm = args.target
     res = Result(sc, mode, platform.system(), args.duration, args.step_to if sc == "step" else args.target)
     op = Operator(rig.rng)
+    if sc == "manual" and args.manual_start:
+        op.wait_for_manual_start()
     m4 = None
     if sc == "targets":
-        m4 = TargetSender(rig.rng, args.settle - 5.0, args.target, args.amp, args.freq, args.max_delay)
+        m4 = TargetSender(rig.rng, max(0.0, args.settle - 5.0), args.target, args.amp, args.freq, args.max_delay)
     elif sc in ("step", "manual"):
         m4 = HoldTargets(rig.rng, args.target)  # hold levels come from M4 (Section 6.3)
     if sc == "manual" and args.duration == 30.0:
         args.duration = 3600.0  # until the window is closed
+    gb = None
+    game_start_due = False
+    if sc == "game":
+        gb = GameBoard(GAME_PLAN, GAME_HIT_AT, GAME_SILENT)
+        args.duration = max(args.duration, GAME_DURATION)
+        op.schedule(GAME_STOP_AT, "stop")
+        op.schedule(GAME_MODE_AT, "mode", mode="game")  # mode changes only while not flying
+        game_start_due = True
+    hit_off_at = None
+    game_samples: list[tuple[float, float]] = []
+    input_keys = ["target", "duration", "noise_mm", "drop", "model_scale", "seed"]
+    if sc in ("hold", "step", "targets", "commands"):
+        input_keys.append("settle")
+    if sc == "step":
+        input_keys.extend(("step_from", "step_to", "move_at"))
+    if sc == "targets":
+        input_keys.extend(("amp", "freq", "max_delay"))
+    if sc in FAULT_SCENARIOS:
+        input_keys.append("fault_at")
+    if args.net_load:
+        input_keys.append("net_load")
+    res.inputs = {key.replace("_", "-"): getattr(args, key) for key in input_keys}
     if sc == "commands":
         op.schedule(args.settle, "set", param="kp", value=1.2)
         op.schedule(args.settle + 0.5, "set", param="abs_max_rpm", value=7000)   # safety limit: refused
@@ -576,21 +824,28 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     clear_at = fault_at + 1.0 if fault_at is not None else None
     restart_at = fault_at + 2.0 if fault_at is not None else None
 
-    out_dir = MODULE / "reports" / "generated"
+    out_dir = args.output_dir or MODULE / "reports" / "generated"
     out_dir.mkdir(parents=True, exist_ok=True)
-    log_path = out_dir / time.strftime(f"hil_{sc}_{mode}_%Y-%m-%d_%H-%M-%S.csv")
+    log_path = out_dir / (time.strftime(f"hil_{sc}_{mode}_%Y-%m-%d_%H-%M-%S") + f"_{time.time_ns()}.csv")
     res.log = str(log_path)
 
-    board = udp = h_port = m1_port = None
+    board = udp = h_port = m1_port = game_port = None
     if args.virtual:
         board = VirtualBoard(Path(args.virtual), hold_mm)
     else:
         h_port = open_serial(cfg["height_port"])
         m1_port = open_serial(cfg["m1_port"])
+        if gb:
+            if not cfg.get("game_port"):
+                raise SystemExit("scenario game needs game_port in config/hil_config.json "
+                                 "(USB-UART adapter on GPIO26/27)")
+            game_port = open_serial(cfg["game_port"])
         udp = UdpLink(cfg.get("board_ip", "auto"), cfg.get("board_udp_port", 5005), cfg.get("hil_udp_port", 5010))
         if not args.no_restart:
             restart_board(h_port, udp)
             m1_port.reset_input_buffer()  # bytes on the M1 line while the board was in reset
+            if game_port:
+                game_port.reset_input_buffer()
 
     def board_state() -> str:
         if board:
@@ -600,9 +855,13 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     errs: list[float] = []
     usb_text = b""
     lo, hi = float("inf"), float("-inf")
-    peak = float("-inf")
-    last_out_of_band = None
+    step_direction = 1 if args.step_to >= args.step_from else -1
+    overshoot = None
+    settled_since = None
     off_at = fault_seen_at = None
+    fault_latched = True
+    last_real_before_fault = last_fs_before_fault = None
+    output_decoder = ct.Decoder()
     from_board = b""
     t0 = time.perf_counter()
     now = last = 0.0
@@ -611,7 +870,7 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     with log_path.open("w", newline="", encoding="utf-8") as fh:
         log = csv.writer(fh)
         log.writerow(["t_s", "true_h_mm", "meas_mm", "board_target_mm", "ref_mm", "rpm", "rpm_cmd",
-                      "m1_state", "board_state"])
+                      "m1_state", "board_state", "requested_rpm"])
         while now < args.duration:
             if board:
                 step_ms += 1
@@ -625,8 +884,10 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
             dt, last = now - last, now
 
             if fault_at is not None and now >= fault_at and (clear_at is None or now < clear_at):
-                if sc == "camera_loss":
+                if sc in ("camera_loss", "m2_restart"):
                     rig.camera = "off"
+                elif sc == "repeated_frame":
+                    rig.camera = "repeated"
                 elif sc == "bridged_only":
                     rig.camera = "bridged"
                 elif sc == "fan_state_lost":
@@ -637,18 +898,33 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
                     rig.m1.press_estop()
             if clear_at is not None and now >= clear_at and (rig.camera != "ok" or not rig.fan_state_on
                                                              or rig.m1.fault_latched or rig.m1.estop_pressed):
+                if sc == "m2_restart" and not res.session_restarted:
+                    old_session = rig.m2_session
+                    rig.m2_session = new_session()
+                    while rig.m2_session == old_session:
+                        rig.m2_session = new_session()
+                    rig.frame_no = 0
+                    rig.m2f = M2Filter()
+                    res.session_restarted = True
                 rig.camera, rig.fan_state_on = "ok", True
                 rig.next_fs = now
                 rig.m1.clear()
             if restart_at is not None and now >= restart_at and res.in_fault_until_reset is None:
-                res.in_fault_until_reset = board_state() == "Fault"
+                res.in_fault_until_reset = fault_latched and fault_seen_at is not None and board_state() == "Fault"
                 op.restart(now)
 
+            if fault_at is not None and now >= fault_at and res.pre_fault_running is None:
+                res.fault_injected_s = now
+                res.pre_fault_running = board_state() == "Run"
+                last_real_before_fault = rig.last_real_rx_s
+                last_fs_before_fault = rig.last_fan_state_rx_s
             usb, m1 = rig.step(now, dt, from_board)
             while control is not None and not control.empty():  # live plot keys (manual scenario)
                 act = control.get_nowait()
                 if act[0] == "target":
                     m4.set_level(now, act[1])
+                elif act[0] == "set":
+                    op.schedule(now, "set", param=act[1], value=act[2])
                 elif act[0] in ("stop", "reset", "start"):
                     op.schedule(now, act[0])
                 elif act[0] == "go":
@@ -668,39 +944,79 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
                         rig.m1.press_estop() if on else rig.m1.clear()
                 elif act[0] == "quit":
                     args.duration = now
+            if game_start_due and now >= GAME_START_AT:  # after Stop and mode game: Reset, Start
+                game_start_due = False
+                op.restart(now)
             datagrams = op.step(now) + (m4.step(now) if m4 else []) + load.step(now)
+            game_out = gb.step(now) if gb else b""
             if board:
-                from_board, replies = board.exchange(step_ms, usb, m1, datagrams)
+                from_board, replies = board.exchange(step_ms, usb, m1, datagrams, game_out,
+                                                     gb.game_in_due(now) if gb else False)
+                timing.observe(from_board, now)
+                if gb:
+                    gb.feed(board.game_in_bytes, now, rig.plant.h_mm)
             else:
                 if usb:
                     h_port.write(usb)
                 if m1:
                     m1_port.write(m1)
+                if game_port:
+                    if game_out:
+                        game_port.write(game_out)
+                    gb.feed(game_port.read(4096), now, rig.plant.h_mm)
                 from_board = m1_port.read(4096)
+                timing.observe(
+                    from_board,
+                    time.perf_counter() - t0
+                )
                 usb_text += h_port.read(4096)  # the board's USB serial: boot messages, crash reports
                 replies = udp.exchange(datagrams)
                 time.sleep(0.0005)
             op.receive(now, replies)
+            for frame in output_decoder.feed(from_board):
+                if gb and frame.type == ct.FAN_CMD and gb.hit_sent_at is not None and hit_off_at is None \
+                        and not (ct.unpack(ct.FAN_CMD, frame.payload)[2] & ct.FCMD_ENABLE):
+                    hit_off_at = now  # the hit's Stop seen on the M1 line
+                if frame.type != ct.FAN_CMD or res.pre_fault_running is not True or now >= restart_at:
+                    continue
+                rpm, top, flags = ct.unpack(ct.FAN_CMD, frame.payload)
+                if off_at is None and not (flags & ct.FCMD_ENABLE):
+                    off_at = now
+                    res.output_disabled_s = now
+                    res.disabled_command_zero = rpm == 0 and top == 0
+                    res.unexpected_reenable = False
+                elif off_at is not None:
+                    if flags & ct.FCMD_ENABLE:
+                        res.unexpected_reenable = True
+                    elif rpm != 0 or top != 0:
+                        res.disabled_command_zero = False
 
             ref = m4.target(now) if m4 else args.target
+            if gb and now >= GAME_MODE_AT:
+                ref = game_level_mm(gb.level(now))
             h = rig.plant.h_mm
+            if gb and (board and step_ms % 10 == 0 or not board and now - last_sample >= 0.010):
+                game_samples.append((now, h))
 
             if fault_at is not None and now >= fault_at:
-                if off_at is None and not rig.m1.board_enable:  # the board commanded the blower off
-                    off_at = now
-                if fault_seen_at is None and board_state() == "Fault":
+                state = board_state()
+                if fault_seen_at is not None and now < restart_at and state != "Fault":
+                    fault_latched = False
+                if res.pre_fault_running is True and fault_seen_at is None and now < restart_at and state == "Fault":
                     fault_seen_at = now
-                if res.fault_cause is None and op.status and op.status.get("state") == "fault" and \
+                if fault_seen_at is not None and res.fault_cause is None and op.status and op.status.get("state") == "fault" and \
                         op.status_log and op.status_log[-1][0] >= fault_at:
                     res.fault_cause = op.status.get("fault")
             elif step_at is not None and now >= step_at:
-                peak = max(peak, h)
+                overshoot = max(overshoot or 0.0, step_direction * (h - args.step_to))
                 if abs(h - ref) > SETTLED_BAND_MM:
-                    last_out_of_band = now
+                    settled_since = None
+                elif settled_since is None:
+                    settled_since = now
                 if now >= step_at + 4.0:
                     errs.append(abs(h - ref))
                     lo, hi = min(lo, h), max(hi, h)
-            elif step_at is None and fault_at is None and sc != "manual" and now >= args.settle:
+            elif step_at is None and fault_at is None and sc not in ("manual", "game") and now >= args.settle:
                 errs.append(abs(h - ref))
                 lo, hi = min(lo, h), max(hi, h)
 
@@ -715,11 +1031,13 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
                           "last_ack": op.acks[-1] if op.acks else None}
                 log.writerow([f"{now:.3f}", f"{h:.1f}", "" if rig.last_meas is None else f"{rig.last_meas:.1f}",
                               "" if bt is None else bt, f"{ref:.1f}", f"{rig.plant.rpm:.0f}",
-                              f"{rig.m1.rpm_cmd:.0f}", rig.m1.state, sample["state"]])
+                              f"{rig.m1.rpm_cmd:.0f}", rig.m1.state, sample["state"],
+                              "" if rig.m1.requested_rpm is None else rig.m1.requested_rpm])
                 if on_sample:
                     on_sample(sample)
 
     res.final_state = board_state()
+    res.simulated_elapsed_s = now
     if usb_text:
         # The firmware writes nothing on its USB serial; anything there is from the ESP32 ROM
         # or a crash: "rst:" = it restarted, "Guru Meditation" / "Backtrace" = a crash report.
@@ -733,16 +1051,26 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     if board:
         board.close()
     if errs:
-        res.mean_err_mm = round(sum(errs) / len(errs), 2)
-        res.p2p_mm = round(hi - lo, 2)
-    if step_at is not None and peak > float("-inf"):
-        res.overshoot_mm = round(max(0.0, peak - args.step_to), 1)
-        res.settle_s = round((last_out_of_band or step_at) - step_at, 2)
+        res.mean_err_mm = sum(errs) / len(errs)
+        res.p2p_mm = hi - lo
+    if overshoot is not None:
+        res.overshoot_mm = overshoot
+        if settled_since is not None and res.final_state == "Run":
+            res.settle_s = settled_since - step_at
     if fault_at is not None:
         if off_at is not None:
-            res.off_after_loss_ms = round((off_at - fault_at) * 1000.0, 1)
+            elapsed_ms = (off_at - fault_at) * 1000.0
+            res.off_after_loss_ms = round(elapsed_ms, 1) if board else elapsed_ms
+            if last_real_before_fault is not None:
+                res.last_real_to_disable_ms = round((off_at - last_real_before_fault) * 1000.0, 3)
+            if last_fs_before_fault is not None:
+                res.last_fan_state_to_disable_ms = round((off_at - last_fs_before_fault) * 1000.0, 3)
         if fault_seen_at is not None:
             res.fault_after_ms = round((fault_seen_at - fault_at) * 1000.0, 1)
+            if last_real_before_fault is not None:
+                res.last_real_to_fault_ms = round((fault_seen_at - last_real_before_fault) * 1000.0, 3)
+            if last_fs_before_fault is not None:
+                res.last_fan_state_to_fault_ms = round((fault_seen_at - last_fs_before_fault) * 1000.0, 3)
         if len(op.starts) >= 2:
             res.restarted_at_s = round(op.starts[1], 3)
     res.m1_state, res.fan_cmds, res.crc_errors = rig.m1.state, rig.m1.cmds, rig.dec.crc_errors
@@ -776,14 +1104,34 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
             if t_board >= args.settle and st.get("target_mm") is not None:
                 errs_t.append(abs(st["target_mm"] - m4.target(t_board)))
         if errs_t:
-            res.target_err_mean_mm = round(sum(errs_t) / len(errs_t), 2)
-            res.target_err_max_mm = round(max(errs_t), 2)
+            res.target_err_mean_mm = sum(errs_t) / len(errs_t)
+            res.target_err_max_mm = max(errs_t)
+
+    if gb:
+        res.game = game_summary(gb, op.status_log, game_samples, hit_off_at, hold_mm)
+        res.game["checks"] = [{"check": name, "pass": ok} for name, ok in game_checks(res.game)]
+        res.game["pass"] = all(c["pass"] for c in res.game["checks"])
+    if game_port:
+        game_port.close()
+
+    res.fan_timing = timing.summary()
+
+    timing_path = log_path.with_name(
+        log_path.stem + "_fan_timing.csv"
+    )
+
+    timing.save(timing_path)
+
+    res.fan_timing_log = str(timing_path)
+    res.execution_seconds = time.perf_counter() - started
+
     return res
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--config", type=Path, default=CONFIG)
+    ap.add_argument("--output-dir", type=Path, help="directory for HIL CSV traces")
     ap.add_argument("--scenario", choices=SCENARIOS, default="hold")
     ap.add_argument("--virtual", type=Path, help="path to the vboard program; omit for a real board")
     ap.add_argument("--duration", type=float, default=30.0)
@@ -803,6 +1151,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--realtime", action="store_true", help="virtual board: run at wall-clock speed")
     ap.add_argument("--no-restart", action="store_true", help="real board: do not restart it before the run")
+    ap.add_argument("--manual-start", action="store_true", help="manual scenario: wait for operator Reset and Start")
     ap.add_argument("--net-load", type=float, default=0.0,
                     help="extra UDP datagrams per second to the board (~900 bytes each), Wi-Fi traffic for R3.3")
     ap.add_argument("--plot", action="store_true", help="live plot (implies --realtime); needs matplotlib")

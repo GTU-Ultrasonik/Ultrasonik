@@ -117,19 +117,26 @@ typedef struct {
     uint8_t payload[CT_MAX_PAYLOAD];
 } ct_frame_t;
 
-/* Byte-wise streaming decoder; resynchronises on the start bytes. */
+/* Byte-wise streaming decoder (shared contract 1.0.0, section 2): searches A5 5A, waits
+ * for the whole frame and drops a frame with a wrong CRC; the search then restarts ONE
+ * byte after that frame's start, so a corrupted length byte cannot swallow the good
+ * frames that follow. Same behaviour as the contract's reference decoder.
+ *
+ *   ct_decoder_feed(d, byte, &f)  add one byte; true when a frame is ready in f
+ *   ct_decoder_poll(d, &f)        call again (no byte) while it returns true, to drain
+ *                                 frames already buffered (only after a CRC error) */
+#define CT_DEC_BUF (2u * CT_MAX_FRAME)
 typedef struct {
-    uint8_t buf[CT_HEADER_LEN + CT_MAX_PAYLOAD + 2u];
-    uint16_t pos;
-    uint16_t need;
-    uint8_t state;
+    uint8_t buf[CT_DEC_BUF];
+    uint16_t n;
     uint32_t crc_errors;
     uint32_t frames_ok;
+    uint32_t overflows;
 } ct_decoder_t;
 
 void ct_decoder_init(ct_decoder_t *d);
-/* Feeds one byte; returns true and fills *out when a frame with a correct CRC completes. */
 bool ct_decoder_feed(ct_decoder_t *d, uint8_t byte, ct_frame_t *out);
+bool ct_decoder_poll(ct_decoder_t *d, ct_frame_t *out);
 
 /* ---- sequence / session tracking (per sender, per receiver) ---- */
 typedef struct {
@@ -148,6 +155,7 @@ bool ct_unpack_height(const uint8_t *p, uint8_t len, ct_height_t *m);
 uint8_t ct_pack_fan_cmd(uint8_t *p, const ct_fan_cmd_t *m);
 bool ct_unpack_fan_cmd(const uint8_t *p, uint8_t len, ct_fan_cmd_t *m);
 uint8_t ct_pack_fan_config(uint8_t *p, const ct_fan_config_t *m);
+bool ct_unpack_fan_config(const uint8_t *p, uint8_t len, ct_fan_config_t *m);
 uint8_t ct_pack_fan_state(uint8_t *p, const ct_fan_state_t *m);
 bool ct_unpack_fan_state(const uint8_t *p, uint8_t len, ct_fan_state_t *m);
 uint8_t ct_pack_game_in(uint8_t *p, const ct_game_in_t *m);

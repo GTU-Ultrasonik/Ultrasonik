@@ -139,3 +139,51 @@ m3_game_result_t m3_command_game_out(m3_ctrl_t *c, uint32_t session, uint32_t se
     if (m->hit && flying(c)) m3_ctrl_event(c, EV_GAME_HIT, now);
     return GAME_APPLIED;
 }
+
+void m3_build_game_in(
+    const m3_ctrl_t *c,
+    uint32_t now_ms,
+    ct_game_in_t *out
+)
+{
+    bool valid =
+        c->game_height_valid &&
+        !m3_hgate_timed_out(&c->hgate, now_ms);
+
+    out->ball_mm = valid
+        ? (int16_t)c->h_used_mm
+        : INT16_MIN;
+
+    out->range_lo_mm =
+        (int16_t)c->cfg.range_lo_mm;
+
+    out->range_hi_mm =
+        (int16_t)c->cfg.range_hi_mm;
+
+    out->game_enabled =
+        c->game_mode && flying(c);
+
+    out->obstacle_speed =
+        c->obstacle_speed;
+}
+
+
+bool m3_decode_game_out(
+    const ct_frame_t *frame,
+    ct_game_out_t *out
+)
+{
+    if (frame->type != CT_GAME_OUT)
+        return false;
+
+    if (!ct_unpack_game_out(
+            frame->payload,
+            frame->len,
+            out))
+        return false;
+
+    if (out->hit > 1)
+        return false;
+
+    return true;
+}
