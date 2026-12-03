@@ -13,9 +13,9 @@ body {
 body {
   display: flex;
   flex-direction: column;
-  background: #0b0d10;
+  background: #141c2b;
   color: #e8ecf1;
-  font: 14px/1.4 system-ui, 'Segoe UI', sans-serif;
+  font: 15px/1.4 system-ui, 'Segoe UI', sans-serif;
 }
 
 .bar {
@@ -24,13 +24,13 @@ body {
   align-items: center;
   gap: 8px 16px;
   padding: 8px 14px;
-  background: #171b21;
-  border-bottom: 1px solid #262d36;
+  background: #1b2536;
+  border-bottom: 1px solid #2e3b4e;
 }
 
 .bar h1 {
   margin: 0;
-  font-size: 15px;
+  font-size: 18px;
   font-weight: 700;
 }
 

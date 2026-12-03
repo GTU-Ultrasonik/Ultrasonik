@@ -135,3 +135,18 @@ It still sends nothing (R4.12).
   no message. Every other "cannot send" rule is unchanged. New unit tests for reading and
   listing commands, and a browser test with a small session of two commands (one applied,
   one refused).
+
+# Changes: a brighter twin and a close-up view (December 2026)
+
+*Why:* on a projector the rig looked small and dark: the tube is 1 m tall and 4 cm wide, so
+in the whole-rig view the ball is a few pixels. Only colours, text sizes and the camera
+change; every size of the rig is still the dimension sheet's (R4.10).
+
+- **Close-up** (`twin/src/twin.ts`, `setCloseUp`): the camera moves near the tube and follows
+  the ball up and down (the target when there is no ball). The stand-alone page opens in the
+  close-up; the new button in the bar switches to the whole rig and back, and `?view=rig`
+  opens the whole rig. `setCloseUp` only moves the camera; `readonly.test.ts` lists it among
+  the twin's methods.
+- **Colours** (`scene.ts`, `twin.ts`, `page.css`): navy background instead of near-black,
+  brighter light, a more visible tube, a glowing ball and ghost ball, a thicker target ring.
+- **Text** (`hud.ts`, `page.css`): larger values, chips, commands list and note.

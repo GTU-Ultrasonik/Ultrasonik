@@ -45,6 +45,8 @@ export interface TwinHandle {
   view(): RigView | null;
   stats(): TwinStats | null;
   resetStats(): void;
+  /** Close-up view that follows the ball (true) or the whole rig (false). Only the camera. */
+  setCloseUp(on: boolean): void;
   /** Removes the twin from the page. */
   dispose(): void;
 }
@@ -119,6 +121,9 @@ export function mountTwin(container: HTMLElement, options: TwinOptions = {}): Tw
     },
     resetStats(): void {
       alive()?.resetStats();
+    },
+    setCloseUp(on: boolean): void {
+      alive()?.setCloseUp(on);
     },
     dispose(): void {
       twin?.dispose();

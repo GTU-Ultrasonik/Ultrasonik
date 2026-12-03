@@ -44,6 +44,7 @@ const time = element<HTMLOutputElement>('time');
 const speed = element<HTMLSelectElement>('speed');
 const fileInput = element<HTMLInputElement>('session-file');
 const scenarioButton = element<HTMLButtonElement>('scenario');
+const viewButton = element<HTMLButtonElement>('view');
 
 const SCENARIO_SESSION = 'scenario_session.jsonl';
 
@@ -56,6 +57,19 @@ const twin = mountTwin(panel, {
   onError: (error) => say(`The 3D view stopped: ${error.message}`, true),
 });
 window.twin = twin;
+
+// The page opens in the close-up (the tube is tall and thin; the whole rig makes the ball
+// small); ?view=rig opens the whole rig. The button names the view it switches to.
+let closeUp = query.get('view') !== 'rig';
+function showView(): void {
+  twin.setCloseUp(closeUp);
+  viewButton.textContent = closeUp ? 'Whole rig' : 'Close-up';
+}
+showView();
+viewButton.addEventListener('click', () => {
+  closeUp = !closeUp;
+  showView();
+});
 
 function say(text: string, bad = false): void {
   note.textContent = text;

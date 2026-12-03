@@ -90,9 +90,9 @@ export class RigScene {
 
     // --- Tube with its calibration marks ---------------------------------------------------
     const glass = new MeshStandardMaterial({
-      color: 0xbfe3ff,
+      color: 0xd6efff,
       transparent: true,
-      opacity: 0.13,
+      opacity: 0.2,
       roughness: 0.15,
       side: DoubleSide,
       depthWrite: false,
@@ -219,7 +219,12 @@ export class RigScene {
     // --- Real ball, ghost ball and target marker -------------------------------------------------
     const sphere = new SphereGeometry(ballRadius, 32, 16);
     this.ball = add(
-      new Mesh(sphere, new MeshStandardMaterial({ color: 0xff8a1f, roughness: 0.55 })),
+      new Mesh(sphere, new MeshStandardMaterial({
+          color: 0xff8a1f,
+          emissive: 0xff5a00,
+          emissiveIntensity: 0.45,
+          roughness: 0.5,
+        })),
       'ball',
     );
     this.ball.renderOrder = 1;
@@ -228,9 +233,11 @@ export class RigScene {
       new Mesh(
         sphere,
         new MeshStandardMaterial({
-          color: 0x5cc8ff,
+          color: 0x4fb3ff,
+          emissive: 0x1f6fd1,
+          emissiveIntensity: 0.5,
           transparent: true,
-          opacity: 0.38,
+          opacity: 0.45,
           roughness: 0.4,
           depthWrite: false,
         }),
@@ -241,7 +248,7 @@ export class RigScene {
     this.ghost.visible = false;
     this.target = add(
       new Mesh(
-        new TorusGeometry(outerRadius + 5, 1.1, 8, 48),
+        new TorusGeometry(outerRadius + 5, 2.2, 8, 48),
         new MeshBasicMaterial({ color: 0xffffff }),
       ),
       'target',

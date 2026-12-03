@@ -103,6 +103,9 @@ export class Twin {
   private readonly rendererName: string;
   private readonly frameTimes = new Float32Array(MAX_FRAME_SAMPLES);
   private frameCount = 0;
+  /** Close-up: the camera is near the tube and follows the ball up and down. */
+  private closeUp = false;
+  private followHeight: number;
   private maxDrawCalls = 0;
   private stopped = false;
 
@@ -127,10 +130,10 @@ export class Twin {
     container.replaceChildren(this.renderer.domElement);
     this.hud = new Hud(container);
 
-    this.scene.background = new Color(0x101317);
+    this.scene.background = new Color(0x141c2b);
     this.scene.add(this.rig.root);
-    this.scene.add(new AmbientLight(0xffffff, 1.1));
-    const sun = new DirectionalLight(0xffffff, 2.2);
+    this.scene.add(new AmbientLight(0xffffff, 1.4));
+    const sun = new DirectionalLight(0xffffff, 2.6);
     sun.position.set(600, 1600, 1200);
     this.scene.add(sun);
 
@@ -140,9 +143,10 @@ export class Twin {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.set(40, this.rig.focusHeight, 0);
     this.controls.enablePan = false;
-    this.controls.minDistance = extent * 0.4;
+    this.controls.minDistance = extent * 0.15;
     this.controls.maxDistance = extent * 4;
     this.controls.update();
+    this.followHeight = this.rig.focusHeight;
 
     this.resize();
     if (typeof ResizeObserver !== 'undefined') {
@@ -150,6 +154,44 @@ export class Twin {
       this.resizeObserver.observe(container);
     }
     this.animation = requestAnimationFrame(this.frame);
+  }
+
+  /**
+   * Close-up view: the camera moves near the tube and follows the ball (or the target when
+   * there is no ball). Off: the whole rig, as when the twin opens. Only the camera changes.
+   */
+  setCloseUp(on: boolean): void {
+    if (on === this.closeUp) {
+      return;
+    }
+    this.closeUp = on;
+    const extent = this.rig.extent;
+    if (on) {
+      this.followHeight = this.view.ballMm ?? this.view.targetMm ?? this.rig.focusHeight;
+      this.controls.target.set(0, this.followHeight, 0);
+      this.camera.position.set(extent * 0.2, this.followHeight + extent * 0.06, extent * 0.62);
+    } else {
+      this.followHeight = this.rig.focusHeight;
+      this.controls.target.set(40, this.rig.focusHeight, 0);
+      this.camera.position.set(extent * 0.55, this.rig.focusHeight + extent * 0.1, extent * 1.86);
+    }
+    this.controls.update();
+  }
+
+  get closeUpOn(): boolean {
+    return this.closeUp;
+  }
+
+  /** Moves the close-up camera smoothly towards the height of the ball. */
+  private follow(elapsedS: number): void {
+    const wanted = this.view.ballMm ?? this.view.targetMm;
+    if (wanted === null) {
+      return;
+    }
+    const step = (wanted - this.followHeight) * Math.min(1, elapsedS * 4);
+    this.followHeight += step;
+    this.controls.target.y += step;
+    this.camera.position.y += step;
   }
 
   /** True after an error has stopped the twin. */
@@ -284,6 +326,9 @@ export class Twin {
       this.view = this.store.viewAt(shownTime, this.source);
       // A long pause (a hidden tab) must not spin the impellers through the missed time.
       this.rig.apply(this.view, Math.min(elapsedMs, 100) / 1000);
+      if (this.closeUp) {
+        this.follow(Math.min(elapsedMs, 100) / 1000);
+      }
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
       this.maxDrawCalls = Math.max(this.maxDrawCalls, this.renderer.info.render.calls);

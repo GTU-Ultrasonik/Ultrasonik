@@ -168,6 +168,7 @@ describe('R4.12: the twin cannot send a command', () => {
         'resetStats',
         'running',
         'seek',
+        'setCloseUp',
         'setLink',
         'setSource',
         'setSpeed',
