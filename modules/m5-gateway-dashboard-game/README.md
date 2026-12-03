@@ -21,6 +21,7 @@ has not run on the board yet) and on the rig (IT-07, issue #38).
 | `src/game/firmware/`, `src/game/platformio.ini` | Game board firmware (ESP32): pins in `game_config.h`, everything else in the core |
 | `standins/mock_modules.py` | Mock M2, M3, M4 generated from the contract: send data, answer every command |
 | `standins/dev_stack.py` | Gateway + mock modules in one process: the demo without the rig |
+| `standins/watch.py` | Live terminal view of the gateway: commands, acks, markers, status every second |
 | `standins/control_board_script.py` | Plays M3 for the game board (virtual board or a real one on a serial port) |
 | `standins/vgame/` | Virtual game board: the real game logic over contract frames on stdin/stdout |
 | `standins/record_demo_session.py` | Records `fixtures/session_demo.jsonl` (known changes at known times) |
@@ -62,6 +63,12 @@ Replay a session (no command can reach a module in replay mode):
 ```
 python src/gateway/server.py --replay logs/session_2026-12-04_14-30-05.jsonl
 python standins/dev_stack.py --replay fixtures/session_demo.jsonl --loop
+```
+
+A readable live view in a second terminal (commands, acks, markers, and a status line every second):
+
+```
+python standins/watch.py
 ```
 
 Dashboard-to-ball trace (IT-07) for a parameter change in a log:
