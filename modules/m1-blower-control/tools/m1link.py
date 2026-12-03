@@ -183,7 +183,7 @@ class SerialBoard:
         sim = getattr(self, "pending_sim", b"")
         self.pending_sim = b""
         if data or sim:
-            self.ser.write(data + sim)
+            self.ser.write(sim + data)
         self.next += ms / 1000.0
         while time.monotonic() < self.next:
             time.sleep(0.0005)
@@ -218,10 +218,11 @@ class M3Player:
         self.t = 0.0
 
     def _next(self) -> int:
+        if isinstance(self.link, SerialBoard):
+            self.seq = max(self.seq, self.link.seq)     # set_sim may have used a number
         self.seq += 1
         if isinstance(self.link, SerialBoard):
-            self.link.seq = max(self.link.seq, self.seq)
-            self.seq = self.link.seq
+            self.link.seq = self.seq
         return self.seq
 
     def frame_cmd(self, rpm: int, top: int = 0, flags: int = FCMD_ENABLE) -> bytes:
