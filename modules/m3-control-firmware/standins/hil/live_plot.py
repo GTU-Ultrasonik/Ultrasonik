@@ -117,12 +117,13 @@ def _panel(fig, control: queue.Queue, level0: float):
         b.on_clicked(lambda _e: control.put(action))
         w[label] = b
 
-    fig.text(0.735, 0.885, "Operator (stands in for M5)", fontsize=10, weight="bold")
+    w["operator_heading"] = fig.text(0.735, 0.885, "Operator (stands in for M5)", fontsize=10, weight="bold")
     button(0.735, 0.815, "Reset", ("reset",), "#f6e3b4")
     button(0.822, 0.815, "Start", ("start",), "#cdeccd")
     button(0.909, 0.815, "Stop", ("stop",), "#f4cccc")
 
-    fig.text(0.735, 0.765, "Hold level (stands in for M4: target_points)", fontsize=10, weight="bold")
+    w["target_heading"] = fig.text(0.735, 0.765, "Hold level (stands in for M4: target_points)",
+                                  fontsize=10, weight="bold")
     ax_s = fig.add_axes((0.755, 0.715, 0.20, 0.03))
     sl = Slider(ax_s, "", MANUAL_MIN_MM, MANUAL_MAX_MM, valinit=level0, valstep=10.0, valfmt="%.0f mm")
     last = [level0]
@@ -182,7 +183,7 @@ def _status_text(s: dict | None, virtual: bool = False) -> str:
     return "\n".join(lines)
 
 
-def run_with_plot(run, args):
+def run_with_plot(run, args, *, panel_factory=None):
     """Runs the simulator in a thread and plots its samples live; returns its Result.
 
     Scenario "manual": control panel (see the module docstring). Closing the window ends the run."""
@@ -205,10 +206,10 @@ def run_with_plot(run, args):
     title = f"M3 control board · HIL · {where}" if manual else f"M3 HIL · scenario {args.scenario} · {where}"
     fig, ax_h, ax_n, lines, state_text = _setup(title, panel=manual)
     drawn: list = []
-    widgets = _panel(fig, control, args.target) if manual else {}
+    widgets = (panel_factory or _panel)(fig, control, args.target) if manual else {}
 
     def on_key(event):
-        if event.key in ("up", "down"):
+        if event.key in ("up", "down") and widgets["slider"].active:
             sl = widgets["slider"]
             step = MANUAL_STEP_MM if event.key == "up" else -MANUAL_STEP_MM
             sl.set_val(min(MANUAL_MAX_MM, max(MANUAL_MIN_MM, sl.val + step)))

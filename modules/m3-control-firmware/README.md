@@ -127,10 +127,11 @@ From the module directory, with dependencies installed and GCC/Tk available:
 
 ```sh
 python -m unittest discover -s verification_ui -p "test_*.py"
-python verification_ui/app.py
+python verification_ui/app.py             # live panel launcher
+python verification_ui/app.py --advanced  # full Verification Center
 ```
 
-The **Test Laboratory** exposes presets, editable simulation inputs and fixed verification suites. Results open in **Evidence and Graphs** with their exact artifacts. **Live Control** launches the HIL operator and sends parameter commands through the M5 stand-in. Select **Virtual board** for a hardware-free demo. See [verification_ui/README.md](verification_ui/README.md). Historical snapshots can lack their original CSV traces. The extended suites run in CI. Physical HIL runs separately.
+Select **Sanal kart** for a hardware-free demo. In the full Verification Center, the **Test Laboratory** exposes presets, editable simulation inputs and fixed verification suites. Results open in **Evidence and Graphs** with their exact artifacts. **Live Control** launches the same HIL operator and sends parameter commands through the M5 stand-in. See [verification_ui/README.md](verification_ui/README.md). Historical snapshots can lack their original CSV traces. The extended suites run in CI. Physical HIL runs separately.
 
 ## Requirement traceability
 See [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md) for acceptance criteria, the latest reported Windows evidence and the distinction between software coverage and full documented HIL acceptance. The table below is a coverage summary, not a declaration that every requirement is fully verified.
