@@ -236,3 +236,23 @@ test("R5.7 gateway restart: banner, then live again within 3 s", async ({ page }
   record("R5.7", "browser live again within 3 s", "< 3 s", `${dt.toFixed(2)} s after the gateway was back`, dt < 3);
   expect(dt).toBeLessThan(3);
 });
+
+// ------------------------------------------------------------------ info boxes
+test("info box: every parameter explains itself; Reset says why it is disabled", async ({ page }) => {
+  await open(page, LIVE);
+  const names = await page.locator("#groups input[type=range]").evaluateAll((els) => els.map((e) => (e as HTMLInputElement).name));
+  for (const name of names) {
+    await page.locator(".param", { has: page.locator(`#param-${name}`) }).hover();
+    const tip = page.locator("#tip");
+    await expect(tip).toBeVisible();
+    await expect(tip).toContainText("Higher:");
+    await expect(tip).toContainText("Lower:");
+    await expect(tip).toContainText("default");
+    await page.mouse.move(1, 1);
+    await expect(tip).toBeHidden();
+  }
+  await expect(page.locator("#b-reset")).toBeDisabled(); // watcher: no control
+  await page.hover(".tipwrap:has(#b-reset)");
+  await expect(page.locator("#tip")).toContainText("Enabled only in FAULT");
+  record("R5.8", "info boxes", "every parameter: what, higher, lower", `${names.length} parameters; Reset explains its state`, true);
+});

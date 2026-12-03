@@ -4,6 +4,7 @@ import "./style.css";
 import { chartsToPng, createCharts } from "./charts";
 import { Connection, defaultUrl, type ConnState } from "./connection";
 import { Series } from "./series";
+import { attachTip, type Help } from "./tooltip";
 import type { CmdState, Hello, Parameter, RigMsg, ServerFrame } from "./types";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -65,6 +66,78 @@ function setBadge(ui: ParamUi, kind: string, text?: string): void {
   ui.input.dataset.state = kind;
 }
 
+// ------------------------------------------------------------------ info boxes
+const MODE_HELP: Record<string, string> = {
+  hold: "The ball is held at Centre (M4 sends a smooth step to it).",
+  sine: "The ball follows a sine wave around Centre: Upper and Lower amplitude, Frequency.",
+  asym: "Asymmetric wave: fast rise, slow fall. Rise-to-fall ratio sets the shape.",
+  game: "Obstacle game: the game board's buttons set the target level. Only from IDLE, not while the ball flies.",
+};
+
+function paramHelp(p: Parameter): Help {
+  const unit = p.display?.unit ?? p.unit;
+  const s = p.display?.scale ?? 1;
+  const r = `Range ${+(p.min * s).toFixed(3)}–${+(p.max * s).toFixed(3)}${unit ? " " + unit : ""}, ` +
+    `default ${+(p.default * s).toFixed(3)}. Owner: ${p.owner.toUpperCase()}; sent when the slider is released.`;
+  const h = p.help ?? { what: p.label };
+  return { what: `${h.what} ${r}`, up: h.up, down: h.down };
+}
+
+const RESET_CAUSES: Record<string, string> = {
+  power_up: "the control board has just started",
+  no_height: "no new ball height for 200 ms (camera)",
+  fan_state_lost: "no message from the blower controller (M1) for 100 ms",
+  m1_fault: "the blower controller reported a fault",
+  estop: "the emergency stop was pressed",
+  launch_failed: "the ball did not lift within 1.5 s",
+};
+
+function buttonHelp(id: string): Help {
+  const st = state.status;
+  const s = (st?.state as string) ?? "unknown";
+  const ctrl = isController() ? "" : " You do not hold control now.";
+  switch (id) {
+    case "b-control":
+      return { what: "Only one browser controls the rig; the others watch. Take control to change anything; Release lets another browser take it. Disabled while another browser holds control, and in replay." };
+    case "b-start":
+      return { what: `Lifts the ball: the control board goes Launch, then Run. Enabled only in IDLE, with control. Now: ${s.toUpperCase()}.${ctrl}` };
+    case "b-stop":
+      return { what: `Stops the blowers: the ball drops onto the bottom grille and the control board returns to IDLE. Enabled in LAUNCH or RUN. Now: ${s.toUpperCase()}.${ctrl}` };
+    case "b-reset": {
+      const cause = st?.fault && st.fault !== "none" ? RESET_CAUSES[st.fault as string] ?? String(st.fault) : null;
+      const now = s === "fault" ? `Now: FAULT because ${cause ?? "of a safety stop"}. Clear the cause, then press Reset.`
+        : `Now: ${s.toUpperCase()}, so Reset is not needed.`;
+      return { what: `Leaves FAULT after a safety stop. Enabled only in FAULT, with control. The blower controller is re-armed; then press Start to fly again. It does not change any parameter. ${now}${ctrl}` };
+    }
+    case "b-recal":
+      return { what: "The vision program (M2) finds the tube's calibration marks again, e.g. after the camera was moved. Until then its heights are invalid." };
+    case "b-csv":
+      return { what: "Saves the graphs' data in the visible window as a CSV file (one row per sample; markers at the end)." };
+    case "b-png":
+      return { what: "Saves the three graphs as one PNG image, with the time and the error figures." };
+    case "window":
+      return { what: "Time span shown in the graphs. Mean error and oscillation are computed over this window." };
+    case "stats":
+      return { what: "Mean error: average distance between target and filtered height in the window. Oscillation: half the peak-to-peak of that error (± value)." };
+    default:
+      return { what: id };
+  }
+}
+
+const BUTTON_TITLES: Record<string, string> = {
+  "b-control": "Take / release control", "b-start": "Start", "b-stop": "Stop", "b-reset": "Reset",
+  "b-recal": "Recalibrate camera", "b-csv": "Export CSV", "b-png": "Export PNG", window: "Window", stats: "Error figures",
+};
+for (const [id, title] of Object.entries(BUTTON_TITLES)) {
+  const el = $(id);
+  // a disabled button gets no pointer events, so the info box hangs on a wrapper around it
+  const wrap = document.createElement("span");
+  wrap.className = "tipwrap";
+  el.replaceWith(wrap);
+  wrap.appendChild(el);
+  attachTip(wrap, title, () => buttonHelp(id));
+}
+
 // ------------------------------------------------------------------ building UI
 function buildParams(h: Hello): void {
   const groups: Record<string, string> = { m4: "Trajectory (M4)", m3: "Control (M3)", m2: "Vision (M2)" };
@@ -80,7 +153,7 @@ function buildParams(h: Hello): void {
       const div = document.createElement("div");
       div.className = "param";
       const id = `param-${p.name}`;
-      div.innerHTML = `<div class="row"><label for="${id}">${p.label}<span class="badge hidden"></span></label>
+      div.innerHTML = `<div class="row"><label for="${id}">${p.label}<span class="info" aria-hidden="true">i</span><span class="badge hidden"></span></label>
         <span class="val"></span></div>
         <input type="range" id="${id}" name="${p.name}" min="${p.min}" max="${p.max}" step="${p.step}">`;
       const input = div.querySelector("input")!;
@@ -92,6 +165,7 @@ function buildParams(h: Hello): void {
       // sent on release only; shown as pending until its ack
       input.addEventListener("change", () => sendSet(ui, Number(input.value)));
       params.set(p.name, ui);
+      attachTip(div, p.label, () => paramHelp(p));
       sec.appendChild(div);
     }
     root.appendChild(sec);
@@ -105,6 +179,7 @@ function buildParams(h: Hello): void {
     b.type = "button";
     b.textContent = m;
     b.dataset.mode = m;
+    attachTip(b, `Mode: ${m}`, { what: MODE_HELP[m] ?? m });
     b.addEventListener("click", () => send("mode", { mode: m }));
     modes.appendChild(b);
     modeButtons[m] = b;

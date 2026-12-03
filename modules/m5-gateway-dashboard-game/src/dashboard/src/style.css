@@ -90,3 +90,16 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: v
 .u-legend { font-size: 12px; }
 .twin-root { min-height: 120px; border: 1px dashed var(--line); border-radius: 6px; display: grid; place-items: center; color: var(--muted); padding: 12px; text-align: center; }
 code { font-size: 12px; }
+
+.info { display: inline-grid; place-items: center; width: 14px; height: 14px; margin-left: 5px; border-radius: 50%;
+  border: 1px solid var(--muted); color: var(--muted); font-size: 10px; font-style: italic; font-weight: 700;
+  vertical-align: 1px; cursor: help; }
+.param { cursor: default; }
+.tipwrap { display: inline-flex; }
+.tipwrap button:disabled, .param input:disabled { pointer-events: none; }
+.tip { position: absolute; z-index: 10; max-width: 320px; padding: 10px 12px; border-radius: 8px;
+  background: var(--panel); color: var(--fg); border: 1px solid var(--line);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .18); font-size: 12.5px; line-height: 1.45; pointer-events: none; }
+.tip p { margin: 6px 0 0; }
+.tip-title { font-weight: 700; }
+.tip-k { font-weight: 600; }

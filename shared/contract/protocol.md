@@ -158,6 +158,9 @@ module checks the range again and answers with an `ack`.
 | `threshold` | M2 | 0–255 | grey level |
 | `filter_strength` | M2 | 0–1 | — |
 
+Each parameter in `schemas/contract.json` also carries `help` (`what`, `up`, `down`):
+what it is and what raising or lowering it does. The dashboard shows it in an info box.
+
 Read-only safety values (visible, never writable by any message):
 `height_timeout_ms` 200, `fan_state_timeout_ms` 100, `abs_max_rpm` 6000,
 `max_power_pm` 900, `launch_push_ms` 1500.

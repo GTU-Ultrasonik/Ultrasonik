@@ -117,6 +117,8 @@ def test_parameter_table_and_checks():
         assert p["min"] <= p["default"] <= p["max"]
         assert spec.check_parameter(p["name"], p["default"]) == "ok"
         assert spec.check_parameter(p["name"], p["max"] + 1) == "out_of_range"
+        # the dashboard's info box: what it is, what raising and lowering it does
+        assert all(isinstance(p["help"].get(k), str) and p["help"][k] for k in ("what", "up", "down")), p["name"]
     assert spec.check_parameter("abs_max_rpm", 1) == "read_only"
     assert spec.check_parameter("nope", 1) == "unknown_param"
     assert spec.check_parameter("kp", "1") == "not_a_number"

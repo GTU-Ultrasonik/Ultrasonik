@@ -10,6 +10,7 @@ export interface Parameter {
   unit: string;
   label: string;
   display?: { unit: string; scale: number };
+  help?: { what: string; up?: string; down?: string };
 }
 
 export interface RigMsg {
