@@ -45,6 +45,9 @@ RUNS = [
      [("off_after_loss_ms", "<=", 100), ("in_fault_until_reset", "==", True)]),
     ("fan_state_lost", ["--scenario", "fan_state_lost", "--duration", "16", "--fault-at", "10"],
      [("off_after_loss_ms", "<=", 100), ("in_fault_until_reset", "==", True)]),
+    # A script plays the game board on the second USB-UART adapter (game_port, GPIO26/27);
+    # the checks are hil_sim.game_checks. Ends in Idle: the hit stops the blowers.
+    ("game", ["--scenario", "game"], []),
 ]
 
 
@@ -73,7 +76,10 @@ def main() -> int:
     ap.add_argument("--r33", type=float, default=0, help="also run R3.3 for this many seconds (600 = 10 min)")
     ap.add_argument("--net-load", type=float, default=100, help="R3.3 extra UDP datagrams/s to the board")
     ap.add_argument("--only", nargs="*", help="run only these scenarios")
+    ap.add_argument("--no-game", action="store_true", help="skip the game scenario (no adapter on GPIO26/27)")
     args = ap.parse_args()
+    if args.no_game:
+        RUNS[:] = [r for r in RUNS if r[0] != "game"]
 
     runs = [r for r in RUNS if not args.only or r[0] in args.only]
     if args.r33:
@@ -84,8 +90,15 @@ def main() -> int:
         print(f"--- {name}", flush=True)
         res = hil_sim.run(hil_sim.parse_args(argv + ["--seed", "21"])).__dict__
         diag = res.get("board_diag") or {}
-        ok = res["final_state"] == "Run" and res["board_restarts"] == 0 and res["crc_errors"] == 0
+        final = "Idle" if name == "game" else "Run"
+        ok = res["final_state"] == final and res["board_restarts"] == 0 and res["crc_errors"] == 0
         results = []
+        if name == "game":
+            for c in (res.get("game") or {}).get("checks", []):
+                ok &= c["pass"]
+                results.append(f"{c['check']}: {'PASS' if c['pass'] else 'FAIL'}")
+            if not res.get("game"):
+                ok = False
         for key, op, limit in checks:
             c = check(res, key, op, limit)
             ok &= c
