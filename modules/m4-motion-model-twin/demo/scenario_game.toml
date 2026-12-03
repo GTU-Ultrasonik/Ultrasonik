@@ -1,0 +1,47 @@
+# Game-mode scenario: what M4 does when the game is switched on and off.
+#
+# In game mode the game board (through the control board, M3) sets the target; M4 only stops
+# its wave and keeps sending the centre as a steady target. The game itself is not simulated
+# here: during the game the simulated ball holds the centre. What this scenario shows is
+# M4's side: the wave stops smoothly, settings sent during the game are kept for later, and
+# the wave starts again when the game ends.
+
+duration_s = 70
+model_file = "demo/model_parameters.json"
+noise_mm = 1.0
+
+[[command]]
+at_s = 4
+mode = "sine"
+frequency = 0.2
+upper_amplitude = 150                        # a wave before the game
+
+[[command]]
+at_s = 15
+mode = "game"                                # game on: the wave goes smoothly to zero
+
+[[command]]
+at_s = 22
+frequency = 0.4                              # sent during the game: accepted and kept
+upper_amplitude = 200                        # for when the wave starts again
+
+[[command]]
+at_s = 28
+centre = 700                                 # the centre still moves during the game
+
+[[command]]
+at_s = 36
+centre = 980                                 # REFUSED: outside the usable range (50 to 950 mm)
+
+[[command]]
+at_s = 42
+mode = "sine"                                # game off: the wave starts with the kept settings
+
+[[command]]
+at_s = 55
+mode = "game"                                # game on again
+
+[[command]]
+at_s = 62
+mode = "hold"                                # back to hold, centre down
+centre = 500

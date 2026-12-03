@@ -1,10 +1,17 @@
 // The stand-alone twin page: opens a session file, or listens to a gateway.
 //
 //   index.html                              choose a session file, or drop one on the page
+//                                           (public/sample_session.jsonl is a short example
+//                                           that ends with a fault on purpose)
 //   index.html?session=sample_session.jsonl loads a session file from the same server
 //   index.html?ws=ws://HOST:PORT/PATH       live data from a gateway (listen-only)
 //
-// Extra options for a session: &t=SECONDS (start position), &speed=NUMBER, &paused=1.
+// The "Scenario" button opens scenario_session.jsonl (written by scripts/run_scenario.py) and
+// follows it, so each save of the scenario file shows up on the page by itself.
+//
+// Extra options for a session: &t=SECONDS (start position), &speed=NUMBER, &paused=1,
+// &follow=1 (open the file again whenever it changes on the server, e.g. when
+// scripts/run_scenario.py --watch writes a new flight).
 // On a slow computer &antialias=0 makes drawing cheaper and &fps=30 draws at most 30
 // pictures a second, which leaves time for the incoming messages.
 
@@ -36,7 +43,9 @@ const scrub = element<HTMLInputElement>('scrub');
 const time = element<HTMLOutputElement>('time');
 const speed = element<HTMLSelectElement>('speed');
 const fileInput = element<HTMLInputElement>('session-file');
-const sampleButton = element<HTMLButtonElement>('sample');
+const scenarioButton = element<HTMLButtonElement>('scenario');
+
+const SCENARIO_SESSION = 'scenario_session.jsonl';
 
 const query = new URLSearchParams(window.location.search);
 
@@ -80,21 +89,81 @@ function openSession(text: string, name: string): void {
   }
 }
 
-async function openSessionFrom(address: string): Promise<void> {
+let lastSessionText: string | null = null;
+
+/** The address with a changing query, so the browser cache never answers (still a plain GET). */
+function fresh(address: string): string {
+  return `${address}${address.includes('?') ? '&' : '?'}v=${Date.now()}`;
+}
+
+async function openSessionFrom(address: string, notFound?: string): Promise<boolean> {
   say(`Loading ${address} ...`);
   try {
-    const response = await fetch(address);
-    if (!response.ok) {
-      say(`${address} could not be loaded (${response.status}).`, true);
-      return;
+    const response = await fetch(fresh(address));
+    // A development server answers a missing file with its own page instead of 404.
+    const missing =
+      response.status === 404 || (response.headers.get('content-type') ?? '').includes('text/html');
+    if (!response.ok || missing) {
+      say(
+        missing && notFound !== undefined
+          ? notFound
+          : `${address} could not be loaded (${missing ? 'not found' : response.status}).`,
+        true,
+      );
+      return false;
     }
-    openSession(await response.text(), address);
+    lastSessionText = await response.text();
+    openSession(lastSessionText, address);
+    return true;
   } catch {
     say(`${address} could not be loaded.`, true);
+    return false;
   }
 }
 
+const FOLLOW_INTERVAL_MS = 1500;
+
+/** The session file being followed, or null. Opening another session stops following. */
+let followed: string | null = null;
+let followTimer: number | null = null;
+
+/** Opens the session again when the file on the server has changed (checked every 1.5 s). */
+function followSession(address: string): void {
+  followed = address;
+  if (followTimer !== null) {
+    return;
+  }
+  let checking = false;
+  followTimer = window.setInterval(() => {
+    const current = followed;
+    if (checking || current === null) {
+      return;
+    }
+    checking = true;
+    fetch(fresh(current))
+      .then((response) =>
+        response.ok && !(response.headers.get('content-type') ?? '').includes('text/html')
+          ? response.text()
+          : null,
+      )
+      .then((text) => {
+        if (current !== followed) {
+          return;
+        }
+        if (text !== null && lastSessionText !== null && text !== lastSessionText) {
+          lastSessionText = text;
+          openSession(text, `${current} (updated ${new Date().toLocaleTimeString()})`);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        checking = false;
+      });
+  }, FOLLOW_INTERVAL_MS);
+}
+
 fileInput.addEventListener('change', () => {
+  followed = null;
   const file = fileInput.files?.[0];
   if (file) {
     void file.text().then((text) => openSession(text, file.name));
@@ -102,8 +171,15 @@ fileInput.addEventListener('change', () => {
   fileInput.value = '';
 });
 
-sampleButton.addEventListener('click', () => {
-  void openSessionFrom('sample_session.jsonl');
+scenarioButton.addEventListener('click', () => {
+  followed = null;
+  void openSessionFrom(SCENARIO_SESSION, 'No scenario flown yet: run  python scripts/run_scenario.py --watch').then(
+    (opened) => {
+      if (opened) {
+        followSession(SCENARIO_SESSION);
+      }
+    },
+  );
 });
 
 document.addEventListener('dragover', (event) => {
@@ -116,6 +192,7 @@ document.addEventListener('drop', (event) => {
   document.body.classList.remove('dropping');
   const file = event.dataTransfer?.files[0];
   if (file) {
+    followed = null;
     void file.text().then((text) => openSession(text, file.name));
   }
 });
@@ -188,6 +265,9 @@ if (liveAddress !== null) {
     }
     if (query.get('paused') === '1') {
       twin.pause();
+    }
+    if (query.get('follow') === '1') {
+      followSession(sessionAddress);
     }
   });
 }

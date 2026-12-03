@@ -1,0 +1,25 @@
+# Blank scenario: write your own commands below and save.
+#
+# Settings of a command (one or more per block, sent in the order written):
+#   mode             "hold", "sine", "asymmetric" or "game"
+#   centre           mm; the wave must stay between 50 and 950 mm
+#   upper_amplitude  mm above the centre
+#   lower_amplitude  mm below the centre (asymmetric mode only; sine uses the upper one)
+#   frequency        Hz, 0.02 to 0.5
+#   rise_fall_ratio  rise time / fall time, 0.1 to 10 (asymmetric mode only)
+#   top_assist       0 to 3
+#
+# The ball is launched after 1 s and holds 500 mm until the first command.
+# Example (remove the # signs to use it):
+#
+# [[command]]
+# at_s = 5
+# mode = "sine"
+# frequency = 0.2
+
+duration_s = 60                              # length of the flight, 5 to 600 s
+model_file = "demo/model_parameters.json"    # model of the trajectory program and ghost ball
+noise_mm = 1.0                               # camera noise (mm)
+# fault_at_s = 50                            # optional: the control board reports a fault then
+
+# Commands go below this line.

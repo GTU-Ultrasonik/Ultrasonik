@@ -90,6 +90,51 @@ Continuous integration (`.github/workflows/m4-motion-model-twin.yml`) runs the s
 commands on `windows-latest` and `ubuntu-latest`, with Python 3.11 and 3.13, for every pull
 request that changes this module, and keeps each report as an artifact.
 
+## Demo with a scenario file
+
+For a demo where someone else chooses the inputs without using a terminal. Everything they
+change is in `demo/` (see `demo/README.md`): the scenario files (the commands and when they
+are sent, the flight length) and the model parameter file of the demo.
+Each save flies the scenario again on the synthetic rig.
+
+Start once, in two terminals:
+
+```
+python scripts/run_scenario.py --watch --scenario demo/scenario_easy.toml
+```
+```
+cd twin
+npm run dev                                   # open http://127.0.0.1:5174/ and press "Scenario"
+```
+
+To switch to `demo/scenario_hard.toml` (or another file), stop with Ctrl+C and start again
+with that file.
+
+What each save shows:
+
+- **Twin page:** the new flight (ball, ghost ball, target), opened again by itself within
+  about 2 seconds.
+- **Terminal of `run_scenario.py` and `data/scenario_result.txt`:** the answer to every
+  command (accepted, or refused with the reason), the tracking error and the distance between
+  the ghost ball and the ball.
+- **A mistake in the file** (unknown setting, time outside the flight, broken TOML): a
+  message naming the line; the last flight stays on the page.
+
+Things worth changing:
+
+| Change | Effect |
+|---|---|
+| A command's value, e.g. `frequency = 0.5` with `upper_amplitude = 400` | refused with the physical reason; the ball keeps the previous wave |
+| `centre = 900` | refused: the wave would leave the usable range |
+| `limits.bottom_max_rpm` in `demo/model_parameters.json`, e.g. 3300 | commands that were accepted are now refused (feasibility follows the model) |
+| `hover_rpm` in `demo/model_parameters.json`, a few % off | the ghost ball drifts away from the ball; tracking gets worse |
+| `model_file = "nothing.json"` | the built-in values are used, as the programs do (R4.8) |
+| `fault_at_s = 40` (above the first `[[command]]`) | the control board reports a fault at 40 s: the twin shows FAULT and the ball drops |
+
+The flight happens on the simulated rig, so the ball's behaviour does not change with the
+model file; only what M4 believes (feed-forward, feasibility, ghost ball) does. The demo's
+model file is separate from the programs' `data/model_parameters.json`.
+
 ## Run the programs
 
 All commands are run from the module folder and work the same on Windows and Linux.
@@ -133,7 +178,9 @@ npm run dev
 ```
 
 Then open the address it prints. The page opens a session file (choose it, drop it on the
-page, or press "Sample session"). Address options:
+page) or the scenario flight ("Scenario"). `twin/public/sample_session.jsonl` is a short
+example that ends with a fault on purpose (it shows the fault display, R4.12); open it with
+"Open session file" (a copy is in `demo/sessions/`). Address options:
 
 | Address | Effect |
 |---|---|
