@@ -6,15 +6,17 @@
 
 import {
   BoxGeometry,
+  BackSide,
   Color,
   CylinderGeometry,
   DoubleSide,
+  FrontSide,
   Group,
   InstancedMesh,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
-  MeshStandardMaterial,
+  MeshLambertMaterial,
   SphereGeometry,
   TorusGeometry,
 } from 'three';
@@ -34,13 +36,13 @@ function impeller(diameter: number, name: string): Group {
   const radius = diameter / 2;
   const hub = new Mesh(
     new CylinderGeometry(radius, radius, 2, 32),
-    new MeshStandardMaterial({ color: 0x30363f, roughness: 0.7 }),
+    new MeshLambertMaterial({ color: 0x30363f }),
   );
   hub.rotation.x = Math.PI / 2;
   group.add(hub);
   const blades = new InstancedMesh(
     new BoxGeometry(radius * 0.62, 5, 3),
-    new MeshStandardMaterial({ color: 0xd8dde3, roughness: 0.5 }),
+    new MeshLambertMaterial({ color: 0xd8dde3 }),
     BLADES,
   );
   const matrix = new Matrix4();
@@ -89,22 +91,29 @@ export class RigScene {
     };
 
     // --- Tube with its calibration marks ---------------------------------------------------
-    const glass = new MeshStandardMaterial({
+    // Seen from outside: the front of the outer wall and the far side of the inner wall. Two
+    // transparent layers instead of four, and simple (Lambert) shading everywhere, keep the
+    // close-up smooth on a computer without a graphics card (R4.11).
+    const glass = {
       color: 0xd6efff,
       transparent: true,
-      opacity: 0.2,
-      roughness: 0.15,
-      side: DoubleSide,
+      opacity: 0.26,
       depthWrite: false,
-    });
+    };
     const tubeOuter = add(
-      new Mesh(new CylinderGeometry(outerRadius, outerRadius, tubeLength, 48, 1, true), glass),
+      new Mesh(
+        new CylinderGeometry(outerRadius, outerRadius, tubeLength, 48, 1, true),
+        new MeshLambertMaterial({ ...glass, side: FrontSide }),
+      ),
       'tube-outer',
     );
     tubeOuter.position.y = tubeLength / 2;
     tubeOuter.renderOrder = 3;
     const tubeInner = add(
-      new Mesh(new CylinderGeometry(innerRadius, innerRadius, tubeLength, 48, 1, true), glass),
+      new Mesh(
+        new CylinderGeometry(innerRadius, innerRadius, tubeLength, 48, 1, true),
+        new MeshLambertMaterial({ ...glass, side: BackSide }),
+      ),
       'tube-inner',
     );
     tubeInner.position.y = tubeLength / 2;
@@ -133,9 +142,9 @@ export class RigScene {
     marks.instanceMatrix.needsUpdate = true;
 
     // --- Bottom air path: grille, flow straightener, plenum, blower --------------------------
-    const metal = new MeshStandardMaterial({ color: 0x8a929c, roughness: 0.45, metalness: 0.6 });
-    const printed = new MeshStandardMaterial({ color: 0x3b4450, roughness: 0.8 });
-    const housing = new MeshStandardMaterial({ color: 0x20252c, roughness: 0.6 });
+    const metal = new MeshLambertMaterial({ color: 0x8a929c });
+    const printed = new MeshLambertMaterial({ color: 0x3b4450 });
+    const housing = new MeshLambertMaterial({ color: 0x20252c });
 
     const bottomGrilleThickness = d.get('bottom_grille.thickness');
     const bottomGrille = add(
@@ -202,7 +211,7 @@ export class RigScene {
     // --- Base and column -----------------------------------------------------------------------
     const baseThickness = d.get('base.thickness');
     const baseTop = bottomCentre - bottomDiameter / 2;
-    const wood = new MeshStandardMaterial({ color: 0x6d5a45, roughness: 0.9 });
+    const wood = new MeshLambertMaterial({ color: 0x6d5a45 });
     const base = add(
       new Mesh(new BoxGeometry(d.get('base.width'), baseThickness, d.get('base.depth')), wood),
       'base',
@@ -219,11 +228,10 @@ export class RigScene {
     // --- Real ball, ghost ball and target marker -------------------------------------------------
     const sphere = new SphereGeometry(ballRadius, 32, 16);
     this.ball = add(
-      new Mesh(sphere, new MeshStandardMaterial({
+      new Mesh(sphere, new MeshLambertMaterial({
           color: 0xff8a1f,
           emissive: 0xff5a00,
           emissiveIntensity: 0.45,
-          roughness: 0.5,
         })),
       'ball',
     );
@@ -232,13 +240,12 @@ export class RigScene {
     this.ghost = add(
       new Mesh(
         sphere,
-        new MeshStandardMaterial({
+        new MeshLambertMaterial({
           color: 0x4fb3ff,
           emissive: 0x1f6fd1,
           emissiveIntensity: 0.5,
           transparent: true,
           opacity: 0.45,
-          roughness: 0.4,
           depthWrite: false,
         }),
       ),
@@ -266,7 +273,7 @@ export class RigScene {
     const board = add(
       new Mesh(
         new BoxGeometry(this.ledColumns * pitch, this.ledLevels * pitch, 3),
-        new MeshStandardMaterial({ color: 0x0c0e11, roughness: 0.9 }),
+        new MeshLambertMaterial({ color: 0x0c0e11 }),
       ),
       'led-board',
     );

@@ -165,3 +165,7 @@ change; every size of the rig is still the dimension sheet's (R4.10).
   oldest rows are cut first), a refusal reason takes at most two lines in the list (the
   note shows all of it), times past 100 s stay on one line, and in a small panel (the twin
   inside the dashboard) the list and the gauge are left out.
+- **Speed of the close-up** (`scene.ts`): close up, the rig covers most of the window, and
+  without a graphics card the detailed (PBR) shading doubled the frame time (R4.11: 95th
+  percentile 33 ms against 17 ms for the whole rig). The rig now uses simple Lambert shading
+  and draws the tube as two transparent layers instead of four: 16.8 ms in the close-up.
