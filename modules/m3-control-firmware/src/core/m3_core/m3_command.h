@@ -38,8 +38,14 @@ typedef struct {
 
 m3_ack_t m3_command_apply(m3_ctrl_t *c, const m3_command_t *cmd, uint32_t now_ms);
 
+bool m3_decode_game_out(
+    const ct_frame_t *frame,
+    ct_game_out_t *out
+);
+
 /* Current value of a parameter (writable or safety limit); false if unknown. */
 bool m3_param_get(const m3_ctrl_t *c, const char *name, float *value);
+
 
 typedef enum {
     GAME_APPLIED = 0,
@@ -55,6 +61,12 @@ m3_game_result_t m3_command_game_out(m3_ctrl_t *c, uint32_t session, uint32_t se
 
 /* Height of a game level inside the usable range. */
 float m3_game_level_mm(const m3_ctrl_t *c, uint8_t level);
+
+void m3_build_game_in(
+    const m3_ctrl_t *c,
+    uint32_t now_ms,
+    ct_game_in_t *out
+);
 
 #ifdef __cplusplus
 }

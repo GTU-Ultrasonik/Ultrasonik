@@ -51,9 +51,25 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - name: Single command (tests/run_all.py)
         run: python tests/run_all.py
+      - name: Verification Center helper tests
+        run: python -m unittest discover -s verification_ui -p 'test_*.py'
+      - name: Extended virtual safety and performance verification
+        run: |
+          binary=".pio/vboard/vboard"
+          if [ "$RUNNER_OS" = "Windows" ]; then binary="$binary.exe"; fi
+          python verification_ui/verification.py safety "$binary"
+          python verification_ui/verification.py performance "$binary"
+          python verification_ui/custom.py "$binary" --scenario hold --noise-mm 15 --drop 0.2 --seed 7
+          python verification_ui/custom.py "$binary" --scenario camera_loss --seed 8
       - name: Report to job summary
         if: always()
-        run: cat "$(ls -t reports/generated/report_*.md | head -1)" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          for report in reports/generated/report_*.md reports/generated/verification_*_virtual_*.md reports/generated/custom_virtual_*.md; do
+            if [ -f "$report" ]; then
+              cat "$report" >> "$GITHUB_STEP_SUMMARY"
+              printf '\n\n' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

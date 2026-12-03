@@ -1,0 +1,7 @@
+{
+  "name": "m1_core",
+  "version": "0.1.0",
+  "description": "Hardware-free M1 logic: frame checks, fixed limits, speed measurement, PI + feed-forward, states, faults, heartbeat, simulated blower",
+  "dependencies": { "contract": "*" },
+  "build": { "libLDFMode": "deep+" }
+}

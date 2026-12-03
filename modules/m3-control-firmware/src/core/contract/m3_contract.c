@@ -45,52 +45,56 @@ size_t ct_encode_frame(uint8_t *out, uint8_t type, uint32_t session, uint32_t se
     return 2u + CT_HEADER_LEN + len + 2u;
 }
 
-enum { S_START0 = 0, S_START1, S_HEAD, S_BODY };
+void ct_decoder_init(ct_decoder_t *d) { memset(d, 0, sizeof(*d)); }
 
-void ct_decoder_init(ct_decoder_t *d)
+static void dec_drop(ct_decoder_t *d, uint16_t k)
 {
-    memset(d, 0, sizeof(*d));
-    d->state = S_START0;
+    if (k >= d->n) { d->n = 0; return; }
+    memmove(d->buf, d->buf + k, (size_t)(d->n - k));
+    d->n = (uint16_t)(d->n - k);
+}
+
+/* buf always starts at the next possible frame start; a good frame normally fills it
+ * exactly, so the common path moves no bytes. */
+bool ct_decoder_poll(ct_decoder_t *d, ct_frame_t *out)
+{
+    for (;;) {
+        uint16_t i = 0;
+        while (i + 1u < d->n && !(d->buf[i] == CT_START0 && d->buf[i + 1u] == CT_START1)) i++;
+        if (i + 1u >= d->n) { /* no start pair: keep a trailing A5 only */
+            if (d->n && d->buf[d->n - 1u] == CT_START0) { d->buf[0] = CT_START0; d->n = 1; }
+            else d->n = 0;
+            return false;
+        }
+        dec_drop(d, i);
+        if (d->n < 2u + CT_HEADER_LEN) return false;
+        uint8_t len = d->buf[3];
+        uint16_t total = (uint16_t)(2u + CT_HEADER_LEN + len + 2u);
+        if (d->n < total) return false;
+        if (ct_crc16(&d->buf[2], (size_t)CT_HEADER_LEN + len) != get16(&d->buf[total - 2u])) {
+            d->crc_errors++;
+            dec_drop(d, 1); /* search again one byte after this frame's start */
+            continue;
+        }
+        out->type = d->buf[2];
+        out->len = len;
+        out->session = get32(&d->buf[4]);
+        out->seq = get32(&d->buf[8]);
+        if (len) memcpy(out->payload, &d->buf[12], len);
+        d->frames_ok++;
+        dec_drop(d, total);
+        return true;
+    }
 }
 
 bool ct_decoder_feed(ct_decoder_t *d, uint8_t byte, ct_frame_t *out)
 {
-    switch (d->state) {
-    case S_START0:
-        if (byte == CT_START0) d->state = S_START1;
-        return false;
-    case S_START1:
-        if (byte == CT_START1) { d->state = S_HEAD; d->pos = 0; }
-        else d->state = (byte == CT_START0) ? S_START1 : S_START0;
-        return false;
-    case S_HEAD:
-        d->buf[d->pos++] = byte;
-        if (d->pos == CT_HEADER_LEN) {
-            d->need = (uint16_t)(CT_HEADER_LEN + d->buf[1] + 2u);
-            d->state = S_BODY;
-        }
-        return false;
-    case S_BODY:
-    default:
-        d->buf[d->pos++] = byte;
-        if (d->pos < d->need) return false;
-        d->state = S_START0;
-        {
-            uint8_t len = d->buf[1];
-            uint16_t crc_rx = get16(&d->buf[CT_HEADER_LEN + len]);
-            if (ct_crc16(d->buf, CT_HEADER_LEN + len) != crc_rx) {
-                d->crc_errors++;
-                return false;
-            }
-            out->type = d->buf[0];
-            out->len = len;
-            out->session = get32(&d->buf[2]);
-            out->seq = get32(&d->buf[6]);
-            memcpy(out->payload, &d->buf[CT_HEADER_LEN], len);
-            d->frames_ok++;
-            return true;
-        }
+    if (d->n >= CT_DEC_BUF) { /* cannot happen when poll is drained; stay safe */
+        d->overflows++;
+        dec_drop(d, 1);
     }
+    d->buf[d->n++] = byte;
+    return ct_decoder_poll(d, out);
 }
 
 ct_seq_result_t ct_seq_accept(ct_seq_track_t *t, uint32_t session, uint32_t seq)
@@ -157,6 +161,18 @@ uint8_t ct_pack_fan_config(uint8_t *p, const ct_fan_config_t *m)
     put16(&p[4], m->rate_rpm_s);
     put16(&p[6], m->power_limit_pm);
     return CT_FAN_CONFIG_LEN;
+}
+
+bool ct_unpack_fan_config(const uint8_t *p, uint8_t len, ct_fan_config_t *m)
+{
+    if (len != CT_FAN_CONFIG_LEN) return false;
+
+    m->kp_x1000 = get16(&p[0]);
+    m->ki_x1000 = get16(&p[2]);
+    m->rate_rpm_s = get16(&p[4]);
+    m->power_limit_pm = get16(&p[6]);
+
+    return true;
 }
 
 uint8_t ct_pack_fan_state(uint8_t *p, const ct_fan_state_t *m)
