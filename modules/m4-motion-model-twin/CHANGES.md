@@ -161,3 +161,7 @@ change; every size of the rig is still the dimension sheet's (R4.10).
   part shaded) and the ball, the ghost ball and the target on it. The close-up shows the
   detail; the gauge shows where in the tube it is. The tube itself is not shortened: the rig
   is drawn to scale (R4.10).
+- **Small windows** (`hud.ts`): the commands list never grows over the note at the top (the
+  oldest rows are cut first), a refusal reason takes at most two lines in the list (the
+  note shows all of it), times past 100 s stay on one line, and in a small panel (the twin
+  inside the dashboard) the list and the gauge are left out.

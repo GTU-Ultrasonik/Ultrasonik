@@ -9,6 +9,7 @@ export type LinkState = 'none' | 'connecting' | 'open' | 'closed';
 const STYLE_ID = 'twin-style';
 const STYLE = `
 .twin-root { position: relative; width: 100%; height: 100%; min-height: 240px; overflow: hidden;
+  container-type: size;
   background: #141c2b; color: #eef2f6; font: 16px/1.4 system-ui, "Segoe UI", sans-serif; }
 .twin-root canvas { display: block; width: 100%; height: 100%; }
 .twin-hud { position: absolute; left: 16px; top: 16px; max-width: 320px; pointer-events: none; }
@@ -28,25 +29,29 @@ const STYLE = `
   background: #a32828; color: #fff; pointer-events: none; }
 .twin-banner[data-tone="warn"] { background: #8a5a00; }
 .twin-banner[hidden] { display: none; }
-.twin-commands { position: absolute; right: 16px; bottom: 16px; width: 400px; padding: 12px 14px;
+.twin-commands { position: absolute; right: 16px; bottom: 16px; width: 410px; padding: 12px 14px;
   border-radius: 10px; background: rgba(10, 15, 24, 0.85); border: 1px solid #2e3b4e;
-  pointer-events: none; }
+  pointer-events: none; display: flex; flex-direction: column; max-height: calc(100% - 190px); }
 .twin-commands[hidden] { display: none; }
+.twin-commands > div { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex;
+  flex-direction: column; justify-content: flex-end; }
 .twin-commands h4 { margin: 0 0 8px; font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase;
   color: #a9b6c6; font-weight: 600; }
 .twin-line { position: relative; padding-left: 4px; }
-.twin-line::before { content: ""; position: absolute; left: 64px; top: 6px; bottom: 6px; width: 2px;
+.twin-line::before { content: ""; position: absolute; left: 76px; top: 6px; bottom: 6px; width: 2px;
   background: #3a4758; }
-.twin-command { position: relative; display: grid; grid-template-columns: 52px 1fr auto; gap: 0 10px;
+.twin-command { position: relative; display: grid; grid-template-columns: 64px 1fr auto; gap: 0 10px;
   align-items: baseline; padding: 5px 6px 5px 0; }
 .twin-command .twin-at { font: 13px/1.4 ui-monospace, "Cascadia Mono", monospace; color: #a9b6c6;
+  white-space: nowrap;
   text-align: right; }
-.twin-command::before { content: ""; position: absolute; left: 56px; top: 11px; width: 10px; height: 10px;
+.twin-command::before { content: ""; position: absolute; left: 68px; top: 11px; width: 10px; height: 10px;
   border-radius: 50%; background: #6b7787; box-shadow: 0 0 0 3px rgba(10, 15, 24, 0.85); }
 .twin-command code { padding-left: 14px; font: 15px/1.4 ui-monospace, "Cascadia Mono", monospace;
   color: #eef2f6; }
 .twin-command .twin-result { font-size: 13px; font-weight: 700; text-transform: uppercase; color: #a9b6c6; }
-.twin-command .twin-detail { grid-column: 2 / -1; padding-left: 14px; font-size: 13px; color: #c3ccd7; }
+.twin-command .twin-detail { grid-column: 2 / -1; padding-left: 14px; font-size: 13px; color: #c3ccd7;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .twin-command[data-tone="ok"]::before { background: #3fae6a; }
 .twin-command[data-tone="ok"] .twin-result { color: #6fd393; }
 .twin-command[data-tone="bad"]::before { background: #e05252; }
@@ -55,13 +60,15 @@ const STYLE = `
 .twin-command[data-when="upcoming"] { opacity: 0.55; }
 .twin-command[data-when="upcoming"]::before { background: transparent; border: 2px dashed #8a97a8;
   width: 6px; height: 6px; }
-.twin-now { position: relative; display: grid; grid-template-columns: 52px 1fr; gap: 0 10px;
+.twin-now { position: relative; display: grid; grid-template-columns: 64px 1fr; gap: 0 10px;
   margin: 4px 0; align-items: center; }
 .twin-now span { font: 700 13px/1.4 ui-monospace, "Cascadia Mono", monospace; color: #ffb054;
   text-align: right; }
 .twin-now::after { content: ""; height: 2px; background: #ff8a1f; margin-left: 6px; }
-.twin-gauge { position: absolute; left: 16px; top: 360px; bottom: 16px; width: 120px;
-  pointer-events: none; }
+.twin-gauge { position: absolute; left: 16px; bottom: 16px; width: 120px;
+  height: clamp(150px, calc(100% - 380px), 420px); pointer-events: none; }
+@container (max-height: 540px) { .twin-gauge { display: none; } }
+@container (max-width: 760px) { .twin-commands { display: none; } }
 .twin-gauge[hidden] { display: none; }
 .twin-gauge-track { position: absolute; left: 44px; top: 8px; bottom: 8px; width: 22px;
   border-radius: 11px; background: rgba(214, 239, 255, 0.12); border: 1px solid #3a4758; }
