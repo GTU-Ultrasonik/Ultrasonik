@@ -210,7 +210,7 @@ def main() -> int:
 
     try:
         plots = make_plots(osname)
-        lines += ["", "## Plots", ""] + [f"- plots/{p}" for p in plots]
+        lines += ["", "## Plots", ""] + [f"![{p}](plots/{p})" for p in plots]
     except Exception as e:  # noqa: BLE001 - the report must still be written
         lines += ["", f"Plots skipped: {e}"]
 

@@ -1,0 +1,8 @@
+{
+  "name": "ultrasonik_contract",
+  "version": "1.0.0",
+  "description": "Ultrasonik shared message contract: serial frames, CRC, decoder, sequence tracking (header only)",
+  "frameworks": "*",
+  "platforms": "*",
+  "headers": "ultrasonik_contract.h"
+}

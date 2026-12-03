@@ -1,0 +1,7 @@
+{
+  "name": "m1_bench",
+  "version": "0.1.0",
+  "description": "Simulation bench: the real m1_core against the simulated blower, with a stand-in M3 sender (tests and virtual board only)",
+  "dependencies": { "m1_core": "*", "contract": "*" },
+  "build": { "libLDFMode": "deep+" }
+}

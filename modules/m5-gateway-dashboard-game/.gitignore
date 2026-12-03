@@ -1,0 +1,8 @@
+logs/
+config/gateway.json
+reports/generated/
+src/dashboard/node_modules/
+src/dashboard/dist/
+src/dashboard/test-results/
+src/dashboard/playwright-report/
+src/game/.pio/

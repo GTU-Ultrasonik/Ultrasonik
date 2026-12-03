@@ -39,12 +39,12 @@ def _setup(title: str, panel: bool = False):
         fig.subplots_adjust(left=0.06, right=0.70, top=0.92, bottom=0.08)
     fig.suptitle(title)
     lines = {
-        "h": ax_h.plot([], [], color="black", lw=1.6, label="true height")[0],
-        "meas": ax_h.plot([], [], ".", color="tab:orange", ms=2, label="height sent to the board")[0],
+        "h": ax_h.plot([], [], color="black", lw=1.6, label="true simulated height")[0],
+        "meas": ax_h.plot([], [], ".", color="tab:orange", ms=2, label="last M2 stand-in filtered height")[0],
         "board_target": ax_h.plot([], [], color="tab:blue", lw=1.2, label="board's target (status)")[0],
         "ref": ax_h.plot([], [], "--", color="tab:gray", lw=1, label="reference")[0],
-        "rpm_cmd": ax_n.plot([], [], color="tab:red", lw=1.2, label="wanted speed (fan_cmd)")[0],
-        "rpm": ax_n.plot([], [], color="tab:green", lw=1.2, label="blower speed")[0],
+        "rpm_cmd": ax_n.plot([], [], color="tab:red", lw=1.2, label="M1 stand-in applied target")[0],
+        "rpm": ax_n.plot([], [], color="tab:green", lw=1.2, label="simulated blower speed")[0],
     }
     ax_h.set_ylabel("height (mm)")
     ax_h.set_ylim(0, 960)
@@ -117,12 +117,13 @@ def _panel(fig, control: queue.Queue, level0: float):
         b.on_clicked(lambda _e: control.put(action))
         w[label] = b
 
-    fig.text(0.735, 0.885, "Operator (stands in for M5)", fontsize=10, weight="bold")
+    w["operator_heading"] = fig.text(0.735, 0.885, "Operator (stands in for M5)", fontsize=10, weight="bold")
     button(0.735, 0.815, "Reset", ("reset",), "#f6e3b4")
     button(0.822, 0.815, "Start", ("start",), "#cdeccd")
     button(0.909, 0.815, "Stop", ("stop",), "#f4cccc")
 
-    fig.text(0.735, 0.765, "Hold level (stands in for M4: target_points)", fontsize=10, weight="bold")
+    w["target_heading"] = fig.text(0.735, 0.765, "Hold level (stands in for M4: target_points)",
+                                  fontsize=10, weight="bold")
     ax_s = fig.add_axes((0.755, 0.715, 0.20, 0.03))
     sl = Slider(ax_s, "", MANUAL_MIN_MM, MANUAL_MAX_MM, valinit=level0, valstep=10.0, valfmt="%.0f mm")
     last = [level0]
@@ -151,23 +152,27 @@ def _panel(fig, control: queue.Queue, level0: float):
     return w
 
 
-def _status_text(s: dict | None) -> str:
+def _status_text(s: dict | None, virtual: bool = False) -> str:
     st = (s or {}).get("status") or {}
     if not st:
         return "waiting for the board ..."
     d = st.get("diag") or {}
-    m1 = st.get("m1_state", 0)
+    m1 = st.get("m1_state")
+    def reading(value, unit):
+        return f"{value:g} {unit}" if type(value) in (int, float) else "unavailable"
+
     lines = [
         f"state       {st.get('state', '?')}",
         f"fault       {st.get('fault', '?')}",
-        f"height      {st.get('h_used_mm', 0):.0f} mm",
-        f"target      {st.get('target_mm', 0):.0f} mm",
-        f"wanted      {st.get('n_wanted_rpm', 0):.0f} rpm",
-        f"M1 state    {M1_STATES[m1] if 0 <= m1 < len(M1_STATES) else '?'}",
+        f"height      {reading(st.get('h_used_mm'), 'mm')}",
+        f"target      {reading(st.get('target_mm'), 'mm')}",
+        f"wanted      {reading(st.get('n_wanted_rpm'), 'rpm')}",
+        f"M1 state    {M1_STATES[m1] if type(m1) is int and 0 <= m1 < len(M1_STATES) else '?'}",
         f"stuck ball  {st.get('ball_stuck')}",
-        f"R3.3 worst  {d.get('lat_max_us', 0) / 1000:.2f} ms",
-        f"heights     {d.get('heights_used', 0)} (lost {d.get('heights_lost', 0)})",
+        f"heights     {d.get('heights_used', '?')} (lost {d.get('heights_lost', '?')})",
     ]
+    if not virtual:
+        lines.append(f"R3.3 worst  {reading(d.get('lat_max_us'), 'µs')}")
     a = (s or {}).get("last_ack")
     if a:
         lines.append(f"last ack    {a.get('cmd')}: {'ok' if a.get('ok') else 'REFUSED'} ({a.get('reason')})")
@@ -178,7 +183,7 @@ def _status_text(s: dict | None) -> str:
     return "\n".join(lines)
 
 
-def run_with_plot(run, args):
+def run_with_plot(run, args, *, panel_factory=None):
     """Runs the simulator in a thread and plots its samples live; returns its Result.
 
     Scenario "manual": control panel (see the module docstring). Closing the window ends the run."""
@@ -201,10 +206,10 @@ def run_with_plot(run, args):
     title = f"M3 control board · HIL · {where}" if manual else f"M3 HIL · scenario {args.scenario} · {where}"
     fig, ax_h, ax_n, lines, state_text = _setup(title, panel=manual)
     drawn: list = []
-    widgets = _panel(fig, control, args.target) if manual else {}
+    widgets = (panel_factory or _panel)(fig, control, args.target) if manual else {}
 
     def on_key(event):
-        if event.key in ("up", "down"):
+        if event.key in ("up", "down") and widgets["slider"].active:
             sl = widgets["slider"]
             step = MANUAL_STEP_MM if event.key == "up" else -MANUAL_STEP_MM
             sl.set_val(min(MANUAL_MAX_MM, max(MANUAL_MIN_MM, sl.val + step)))
@@ -227,7 +232,7 @@ def run_with_plot(run, args):
         else:
             _update(samples, lines, ax_h, ax_n, state_text, drawn, WINDOW_S)
             if manual and samples:
-                widgets["status"].set_text(_status_text(samples[-1]))
+                widgets["status"].set_text(_status_text(samples[-1], bool(args.virtual)))
         return list(lines.values())
 
     anim = FuncAnimation(fig, tick, interval=100, cache_frame_data=False)
