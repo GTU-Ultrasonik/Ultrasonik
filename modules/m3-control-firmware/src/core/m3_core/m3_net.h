@@ -14,8 +14,9 @@
  *
  * No hardware calls, no allocation; malformed input is rejected, never trusted.
  *
- * FIELD NAMES ARE PROVISIONAL until the M5 contract freeze (the documentation
- * lists the content of each message, not the JSON keys). They are all here:
+ * Field names follow M5's shared contract 1.0.0 (shared/contract/protocol.md,
+ * proposed for freeze); every status and ack the virtual board sends passes its
+ * validator. They are all here:
  *
  *   command       {"type":"command","src":"m5","session":7,"t":1234,"request_id":12,
  *                  "cmd":"start"|"stop"|"reset"|"mode"|"set",
