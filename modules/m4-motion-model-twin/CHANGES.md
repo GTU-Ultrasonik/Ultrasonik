@@ -117,3 +117,21 @@ module layout, names) is unchanged; no other module and no message is affected.
   raises is skipped (M3 keeps its targets); a `status` that makes the ghost ball raise is
   skipped. Each is logged with its traceback and counted (`internal_errors`).
 - Tests: `tests/test_programs.py`, the three error cases.
+
+# Changes: the twin shows commands and their answers (December 2026)
+
+*Why:* in the demo a command changed the ball, but nothing on the twin said so. The
+gateway logs every `command` and the trajectory program's `ack`; the twin now shows them.
+It still sends nothing (R4.12).
+
+- **`twin/src/wire.ts`**: reads `command` (param, value, req) and `ack` (result, applied
+  value or reason). `TYPE_COMMAND` is the only place in the twin that names the command type.
+- **`twin/src/store.ts`**: keeps the commands in order of arrival and joins each answer by
+  its request number; `RigView.commands` lists the latest five up to the moment shown.
+- **`twin/src/hud.ts`**: a *Commands* list at the bottom right (green: applied, red: refused
+  with the reason) and, for 3 s after a command, a note in the middle of the view.
+- **Tests**: `readonly.test.ts` no longer forbids the word `command` everywhere; it now
+  checks that it appears only once, as the constant in `wire.ts`, and that `wire.ts` builds
+  no message. Every other "cannot send" rule is unchanged. New unit tests for reading and
+  listing commands, and a browser test with a small session of two commands (one applied,
+  one refused).

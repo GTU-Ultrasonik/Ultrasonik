@@ -17,4 +17,5 @@ twin/.vite/
 # Made by scripts/run_scenario.py (the flight of a demo scenario).
 twin/public/scenario_session.jsonl
 twin/public/follow_test_session.jsonl
+twin/public/command_test_session.jsonl
 demo/sessions/last_scenario.jsonl

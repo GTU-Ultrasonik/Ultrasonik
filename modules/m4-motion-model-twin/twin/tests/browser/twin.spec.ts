@@ -222,6 +222,58 @@ test('R4.12: replay, fault and idle are shown for a session file', async ({ page
   expect(errors).toEqual([]);
 });
 
+test('commands and their answers in a session are shown as they come', async ({ page }) => {
+  // The gateway logs every command and the trajectory program's answer. The twin lists the
+  // latest ones and shows a new one in the middle of the view for 3 s; it sends nothing.
+  const errors = watchErrors(page);
+  const name = 'command_test_session.jsonl';
+  const file = fileURLToPath(new URL(`../../public/${name}`, import.meta.url));
+  const lines: string[] = [];
+  for (let rx = 0; rx <= 9000; rx += 100) {
+    lines.push(
+      `{"type":"status","src":"m3_control","session":1,"t":${rx},"state":"run","mode":"hold",` +
+        `"target":500,"height":500,"bottom_rpm":2840,"bottom_power":500,"top_power":0,` +
+        `"game_phase":null,"game_score":null,"fault":0,"rx":${rx}}`,
+    );
+  }
+  lines.push(
+    '{"type":"command","src":"m5_gateway","session":2,"t":2000,"param":"mode","value":"sine","req":1,"rx":2000}',
+    '{"type":"ack","src":"m4_trajectory","session":3,"t":2001,"req":1,"result":"ok","applied":"sine","rx":2001}',
+    '{"type":"command","src":"m5_gateway","session":2,"t":4000,"param":"centre","value":900,"req":2,"rx":4000}',
+    '{"type":"ack","src":"m4_trajectory","session":3,"t":4001,"req":2,"result":"refused","reason":"peak above 950 mm","rx":4001}',
+  );
+  const toast = page.locator('[data-twin="toast"]');
+  const rows = page.locator('[data-twin="commands"] .twin-command');
+  try {
+    writeFileSync(file, lines.join('\n') + '\n');
+    await page.goto(`/?session=${name}&t=1&paused=1`);
+    await expect(source(page)).toHaveText(/replay/i);
+    await expect(toast).toBeHidden();
+    await expect(page.locator('[data-twin="commands"]')).toBeHidden();
+
+    await page.evaluate(() => window.twin?.seek(2500));
+    await expect(toast).toBeVisible();
+    await expect(toast).toContainText('mode = sine');
+    await expect(toast).toContainText('applied');
+    await expect(rows).toHaveCount(1);
+
+    await page.evaluate(() => window.twin?.seek(4500));
+    await expect(toast).toContainText('centre = 900');
+    await expect(toast).toContainText('refused');
+    await expect(toast).toContainText('peak above 950 mm');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toHaveAttribute('data-tone', 'bad');
+    await expect(rows.nth(1)).toHaveAttribute('data-tone', 'ok');
+
+    await page.evaluate(() => window.twin?.seek(8500));
+    await expect(toast).toBeHidden();
+    await expect(rows).toHaveCount(2);
+  } finally {
+    rmSync(file, { force: true });
+  }
+  expect(errors).toEqual([]);
+});
+
 test('R4.12: live data is shown 100 ms late and nothing is ever sent', async ({ page }) => {
   const errors = watchErrors(page);
   const gateway = new MockGateway();

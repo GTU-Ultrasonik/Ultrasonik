@@ -16,6 +16,13 @@ export const KEY_RECEIVED = 'rx';
 export const TYPE_HEIGHT = 'height';
 export const TYPE_STATUS = 'status';
 export const TYPE_MODEL_HEIGHT = 'model_height';
+/**
+ * Commands from the gateway and the trajectory program's answers. The twin only shows them
+ * (which command came, and whether it was applied or refused); it never builds one. This is
+ * the only place in the twin where the command type is named (checked by readonly.test.ts).
+ */
+export const TYPE_COMMAND = 'command';
+export const TYPE_ACK = 'ack';
 
 // height
 const KEY_HEIGHT_RAW = 'raw';
@@ -37,6 +44,15 @@ const KEY_FAULT = 'fault';
 
 // model_height
 const KEY_MODEL_HEIGHT = 'height';
+
+// command and ack
+const KEY_PARAM = 'param';
+const KEY_VALUE = 'value';
+const KEY_REQUEST = 'req';
+const KEY_RESULT = 'result';
+const KEY_APPLIED = 'applied';
+const KEY_REASON = 'reason';
+const RESULT_OK = 'ok';
 
 export const STATE_IDLE = 'idle';
 export const STATE_LAUNCH = 'launch';
@@ -62,6 +78,8 @@ export type TwinEvent =
   | { kind: 'height'; rx: number; heightMm: number | null }
   | { kind: 'status'; rx: number; status: StatusSample }
   | { kind: 'model_height'; rx: number; heightMm: number }
+  | { kind: 'cmd'; rx: number; req: number; param: string; value: string }
+  | { kind: 'ack'; rx: number; req: number; accepted: boolean; detail: string }
   | { kind: 'other'; rx: number; type: string };
 
 function isNumber(value: unknown): value is number {
@@ -131,5 +149,35 @@ export function parseMessage(message: unknown): TwinEvent | null {
     return isNumber(height) ? { kind: 'model_height', rx, heightMm: height } : null;
   }
 
+  if (type === TYPE_COMMAND) {
+    const req = fields[KEY_REQUEST];
+    const param = fields[KEY_PARAM];
+    if (!isNumber(req) || typeof param !== 'string') {
+      return null;
+    }
+    return { kind: 'cmd', rx, req, param, value: shown(fields[KEY_VALUE]) };
+  }
+
+  if (type === TYPE_ACK) {
+    const req = fields[KEY_REQUEST];
+    if (!isNumber(req)) {
+      return null;
+    }
+    const accepted = fields[KEY_RESULT] === RESULT_OK;
+    const detail = accepted ? shown(fields[KEY_APPLIED]) : shown(fields[KEY_REASON]);
+    return { kind: 'ack', rx, req, accepted, detail };
+  }
+
   return { kind: 'other', rx, type };
+}
+
+/** A field value as text for the labels. */
+function shown(value: unknown): string {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (isNumber(value)) {
+    return String(Math.round(value * 1000) / 1000);
+  }
+  return '';
 }

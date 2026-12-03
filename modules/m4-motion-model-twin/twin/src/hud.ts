@@ -2,7 +2,7 @@
 // measured numbers. Heights are shown in centimetres and power in percent, as everywhere
 // in the interface; the gap between the two balls is shown in millimetres.
 
-import type { RigView } from './store';
+import type { CommandLine, RigView } from './store';
 
 export type LinkState = 'none' | 'connecting' | 'open' | 'closed';
 
@@ -28,6 +28,30 @@ const STYLE = `
   background: #a32828; color: #fff; pointer-events: none; }
 .twin-banner[data-tone="warn"] { background: #8a5a00; }
 .twin-banner[hidden] { display: none; }
+.twin-commands { position: absolute; right: 12px; bottom: 12px; width: 300px; padding: 8px 10px;
+  border-radius: 8px; background: rgba(16, 19, 23, 0.78); pointer-events: none; }
+.twin-commands[hidden] { display: none; }
+.twin-commands h4 { margin: 0 0 6px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;
+  color: #9aa5b1; font-weight: 600; }
+.twin-command { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; padding: 4px 6px;
+  border-radius: 6px; border-left: 3px solid #4a5563; margin-top: 3px; }
+.twin-command code { font: 12px/1.35 ui-monospace, "Cascadia Mono", monospace; color: #e8ecf1; }
+.twin-command .twin-result { font-size: 11px; font-weight: 700; text-transform: uppercase; color: #9aa5b1; }
+.twin-command .twin-detail { grid-column: 1 / -1; font-size: 11px; color: #b6c0cb; }
+.twin-command[data-tone="ok"] { border-left-color: #3fae6a; }
+.twin-command[data-tone="ok"] .twin-result { color: #6fd393; }
+.twin-command[data-tone="bad"] { border-left-color: #e05252; }
+.twin-command[data-tone="bad"] .twin-result { color: #ff8d8d; }
+.twin-command[data-fresh] { background: rgba(255, 255, 255, 0.09); }
+.twin-toast { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
+  max-width: min(560px, calc(100% - 360px)); padding: 10px 18px; border-radius: 10px;
+  background: #1f2a3a; border: 2px solid #4a5563; color: #fff; font-weight: 600;
+  text-align: center; pointer-events: none; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45); }
+.twin-toast[hidden] { display: none; }
+.twin-toast code { font: 600 15px/1.3 ui-monospace, "Cascadia Mono", monospace; }
+.twin-toast .twin-detail { display: block; margin-top: 3px; font-size: 12px; font-weight: 400; color: #d5dbe2; }
+.twin-toast[data-tone="ok"] { border-color: #3fae6a; background: #16342a; }
+.twin-toast[data-tone="bad"] { border-color: #e05252; background: #3a1a1d; }
 .twin-failure { position: absolute; inset: 0; display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 6px; padding: 16px; text-align: center;
   background: #1b1f25; color: #e8ecf1; font: 14px/1.4 system-ui, "Segoe UI", sans-serif; }
@@ -41,6 +65,25 @@ function ensureStyle(document_: Document): void {
     style.textContent = STYLE;
     document_.head.appendChild(style);
   }
+}
+
+/** How long a new command is shown in the middle of the view, in ms. */
+const TOAST_MS = 3000;
+/** How long a command row stays highlighted, in ms. */
+const FRESH_MS = 2000;
+
+function resultText(line: CommandLine): string {
+  if (line.accepted === null) {
+    return 'sent';
+  }
+  return line.accepted ? 'applied' : 'refused';
+}
+
+function toneOf(line: CommandLine): string {
+  if (line.accepted === null) {
+    return '';
+  }
+  return line.accepted ? 'ok' : 'bad';
 }
 
 function centimetres(mm: number | null): string {
@@ -69,6 +112,9 @@ export class Hud {
   private readonly fields = new Map<string, HTMLElement>();
   private readonly shown = new Map<string, string>();
   private readonly banner: HTMLDivElement;
+  private readonly commands: HTMLDivElement;
+  private readonly commandRows: HTMLDivElement;
+  private readonly toast: HTMLDivElement;
 
   constructor(container: HTMLElement) {
     const document_ = container.ownerDocument;
@@ -114,7 +160,84 @@ export class Hud {
     this.banner.setAttribute('role', 'status');
     this.banner.hidden = true;
 
-    container.append(this.element, this.banner);
+    this.commands = document_.createElement('div');
+    this.commands.className = 'twin-commands';
+    this.commands.setAttribute('data-twin', 'commands');
+    this.commands.hidden = true;
+    const heading = document_.createElement('h4');
+    heading.textContent = 'Commands';
+    this.commandRows = document_.createElement('div');
+    this.commands.append(heading, this.commandRows);
+
+    this.toast = document_.createElement('div');
+    this.toast.className = 'twin-toast';
+    this.toast.setAttribute('data-twin', 'toast');
+    this.toast.setAttribute('role', 'status');
+    this.toast.hidden = true;
+
+    container.append(this.element, this.banner, this.commands, this.toast);
+  }
+
+  private showCommands(lines: CommandLine[]): void {
+    const document_ = this.element.ownerDocument;
+    const key = lines
+      .map((line) => `${line.req}|${resultText(line)}|${line.ageMs < FRESH_MS ? 1 : 0}`)
+      .join(',');
+    if (this.shown.get('commands') !== key) {
+      this.shown.set('commands', key);
+      this.commands.hidden = lines.length === 0;
+      const rows = lines.map((line) => {
+        const row = document_.createElement('div');
+        row.className = 'twin-command';
+        const tone = toneOf(line);
+        if (tone !== '') {
+          row.setAttribute('data-tone', tone);
+        }
+        if (line.ageMs < FRESH_MS) {
+          row.setAttribute('data-fresh', '');
+        }
+        const what = document_.createElement('code');
+        what.textContent = `${line.param} = ${line.value}`;
+        const result = document_.createElement('span');
+        result.className = 'twin-result';
+        result.textContent = resultText(line);
+        row.append(what, result);
+        if (line.accepted === false && line.detail !== '') {
+          const detail = document_.createElement('span');
+          detail.className = 'twin-detail';
+          detail.textContent = line.detail;
+          row.appendChild(detail);
+        }
+        return row;
+      });
+      this.commandRows.replaceChildren(...rows);
+    }
+
+    const newest = lines.length > 0 && lines[0].ageMs < TOAST_MS ? lines[0] : null;
+    const toastKey = newest === null ? '' : `${newest.req}|${resultText(newest)}`;
+    if (this.shown.get('toast') !== toastKey) {
+      this.shown.set('toast', toastKey);
+      this.toast.hidden = newest === null;
+      if (newest !== null) {
+        const what = document_.createElement('code');
+        const mark = newest.accepted === null ? '→' : newest.accepted ? '✓' : '✗';
+        what.textContent = `${newest.param} = ${newest.value}  ${mark} ${resultText(newest)}`;
+        const parts: HTMLElement[] = [what];
+        if (newest.accepted === false && newest.detail !== '') {
+          const detail = document_.createElement('span');
+          detail.className = 'twin-detail';
+          detail.textContent = newest.detail;
+          parts.push(detail);
+        }
+        this.toast.replaceChildren(...parts);
+        const tone = toneOf(newest);
+        if (tone === '') {
+          this.toast.removeAttribute('data-tone');
+        } else {
+          this.toast.setAttribute('data-tone', tone);
+        }
+      }
+    }
   }
 
   private set(name: string, text: string, tone = ''): void {
@@ -174,10 +297,14 @@ export class Hud {
       this.banner.hidden = text === '';
       this.banner.setAttribute('data-tone', tone);
     }
+
+    this.showCommands(view.commands);
   }
 
   dispose(): void {
     this.element.remove();
     this.banner.remove();
+    this.commands.remove();
+    this.toast.remove();
   }
 }

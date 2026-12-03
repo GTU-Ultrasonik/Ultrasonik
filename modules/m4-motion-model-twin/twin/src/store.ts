@@ -14,6 +14,32 @@ import {
 
 export type SourceKind = 'live' | 'replay';
 
+/** One command as it looks at a moment: sent, and maybe answered by then. */
+export interface CommandLine {
+  req: number;
+  param: string;
+  value: string;
+  /** Time since the command arrived, in ms. */
+  ageMs: number;
+  /** `null` while no answer has arrived by the moment shown. */
+  accepted: boolean | null;
+  /** The applied value, or the reason of a refusal. */
+  detail: string;
+}
+
+interface CommandRecord {
+  rx: number;
+  req: number;
+  param: string;
+  value: string;
+  ackRx: number | null;
+  accepted: boolean | null;
+  detail: string;
+}
+
+/** How many commands the view lists. */
+export const COMMANDS_SHOWN = 5;
+
 /** The picture of the rig at one moment: everything the scene and the labels show. */
 export interface RigView {
   source: SourceKind;
@@ -44,6 +70,8 @@ export interface RigView {
   gameScore: number | null;
   /** Game level of the ball, 1 (lowest) to the number of levels, or `null`. */
   ballLevel: number | null;
+  /** The latest commands up to this moment, newest first. */
+  commands: CommandLine[];
 }
 
 export const EMPTY_VIEW: RigView = {
@@ -65,6 +93,7 @@ export const EMPTY_VIEW: RigView = {
   gamePhase: null,
   gameScore: null,
   ballLevel: null,
+  commands: [],
 };
 
 /** Game level (1 = lowest) of a height when the usable range is split into equal levels. */
@@ -78,11 +107,21 @@ export class RigStore {
   private readonly statusHeights = new NumberTimeline();
   private readonly ghosts = new NumberTimeline();
   private readonly statuses = new RecordTimeline<StatusSample>();
+  /** Commands ordered by arrival; answers are joined to them by request number. */
+  private commandLog: CommandRecord[] = [];
   private newestRx: number | null = null;
   private oldestRx: number | null = null;
 
   /** Messages taken in, by kind. */
-  readonly counts = { height: 0, status: 0, model_height: 0, other: 0, unusable: 0 };
+  readonly counts = {
+    height: 0,
+    status: 0,
+    model_height: 0,
+    cmd: 0,
+    ack: 0,
+    other: 0,
+    unusable: 0,
+  };
   /** How often the gateway's receive time jumped back (the gateway restarted). */
   gatewayRestarts = 0;
 
@@ -141,6 +180,36 @@ export class RigStore {
       case 'model_height':
         this.ghosts.add(event.rx, event.heightMm);
         break;
+      case 'cmd': {
+        const record: CommandRecord = {
+          rx: event.rx,
+          req: event.req,
+          param: event.param,
+          value: event.value,
+          ackRx: null,
+          accepted: null,
+          detail: '',
+        };
+        const index = this.commandLog.findIndex((entry) => entry.rx > event.rx);
+        if (index === -1) {
+          this.commandLog.push(record);
+        } else {
+          this.commandLog.splice(index, 0, record);
+        }
+        break;
+      }
+      case 'ack': {
+        for (let index = this.commandLog.length - 1; index >= 0; index -= 1) {
+          const entry = this.commandLog[index];
+          if (entry.req === event.req && entry.ackRx === null) {
+            entry.ackRx = event.rx;
+            entry.accepted = event.accepted;
+            entry.detail = event.detail;
+            break;
+          }
+        }
+        break;
+      }
       case 'other':
         break;
     }
@@ -154,6 +223,7 @@ export class RigStore {
     this.statusHeights.dropBefore(before);
     this.ghosts.dropBefore(before);
     this.statuses.dropBefore(before);
+    this.commandLog = this.commandLog.filter((entry) => entry.rx >= before);
   }
 
   clear(): void {
@@ -161,6 +231,8 @@ export class RigStore {
     this.counts.height = 0;
     this.counts.status = 0;
     this.counts.model_height = 0;
+    this.counts.cmd = 0;
+    this.counts.ack = 0;
     this.counts.other = 0;
     this.counts.unusable = 0;
     this.gatewayRestarts = 0;
@@ -171,6 +243,7 @@ export class RigStore {
     this.statusHeights.clear();
     this.ghosts.clear();
     this.statuses.clear();
+    this.commandLog = [];
     this.newestRx = null;
     this.oldestRx = null;
   }
@@ -225,6 +298,31 @@ export class RigStore {
         gameActive && ballMm !== null
           ? levelOf(ballMm, config.usableMinMm, config.usableMaxMm, this.levels)
           : null,
+      commands: this.commandsAt(t),
     };
+  }
+
+  /** The latest commands that had arrived by time `t`, newest first. */
+  private commandsAt(t: number): CommandLine[] {
+    const lines: CommandLine[] = [];
+    for (let index = this.commandLog.length - 1; index >= 0; index -= 1) {
+      const entry = this.commandLog[index];
+      if (entry.rx > t) {
+        continue;
+      }
+      const answered = entry.ackRx !== null && entry.ackRx <= t;
+      lines.push({
+        req: entry.req,
+        param: entry.param,
+        value: entry.value,
+        ageMs: t - entry.rx,
+        accepted: answered ? entry.accepted : null,
+        detail: answered ? entry.detail : '',
+      });
+      if (lines.length === COMMANDS_SHOWN) {
+        break;
+      }
+    }
+    return lines;
   }
 }

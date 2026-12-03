@@ -77,13 +77,81 @@ describe('parseMessage', () => {
   });
 
   it('keeps other messages as "other" and rejects what is not a message', () => {
-    expect(parseMessage({ type: 'ack', rx: 5, req: 1 })).toEqual({ kind: 'other', rx: 5, type: 'ack' });
+    expect(parseMessage({ type: 'heartbeat', rx: 5 })).toEqual({
+      kind: 'other',
+      rx: 5,
+      type: 'heartbeat',
+    });
+    expect(parseMessage({ type: 'ack', rx: 5 })).toBeNull();
     for (const bad of [null, 7, 'text', [], {}, { type: 'status' }, { rx: 1 }, { type: '', rx: 1 }]) {
       expect(parseMessage(bad)).toBeNull();
     }
     expect(parseMessage({ type: 'status', rx: 1, state: 'run' })).toBeNull();
     expect(parseMessage({ type: 'model_height', rx: 1, height: 'high' })).toBeNull();
     expect(parseMessage({ type: 'height', rx: Number.NaN })).toBeNull();
+  });
+});
+
+function sent(rx: number, req: number, param: string, value: unknown): Record<string, unknown> {
+  return { type: 'command', src: 'm5_gateway', session: 1, t: rx, rx, param, value, req };
+}
+
+function answer(rx: number, req: number, fields: Record<string, unknown>): Record<string, unknown> {
+  return { type: 'ack', src: 'm4_trajectory', session: 2, t: rx, rx, req, ...fields };
+}
+
+describe('commands and their answers', () => {
+  it('reads a command and both kinds of answer', () => {
+    expect(parseMessage(sent(10, 3, 'frequency', 0.3))).toEqual({
+      kind: 'cmd',
+      rx: 10,
+      req: 3,
+      param: 'frequency',
+      value: '0.3',
+    });
+    expect(parseMessage(answer(11, 3, { result: 'ok', applied: 0.3 }))).toEqual({
+      kind: 'ack',
+      rx: 11,
+      req: 3,
+      accepted: true,
+      detail: '0.3',
+    });
+    expect(parseMessage(answer(11, 4, { result: 'refused', reason: 'too fast' }))).toMatchObject({
+      accepted: false,
+      detail: 'too fast',
+    });
+    expect(parseMessage({ type: 'command', rx: 1, param: 'mode' })).toBeNull();
+  });
+
+  it('lists the commands up to the moment shown, newest first, with their answers', () => {
+    const rig = store();
+    rig.ingest(status(0));
+    rig.ingest(sent(1000, 1, 'mode', 'sine'));
+    rig.ingest(answer(1001, 1, { result: 'ok', applied: 'sine' }));
+    rig.ingest(sent(2000, 2, 'centre', 900));
+    rig.ingest(answer(2001, 2, { result: 'refused', reason: 'peak above 950 mm' }));
+    expect(rig.viewAt(500, 'replay').commands).toEqual([]);
+    expect(rig.viewAt(1000, 'replay').commands).toEqual([
+      { req: 1, param: 'mode', value: 'sine', ageMs: 0, accepted: null, detail: '' },
+    ]);
+    const later = rig.viewAt(2500, 'replay').commands;
+    expect(later.map((line) => [line.param, line.accepted, line.detail, line.ageMs])).toEqual([
+      ['centre', false, 'peak above 950 mm', 500],
+      ['mode', true, 'sine', 1500],
+    ]);
+    expect(rig.counts.cmd).toBe(2);
+    expect(rig.counts.ack).toBe(2);
+  });
+
+  it('shows at most five commands and forgets them with the samples', () => {
+    const rig = store();
+    for (let req = 1; req <= 8; req += 1) {
+      rig.ingest(sent(req * 100, req, 'centre', 400 + req));
+    }
+    const lines = rig.viewAt(1000, 'replay').commands;
+    expect(lines.map((line) => line.req)).toEqual([8, 7, 6, 5, 4]);
+    rig.clear();
+    expect(rig.viewAt(1000, 'replay').commands).toEqual([]);
   });
 });
 

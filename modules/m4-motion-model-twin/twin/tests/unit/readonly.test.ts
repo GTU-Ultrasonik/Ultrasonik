@@ -48,7 +48,6 @@ const FORBIDDEN: Array<[RegExp, string]> = [
   [/JSON\.stringify/, 'building a JSON message'],
   [/\bmethod\s*:/, 'a request method'],
   [/['"`](POST|PUT|PATCH|DELETE)['"`]/, 'a writing request'],
-  [/['"`]command['"`]/, 'the command message type'],
   [/<form|\.submit\s*\(/, 'a form submission'],
 ];
 
@@ -73,6 +72,19 @@ describe('R4.12: the twin cannot send a command', () => {
       }
     }
     expect(findings).toEqual([]);
+  });
+
+  it('names the command message type only once, as a constant the reader compares with', () => {
+    // The twin shows the commands it sees (and whether they were applied), so it has to
+    // recognise their type. That name may appear in wire.ts only, once, and nowhere else.
+    const pattern = /['"`]command['"`]/g;
+    const places = names.flatMap((name, index) =>
+      (codeOf(files[index]).match(pattern) ?? []).map(() => name),
+    );
+    expect(places).toEqual(['wire.ts']);
+    const wire = codeOf(files[names.indexOf('wire.ts')]);
+    expect(wire).toMatch(/export const TYPE_COMMAND = 'command';/);
+    expect(wire).not.toMatch(/\{[^}]*\[?KEY_TYPE\]?\s*:/);
   });
 
   it('opens a WebSocket in one place only, and never writes to it', () => {
