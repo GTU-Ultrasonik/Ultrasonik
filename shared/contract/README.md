@@ -2,7 +2,7 @@
 
 Owned by M5 and reviewed by every module team. It is not a module and not a running
 service: it is a document plus two small implementations that every module uses.
-The full specification is in [protocol.md](protocol.md) (version 1.0.0).
+The full specification is in [protocol.md](protocol.md) (version 1.1.0).
 
 ```
 schemas/contract.json        the contract, machine-readable (fields, enums, ports, timeouts, parameters)
