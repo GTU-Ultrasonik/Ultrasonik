@@ -14,7 +14,7 @@ MUTED = "#45605a"
 class Launcher(tk.Tk):
     def __init__(self, board_config, run_live):
         super().__init__()
-        self.title("M3 · Hold, Wave ve Game test paneli")
+        self.title("M3 · Hold ve Wave test paneli")
         self.geometry("610x370")
         self.minsize(570, 348)
         self.configure(bg=PAPER)

@@ -239,13 +239,13 @@ def test_live_operator_ack_and_fault_recovery(vboard, tmp_path, monkeypatch):
     assert result.final_state == "Run"
 
 
-def test_live_demo_switches_target_sources_and_stops_on_hit(vboard, tmp_path, monkeypatch):
+def test_live_demo_switches_wave_to_hold_and_stops(vboard, tmp_path, monkeypatch):
     import queue
 
     monkeypatch.syspath_prepend(str(ROOT / "verification_ui"))
     from live_demo import DemoSession
 
-    demo = DemoSession(virtual=True, config={})
+    demo = DemoSession()
     controls = queue.Queue()
     plan = [
         (0.2, controls, ("reset",)),
@@ -253,10 +253,10 @@ def test_live_demo_switches_target_sources_and_stops_on_hit(vboard, tmp_path, mo
         (0.8, demo.actions, ("wave", None)),
         (1.0, controls, ("start",)),
         (4.0, controls, ("stop",)),
-        (4.3, demo.actions, ("mode", "game")),
+        (4.3, demo.actions, ("mode", "hold")),
         (4.6, controls, ("start",)),
-        (7.0, demo.actions, ("level", 1)),
-        (10.0, demo.actions, ("hit", None)),
+        (7.0, controls, ("target", 450.0)),
+        (10.0, controls, ("stop",)),
     ]
     samples = []
 
@@ -271,7 +271,7 @@ def test_live_demo_switches_target_sources_and_stops_on_hit(vboard, tmp_path, mo
         "--scenario", "manual", "--manual-start", "--duration", "11", "--seed", "21",
     ])
     hil_sim.run(args, collect, controls, operator_factory=demo.operator(hil_sim.Operator),
-                hold_targets_factory=demo.targets(), virtual_board_factory=demo.board())
+                hold_targets_factory=demo.targets())
 
     def at(t):
         return min(samples, key=lambda sample: abs(sample["t"] - t))
@@ -280,10 +280,38 @@ def test_live_demo_switches_target_sources_and_stops_on_hit(vboard, tmp_path, mo
     assert at(2.5)["status"]["mode"] == "wave"
     assert at(2.5)["board_target"] > 550
     assert at(9.0)["state"] == "Run"
-    assert at(9.0)["status"]["mode"] == "game"
-    assert at(9.0)["board_target"] == pytest.approx(100 + 750 * 4 / 7, abs=0.1)
+    assert at(9.0)["status"]["mode"] == "hold"
+    assert at(9.0)["board_target"] == 450.0
     assert at(10.2)["state"] == "Idle"
     assert at(10.2)["rpm_cmd"] == 0
+
+
+def test_m5_can_set_height_and_stop_in_hold(vboard, tmp_path):
+    class M5Operator(hil_sim.Operator):
+        def __init__(self, rng):
+            super().__init__(rng)
+            self.schedule(2.0, "set", param="target_mm", value=450)
+            self.schedule(7.0, "stop")
+
+    args = hil_sim.parse_args([
+        "--virtual", str(vboard), "--config", str(CONFIG), "--output-dir", str(tmp_path),
+        "--scenario", "hold", "--duration", "8", "--seed", "21",
+    ])
+    samples = []
+    result = hil_sim.run(args, on_sample=samples.append, operator_factory=M5Operator)
+
+    height_ack, = [ack for ack in result.acks if ack["cmd"] == "set"]
+    stop_ack, = [ack for ack in result.acks if ack["cmd"] == "stop"]
+    assert height_ack["ok"] and height_ack["applied"] == 450
+    assert stop_ack["ok"]
+
+    tracking = next(sample for sample in samples if sample["t"] >= 6.8)
+    assert tracking["status"]["mode"] == "hold" and tracking["state"] == "Run"
+    assert tracking["status"]["target_mm"] == 450
+    assert tracking["status"]["h_used_mm"] == pytest.approx(450, abs=35)
+
+    stopped = samples[-1]
+    assert stopped["state"] == "Idle" and stopped["rpm_cmd"] == 0
 
 
 def test_game_board_binary_integration(vboard):
