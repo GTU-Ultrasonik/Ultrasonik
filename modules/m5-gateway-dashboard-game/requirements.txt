@@ -1,0 +1,5 @@
+# Python 3.11 to 3.14 (Windows wheels exist for both ends)
+aiohttp==3.13.5
+pytest==9.1.1
+matplotlib==3.10.9
+pyserial==3.5

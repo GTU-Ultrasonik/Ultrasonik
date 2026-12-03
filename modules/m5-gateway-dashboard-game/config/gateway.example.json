@@ -1,0 +1,12 @@
+{
+  "_comment": "Copy to gateway.json (not committed). host 'auto' = the address the module's own messages come from; give a fixed IP only if needed. Ports default to the contract.",
+  "bind_host": "0.0.0.0",
+  "http_port": 8080,
+  "destinations": {
+    "m2": {"host": "auto", "port": 5003},
+    "m3": {"host": "auto", "port": 5005},
+    "m4": {"host": "auto", "port": 5006}
+  },
+  "log_dir": "../logs",
+  "log_enabled": true
+}

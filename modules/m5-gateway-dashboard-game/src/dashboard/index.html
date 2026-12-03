@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ultrasonik Dashboard</title>
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">Ultrasonik</div>
+      <div class="pills">
+        <span class="pill" id="p-state" title="Control board state">state —</span>
+        <span class="pill" id="p-mode" title="Mode">mode —</span>
+        <span class="pill" id="p-fps" title="Camera frame rate">— fps</span>
+        <span class="pill" id="p-conn" title="Connection to the gateway">connecting</span>
+        <span class="pill" id="p-control" title="Who holds control">—</span>
+        <span class="pill hidden" id="p-replay">REPLAY</span>
+        <span class="mods" id="mods"></span>
+      </div>
+      <div class="actions">
+        <button id="b-control" type="button">Take control</button>
+        <button id="b-start" type="button" class="primary">Start</button>
+        <button id="b-stop" type="button" class="danger">Stop</button>
+        <button id="b-reset" type="button">Reset</button>
+      </div>
+    </header>
+    <div id="banner" class="banner hidden" role="status"></div>
+    <div id="stuck" class="banner warn hidden" role="status">Ball stuck: the target is above the ball and the blower is near its maximum.</div>
+    <main class="layout">
+      <aside class="panel" id="controls">
+        <section>
+          <h2>Mode</h2>
+          <div class="modes" id="modes"></div>
+        </section>
+        <div id="groups"></div>
+        <section>
+          <h2>Vision</h2>
+          <button id="b-recal" type="button">Recalibrate camera</button>
+        </section>
+        <section>
+          <h2>Fixed safety limits</h2>
+          <ul class="limits" id="limits"></ul>
+        </section>
+        <section>
+          <h2>Activity</h2>
+          <ol class="activity" id="activity"></ol>
+        </section>
+      </aside>
+      <section class="panel graphs">
+        <div class="graph-bar">
+          <label>Window
+            <select id="window">
+              <option value="10">10 s</option>
+              <option value="30" selected>30 s</option>
+              <option value="60">60 s</option>
+              <option value="300">5 min</option>
+            </select>
+          </label>
+          <span id="stats" class="stats">mean error — · oscillation —</span>
+          <span class="spacer"></span>
+          <button id="b-csv" type="button">Export CSV</button>
+          <button id="b-png" type="button">Export PNG</button>
+        </div>
+        <div id="charts"></div>
+        <section class="twin">
+          <h2>3D digital twin (M4)</h2>
+          <div id="twin-root" class="twin-root"><span>The 3D twin loads here once M4's twin is built into <code>twin/</code>.</span></div>
+        </section>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,260 @@
+{
+  "_comment": "Machine-readable message contract. Single source of truth for the Python module, the dashboard (parameter names and ranges) and the validator. The C/C++ header cpp/ultrasonik_contract.h is written by hand from this file and checked against the same test vectors.",
+  "version": "1.0.0",
+  "status": "proposed-for-freeze",
+  "units": {
+    "height": "mm (ball centre above the top of the bottom grille)",
+    "velocity": "mm/s",
+    "power": "per mille 0..1000",
+    "speed": "rpm",
+    "time": "ms (capture times in us)"
+  },
+  "ports": {
+    "m2_command": 5003,
+    "m3_control": 5005,
+    "m4_trajectory": 5006,
+    "m4_model": 5007,
+    "m5_gateway": 5010,
+    "http_websocket": 8080
+  },
+  "timeouts_ms": {
+    "m3_no_real_height": 200,
+    "m1_no_valid_fan_cmd": 100,
+    "m3_no_fan_state": 100,
+    "watchdog_max": 250,
+    "game_no_game_in": 200,
+    "command_unconfirmed": 500,
+    "module_offline": 3000
+  },
+  "serial": {
+    "baud": 115200,
+    "start": [165, 90],
+    "header": "type u8, len u8, session u32, seq u32 (all little-endian)",
+    "crc": {"name": "CRC-16/CCITT-FALSE", "poly": 4129, "init": 65535, "xorout": 0, "check_ascii": "123456789", "check": 10673},
+    "max_payload": 255,
+    "messages": {
+      "height": {
+        "type": 1, "len": 21, "from": "m2", "to": "m3", "rate": "every camera frame",
+        "fields": [
+          {"name": "raw_mm",     "wire": "i16", "unit": "mm"},
+          {"name": "filt_mm",    "wire": "i16", "unit": "mm"},
+          {"name": "vel_mm_s",   "wire": "i16", "unit": "mm/s"},
+          {"name": "flags",      "wire": "u8",  "bits": {"raw_valid": 1, "filt_valid": 2, "bridged": 4}},
+          {"name": "frame_no",   "wire": "u32"},
+          {"name": "capture_us", "wire": "u64", "unit": "us (camera clock)"},
+          {"name": "fps_x10",    "wire": "u16", "unit": "0.1 fps"}
+        ]
+      },
+      "fan_cmd": {
+        "type": 16, "len": 4, "from": "m3", "to": "m1", "rate": "100 Hz",
+        "fields": [
+          {"name": "bottom_rpm", "wire": "u16", "unit": "rpm", "min": 0, "max": 6000},
+          {"name": "top_level",  "wire": "u8",  "min": 0, "max": 3},
+          {"name": "flags",      "wire": "u8",  "bits": {"enable": 1, "rearm": 2}}
+        ]
+      },
+      "fan_config": {
+        "type": 17, "len": 8, "from": "m3", "to": "m1", "rate": "on change",
+        "fields": [
+          {"name": "kp_x1000",       "wire": "u16"},
+          {"name": "ki_x1000",       "wire": "u16"},
+          {"name": "rate_rpm_s",     "wire": "u16", "unit": "rpm/s"},
+          {"name": "power_limit_pm", "wire": "u16", "unit": "per mille", "max": 900}
+        ]
+      },
+      "fan_state": {
+        "type": 18, "len": 12, "from": "m1", "to": "m3", "rate": "100 Hz",
+        "fields": [
+          {"name": "bottom_rpm",      "wire": "u16", "unit": "rpm"},
+          {"name": "bottom_power_pm", "wire": "u16", "unit": "per mille"},
+          {"name": "top_power_pm",    "wire": "u16", "unit": "per mille"},
+          {"name": "state",           "wire": "u8",  "enum": "m1_state"},
+          {"name": "fault_code",      "wire": "u8",  "enum": "m1_fault"},
+          {"name": "echo_seq",        "wire": "u32"}
+        ]
+      },
+      "game_in": {
+        "type": 32, "len": 8, "from": "m3", "to": "game", "rate": "30 Hz",
+        "fields": [
+          {"name": "ball_mm",        "wire": "i16", "unit": "mm", "invalid": -32768},
+          {"name": "range_lo_mm",    "wire": "i16", "unit": "mm"},
+          {"name": "range_hi_mm",    "wire": "i16", "unit": "mm"},
+          {"name": "game_enabled",   "wire": "u8",  "min": 0, "max": 1},
+          {"name": "obstacle_speed", "wire": "u8",  "min": 1, "max": 10, "unit": "obstacle steps per 2 s"}
+        ]
+      },
+      "game_out": {
+        "type": 33, "len": 5, "from": "game", "to": "m3", "rate": "30 Hz and on events",
+        "fields": [
+          {"name": "target_level", "wire": "u8",  "min": 0, "max": 7},
+          {"name": "hit",          "wire": "u8",  "min": 0, "max": 1},
+          {"name": "phase",        "wire": "u8",  "enum": "game_phase"},
+          {"name": "score",        "wire": "u16"}
+        ]
+      }
+    }
+  },
+  "enums": {
+    "m1_state":   ["off", "armed", "run", "fault", "estop"],
+    "m1_fault":   ["none", "link_lost", "no_speed_at_start", "speed_signal_lost", "estop", "power_up", "internal"],
+    "m3_state":   ["idle", "launch", "run", "fault"],
+    "m3_fault":   ["none", "power_up", "no_height", "fan_state_lost", "m1_fault", "estop", "launch_failed"],
+    "m3_mode":    ["hold", "wave", "game"],
+    "game_phase": ["waiting", "countdown", "playing", "paused", "over"],
+    "shape":      ["hold", "sine", "asym"],
+    "dashboard_mode": ["hold", "sine", "asym", "game"]
+  },
+  "json": {
+    "common": {
+      "type":    {"type": "string", "required": true},
+      "src":     {"type": "string", "required": true, "enum": ["m1", "m2", "m3", "m4", "m5"]},
+      "session": {"type": "u32", "required": true},
+      "t":       {"type": "int", "required": true, "unit": "ms, sender monotonic clock"}
+    },
+    "messages": {
+      "height": {
+        "from": "m2", "to": ["m5", "m1tool"], "rate": "every frame",
+        "fields": {
+          "raw_mm":     {"type": "number", "nullable": true},
+          "raw_valid":  {"type": "bool", "required": true},
+          "filt_mm":    {"type": "number", "nullable": true},
+          "vel_mm_s":   {"type": "number", "nullable": true},
+          "filt_valid": {"type": "bool", "required": true},
+          "bridged":    {"type": "bool", "required": true},
+          "frame":      {"type": "u32", "required": true},
+          "capture_us": {"type": "int", "required": true},
+          "fps":        {"type": "number", "required": true}
+        }
+      },
+      "status": {
+        "from": "m3", "to": ["m5", "m4"], "rate": "30 Hz",
+        "fields": {
+          "state":           {"type": "string", "required": true, "enum": "m3_state"},
+          "fault":           {"type": "string", "required": true, "enum": "m3_fault"},
+          "mode":            {"type": "string", "required": true, "enum": "m3_mode"},
+          "target_valid":    {"type": "bool"},
+          "target_mm":       {"type": "number", "nullable": true},
+          "h_used_mm":       {"type": "number", "nullable": true},
+          "n_wanted_rpm":    {"type": "number", "nullable": true},
+          "rpm":             {"type": "number", "required": true},
+          "bottom_power_pm": {"type": "number", "required": true},
+          "top_power_pm":    {"type": "number", "required": true},
+          "top_level":       {"type": "int"},
+          "m1_state":        {"type": "int"},
+          "game_phase":      {"type": "int"},
+          "game_score":      {"type": "int"},
+          "ball_stuck":      {"type": "bool"},
+          "diag":            {"type": "object"}
+        }
+      },
+      "target_points": {
+        "from": "m4", "to": ["m3", "m5"], "rate": "30 Hz",
+        "fields": {
+          "points": {"type": "array", "required": true, "min_items": 1, "max_items": 16,
+                     "items": {"t": {"type": "int", "required": true, "unit": "ms, M4 clock"},
+                               "h": {"type": "number", "required": true, "unit": "mm"},
+                               "ff": {"type": "number", "unit": "rpm above hover"},
+                               "top": {"type": "int", "min": 0, "max": 3}}}
+        }
+      },
+      "model_height": {
+        "from": "m4", "to": ["m5"], "rate": "30 Hz",
+        "fields": {
+          "h_mm":  {"type": "number", "nullable": true},
+          "valid": {"type": "bool", "required": true},
+          "reset": {"type": "bool"}
+        }
+      },
+      "command": {
+        "from": "m5", "to": ["m2", "m3", "m4"], "rate": "on change",
+        "fields": {
+          "request_id": {"type": "u32", "required": true},
+          "cmd":   {"type": "string", "required": true, "enum": ["start", "stop", "reset", "mode", "set", "recalibrate"]},
+          "mode":  {"type": "string"},
+          "param": {"type": "string"},
+          "value": {"type": "number"}
+        }
+      },
+      "ack": {
+        "from": ["m2", "m3", "m4"], "to": ["m5"], "rate": "one per command",
+        "fields": {
+          "request_id": {"type": "u32", "required": true},
+          "cmd":     {"type": "string", "required": true},
+          "ok":      {"type": "bool", "required": true},
+          "pending": {"type": "bool"},
+          "param":   {"type": "string"},
+          "applied": {"type": "number", "nullable": true},
+          "reason":  {"type": "string", "required": true}
+        }
+      },
+      "marker": {
+        "from": "m5", "to": ["browser"], "rate": "on accepted change",
+        "fields": {
+          "request_id": {"type": "u32", "required": true},
+          "label":  {"type": "string", "required": true},
+          "param":  {"type": "string"},
+          "value":  {"type": "number", "nullable": true},
+          "module": {"type": "string", "required": true}
+        }
+      },
+      "health": {
+        "from": "m5", "to": ["browser"], "rate": "1 Hz",
+        "fields": {
+          "modules": {"type": "object", "required": true}
+        }
+      }
+    }
+  },
+  "parameters": [
+    {"name": "kp", "owner": "m3", "min": 0, "max": 200, "step": 0.01, "default": 1.2, "unit": "rpm/mm", "label": "Kp (height)",
+     "help": {"what": "Proportional gain of the height controller (M3): how strongly the blower reacts to the present height error.", "up": "Faster, firmer reaction; too high gives overshoot and oscillation.", "down": "Softer, slower reaction; too low lets the ball sag away from the target."}},
+    {"name": "ki", "owner": "m3", "min": 0, "max": 200, "step": 0.01, "default": 0.5, "unit": "rpm/(mm s)", "label": "Ki (height)",
+     "help": {"what": "Integral gain (M3): removes an error that stays, e.g. a ball that hangs slightly below the target.", "up": "A lasting offset is removed faster; too high gives slow swinging and overshoot.", "down": "A lasting offset is removed more slowly; 0 leaves it in place."}},
+    {"name": "kd", "owner": "m3", "min": 0, "max": 50, "step": 0.01, "default": 0.3, "unit": "rpm s/mm", "label": "Kd (height)",
+     "help": {"what": "Derivative gain (M3), on the measured height: brakes the ball's motion.", "up": "More damping, less overshoot; too high amplifies camera noise and makes the blower jittery.", "down": "Less damping: more overshoot and oscillation."}},
+    {"name": "hover_rpm", "owner": "m3", "min": 500, "max": 6000, "step": 10, "default": 3000, "unit": "rpm", "label": "Hover speed",
+     "help": {"what": "Bottom-blower speed that holds the ball still (M3). The controller adds its correction to this.", "up": "The ball tends to rise; the controller has to pull it down.", "down": "The ball tends to fall; the controller has to push it up. Best set to the measured hover speed."}},
+    {"name": "target_mm", "owner": "m3", "min": 40, "max": 900, "step": 5, "default": 500, "unit": "mm", "label": "Hold target (M3)", "display": {"unit": "cm", "scale": 0.1},
+     "help": {"what": "Hold height used by M3 itself (when M4 sends no targets).", "up": "The ball is held higher.", "down": "The ball is held lower."}},
+    {"name": "rate_rpm_s", "owner": "m3", "min": 100, "max": 20000, "step": 100, "default": 8000, "unit": "rpm/s", "label": "Rate limit",
+     "help": {"what": "Largest change of the commanded blower speed per second (M3): smooths the blower's steps.", "up": "Faster response, harsher changes for the blower.", "down": "Smoother, but the ball reacts more slowly."}},
+    {"name": "n_min_rpm", "owner": "m3", "min": 0, "max": 3000, "step": 10, "default": 0, "unit": "rpm", "label": "Min speed",
+     "help": {"what": "Lowest blower speed the controller may command (M3).", "up": "The ball can no longer fall fast; it may float above low targets.", "down": "Allows faster falls; 0 lets the blower stop."}},
+    {"name": "n_max_rpm", "owner": "m3", "min": 1000, "max": 6000, "step": 10, "default": 6000, "unit": "rpm", "label": "Max speed",
+     "help": {"what": "Highest blower speed the controller may command (M3), below the fixed safety maximum.", "up": "Faster climbs are possible.", "down": "Limits climbs; the ball may not reach high targets."}},
+    {"name": "obstacle_speed", "owner": "m3", "min": 1, "max": 10, "step": 1, "default": 3, "unit": "", "label": "Obstacle speed",
+     "help": {"what": "Game: how fast obstacles move toward the tube (steps every 2 s).", "up": "Harder game: less time to dodge.", "down": "Easier game."}},
+    {"name": "centre_mm", "owner": "m4", "min": 100, "max": 900, "step": 5, "default": 500, "unit": "mm", "label": "Centre", "display": {"unit": "cm", "scale": 0.1},
+     "help": {"what": "Centre height of the hold and wave targets (M4).", "up": "Ball held / waving higher.", "down": "Ball held / waving lower. Settings that leave the tube are refused."}},
+    {"name": "amp_up_mm", "owner": "m4", "min": 0, "max": 400, "step": 5, "default": 150, "unit": "mm", "label": "Upper amplitude", "display": {"unit": "cm", "scale": 0.1},
+     "help": {"what": "Wave: how far above the centre the ball goes (M4).", "up": "Bigger upward swing; refused if it would leave the usable range.", "down": "Smaller upward swing; 0 = no upward part."}},
+    {"name": "amp_down_mm", "owner": "m4", "min": 0, "max": 400, "step": 5, "default": 150, "unit": "mm", "label": "Lower amplitude", "display": {"unit": "cm", "scale": 0.1},
+     "help": {"what": "Wave: how far below the centre the ball goes (M4).", "up": "Bigger downward swing; refused if it would leave the usable range.", "down": "Smaller downward swing."}},
+    {"name": "freq_hz", "owner": "m4", "min": 0.05, "max": 2.0, "step": 0.05, "default": 0.2, "unit": "Hz", "label": "Frequency",
+     "help": {"what": "Wave frequency (M4): waves per second. The phase is kept when it changes.", "up": "Faster wave, harder to follow; refused above what the rig can follow.", "down": "Slower wave, followed more accurately."}},
+    {"name": "rise_fall_ratio", "owner": "m4", "min": 0.2, "max": 1.0, "step": 0.05, "default": 0.5, "unit": "", "label": "Rise-to-fall ratio",
+     "help": {"what": "Asymmetric wave (M4): rise time divided by fall time. 1 = symmetric.", "up": "Closer to symmetric (rise as slow as fall).", "down": "Faster rise compared with the fall."}},
+    {"name": "top_assist", "owner": "m4", "min": 0, "max": 1, "step": 0.05, "default": 0, "unit": "", "label": "Top-blower assist", "display": {"unit": "%", "scale": 100},
+     "help": {"what": "How much the top blower helps fast rises (M4). 0 = bottom blower only.", "up": "Faster rises (only useful if the top blower showed a benefit on the rig).", "down": "Less help; 0 switches the top blower assist off."}},
+    {"name": "ff_enable", "owner": "m4", "min": 0, "max": 1, "step": 1, "default": 1, "unit": "", "label": "Feed-forward on",
+     "help": {"what": "Feed-forward (M4): 1 = M4 adds the extra blower speed its model predicts for the coming motion.", "up": "On: the controller only corrects what the model misses, so tracking error is lower.", "down": "Off: the controller alone follows the target, with more lag."}},
+    {"name": "threshold", "owner": "m2", "min": 0, "max": 255, "step": 1, "default": 200, "unit": "", "label": "Detection threshold",
+     "help": {"what": "Ball detection brightness threshold (M2): pixels brighter than this count as ball.", "up": "Fewer false detections from glare, but the ball can be missed in weak light.", "down": "The ball is found in weak light, but reflections may be taken for it."}},
+    {"name": "filter_strength", "owner": "m2", "min": 0, "max": 1, "step": 0.05, "default": 0.5, "unit": "", "label": "Filter strength",
+     "help": {"what": "Height filter strength (M2), 0 to 1: trades smoothing against speed.", "up": "Smoother height, slightly more lag.", "down": "Faster height, more noise."}}
+  ],
+  "read_only_limits": [
+    {"name": "height_timeout_ms",    "owner": "m3", "value": 200},
+    {"name": "fan_state_timeout_ms", "owner": "m3", "value": 100},
+    {"name": "abs_max_rpm",          "owner": "m3", "value": 6000},
+    {"name": "max_power_pm",         "owner": "m3", "value": 900},
+    {"name": "launch_push_ms",       "owner": "m3", "value": 1500}
+  ],
+  "commands": {
+    "start":       {"owner": "m3"},
+    "stop":        {"owner": "m3"},
+    "reset":       {"owner": "m3"},
+    "recalibrate": {"owner": "m2"},
+    "mode":        {"owner": ["m3", "m4"], "map": {"hold": {"m3": "hold", "m4": "hold"}, "sine": {"m3": "wave", "m4": "sine"}, "asym": {"m3": "wave", "m4": "asym"}, "game": {"m3": "game"}}}
+  }
+}
