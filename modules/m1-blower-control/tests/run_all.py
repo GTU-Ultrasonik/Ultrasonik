@@ -220,7 +220,7 @@ def main() -> int:
     except Exception as e:  # noqa: BLE001 - the report must still be written
         lines += ["", f"Plots skipped: {e}"]
     if plots:
-        lines += ["", "## Plots", ""] + [f"- plots/{p}" for p in plots]
+        lines += ["", "## Plots", ""] + [f"![{p}](plots/{p})" for p in plots]
         lines += ["", f"Characterization dataset of this run: dataset_test_{osname}/ (validated, 3 repetitions)."]
 
     lines += ["", "## All test cases", "", "| Suite | Test | Result | Message |", "|---|---|---|---|"]
