@@ -24,10 +24,15 @@ import {
 import type { TwinConfig } from './config';
 import type { Dimensions } from './dimensions';
 import type { RigView } from './store';
+import { GAME_COUNTDOWN, GAME_OVER, GAME_PLAYING } from './wire';
 
-const COLOR_LED_DIMMED = new Color(0x15181d);
-const COLOR_LED_OFF = new Color(0x2b313a);
-const COLOR_LED_BALL = new Color(0x39e27a);
+// Colours of the LED strips, as the game board lights them (M5 game_config.h).
+const COLOR_STRIP_DIMMED = new Color(0x1a1f26); // not in game mode
+const COLOR_STRIP_WAITING = new Color(0x3a414b); // game mode, waiting or zone not known
+const COLOR_STRIP_COUNTDOWN = new Color(0xff7a00);
+const COLOR_STRIP_TARGET = new Color(0x00d04a); // the two strips around the target zone
+const COLOR_STRIP_HELD = new Color(0x2f6bff); // the ball is in the target zone
+const COLOR_STRIP_OVER = new Color(0xff2a2a);
 const BLADES = 6;
 
 function impeller(diameter: number, name: string): Group {
@@ -69,8 +74,8 @@ export class RigScene {
   readonly focusHeight: number;
   readonly extent: number;
 
-  private readonly ledColumns: number;
-  private readonly ledLevels: number;
+  private readonly strips: number;
+  private readonly stripLeds: number;
   private ledKey = '';
 
   constructor(
@@ -208,7 +213,7 @@ export class RigScene {
     this.topImpeller = add(impeller(topDiameter * 0.72, 'top-impeller'), 'top-impeller');
     this.topImpeller.position.set(0, topCentre, topWidth / 2 + 1.5);
 
-    // --- Base and column -----------------------------------------------------------------------
+    // --- Base and the wooden board beside the tube (it carries the LED strips) -----------------------------------------------------------------------
     const baseThickness = d.get('base.thickness');
     const baseTop = bottomCentre - bottomDiameter / 2;
     const wood = new MeshLambertMaterial({ color: 0x6d5a45 });
@@ -223,7 +228,13 @@ export class RigScene {
       new Mesh(new BoxGeometry(d.get('column.width'), columnHeight, d.get('column.depth')), wood),
       'column',
     );
-    column.position.set(0, baseTop + columnHeight / 2, -d.get('column.distance_behind_axis'));
+    const boardWidth = d.get('column.width');
+    column.position.set(
+      d.get('column.distance_beside_axis') + boardWidth / 2,
+      baseTop + columnHeight / 2,
+      0,
+    );
+    const boardFront = d.get('column.depth') / 2;
 
     // --- Real ball, ghost ball and target marker -------------------------------------------------
     const sphere = new SphereGeometry(ballRadius, 32, 16);
@@ -263,55 +274,76 @@ export class RigScene {
     this.target.rotation.x = Math.PI / 2;
     this.target.visible = false;
 
-    // --- LED game display: columns are the distance to the tube, levels are height zones --------
-    this.ledColumns = d.get('led.columns');
-    this.ledLevels = d.get('led.levels');
+    // --- LED strips of the zone game: one per zone boundary, beside the tube ------------------
+    this.strips = d.get('led.strips');
+    this.stripLeds = d.get('led.strip_leds');
     const pitch = d.get('led.pitch');
     const ledSize = d.get('led.size');
-    const firstColumn = d.get('led.first_column_distance');
-    const ledBottom = d.get('led.bottom_height');
-    const board = add(
-      new Mesh(
-        new BoxGeometry(this.ledColumns * pitch, this.ledLevels * pitch, 3),
+    const firstLed = d.get('led.first_distance');
+    const lowestStrip = d.get('led.lowest_strip_height');
+    const stripStep = (d.get('led.highest_strip_height') - lowestStrip) / (this.strips - 1);
+    const stripLength = (this.stripLeds - 1) * pitch + ledSize + 4;
+    const backing = add(
+      new InstancedMesh(
+        new BoxGeometry(stripLength, ledSize + 4, 2),
         new MeshLambertMaterial({ color: 0x0c0e11 }),
+        this.strips,
       ),
-      'led-board',
-    );
-    board.position.set(
-      firstColumn + ((this.ledColumns - 1) * pitch) / 2,
-      ledBottom + (this.ledLevels * pitch) / 2,
-      -1.5,
+      'led-strips',
     );
     this.leds = add(
       new InstancedMesh(
         new BoxGeometry(ledSize, ledSize, 2),
         new MeshBasicMaterial({ color: 0xffffff }),
-        this.ledColumns * this.ledLevels,
+        this.strips * this.stripLeds,
       ),
       'leds',
     );
-    for (let column_ = 1; column_ <= this.ledColumns; column_ += 1) {
-      for (let level = 1; level <= this.ledLevels; level += 1) {
-        const index = this.ledIndex(column_, level);
-        // Column 1 is the one next to the tube.
-        matrix.makeTranslation(
-          firstColumn + (column_ - 1) * pitch,
-          ledBottom + (level - 0.5) * pitch,
-          1,
-        );
+    for (let strip = 0; strip < this.strips; strip += 1) {
+      const height = lowestStrip + strip * stripStep;
+      // On the front of the board: a dark strip, the LEDs on it.
+      matrix.makeTranslation(firstLed + ((this.stripLeds - 1) * pitch) / 2, height, boardFront + 1);
+      backing.setMatrixAt(strip, matrix);
+      for (let led = 0; led < this.stripLeds; led += 1) {
+        // LED 0 is the one next to the tube.
+        matrix.makeTranslation(firstLed + led * pitch, height, boardFront + 3);
+        const index = this.ledIndex(strip, led);
         this.leds.setMatrixAt(index, matrix);
-        this.leds.setColorAt(index, COLOR_LED_DIMMED);
+        this.leds.setColorAt(index, COLOR_STRIP_DIMMED);
       }
     }
+    backing.instanceMatrix.needsUpdate = true;
     this.leds.instanceMatrix.needsUpdate = true;
 
     this.focusHeight = (topCentre + topDiameter / 2 + (baseTop - baseThickness)) / 2;
     this.extent = topCentre + topDiameter / 2 - (baseTop - baseThickness);
   }
 
-  /** Index of the LED at a column (1 = next to the tube) and a level (1 = lowest). */
-  ledIndex(column: number, level: number): number {
-    return (column - 1) * this.ledLevels + (level - 1);
+  /** Index of an LED: strip 0 is the lowest, LED 0 the one next to the tube. */
+  ledIndex(strip: number, led: number): number {
+    return strip * this.stripLeds + led;
+  }
+
+  /** The colour of each strip (lowest first) for a picture of the rig. */
+  stripColours(view: RigView): Color[] {
+    const all = (colour: Color): Color[] => Array.from({ length: this.strips }, () => colour);
+    if (!view.gameActive) {
+      return all(COLOR_STRIP_DIMMED);
+    }
+    if (view.gamePhase === GAME_COUNTDOWN) {
+      return all(COLOR_STRIP_COUNTDOWN);
+    }
+    if (view.gamePhase === GAME_OVER) {
+      return all(COLOR_STRIP_OVER);
+    }
+    const colours = all(COLOR_STRIP_WAITING);
+    const zone = view.gameZone;
+    if (view.gamePhase === GAME_PLAYING && zone !== null && zone >= 0 && zone < this.strips - 1) {
+      const lit = view.gameInZone === true ? COLOR_STRIP_HELD : COLOR_STRIP_TARGET;
+      colours[zone] = lit;
+      colours[zone + 1] = lit;
+    }
+    return colours;
   }
 
   /**
@@ -341,15 +373,16 @@ export class RigScene {
       this.topImpeller.rotation.z -= shownRpm * turnsPerSecond * elapsedS * Math.PI * 2;
     }
 
-    const key = view.gameActive ? `game:${view.ballLevel ?? 0}` : 'dimmed';
+    const key = view.gameActive
+      ? `game:${view.gamePhase}:${view.gameZone}:${view.gameInZone}`
+      : 'dimmed';
     if (key !== this.ledKey) {
       this.ledKey = key;
-      const off = view.gameActive ? COLOR_LED_OFF : COLOR_LED_DIMMED;
-      for (let index = 0; index < this.ledColumns * this.ledLevels; index += 1) {
-        this.leds.setColorAt(index, off);
-      }
-      if (view.gameActive && view.ballLevel !== null) {
-        this.leds.setColorAt(this.ledIndex(1, view.ballLevel), COLOR_LED_BALL);
+      const colours = this.stripColours(view);
+      for (let strip = 0; strip < this.strips; strip += 1) {
+        for (let led = 0; led < this.stripLeds; led += 1) {
+          this.leds.setColorAt(this.ledIndex(strip, led), colours[strip]);
+        }
       }
       if (this.leds.instanceColor !== null) {
         this.leds.instanceColor.needsUpdate = true;

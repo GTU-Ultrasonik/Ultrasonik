@@ -7,7 +7,7 @@ is flown again; nothing has to be typed in a terminal.
 |---|---|
 | `scenario_easy.toml` | 60 s flight, 9 commands, 1 refused |
 | `scenario_hard.toml` | 120 s flight, every mode, 29 commands, 5 refused |
-| `scenario_game.toml` | 70 s flight: game mode switched on and off (M4's side of the game) |
+| `scenario_game.toml` | 70 s flight: the zone game on and off, with a simulated player; M4 keeps the settings sent during the game |
 | `scenario_blank.toml` | no commands: for writing your own |
 | `model_parameters.json` | the model M4 believes in (trajectory checks, feed-forward, ghost ball) |
 | `sessions/last_scenario.jsonl` | the last flight of `run_scenario.py` (the one "Scenario" shows) |

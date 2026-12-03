@@ -7,10 +7,8 @@ import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_CONFIG } from '../../src/config';
 import { SessionError, parseSession } from '../../src/session';
-import { RigStore, levelOf } from '../../src/store';
+import { RigStore } from '../../src/store';
 import { parseMessage } from '../../src/wire';
-
-const LEVELS = 8;
 
 function height(rx: number, value: number, valid = true): Record<string, unknown> {
   return {
@@ -52,7 +50,7 @@ function ghost(rx: number, value: number): Record<string, unknown> {
 }
 
 function store(): RigStore {
-  return new RigStore(DEFAULT_CONFIG, LEVELS);
+  return new RigStore(DEFAULT_CONFIG);
 }
 
 describe('parseMessage', () => {
@@ -257,27 +255,34 @@ describe('RigStore.viewAt', () => {
     expect(rig.viewAt(9001, 'live').noData).toBe(false);
   });
 
-  it('lights the ball level only in game mode', () => {
+  it('shows the zone game only in game mode', () => {
     const rig = store();
     rig.ingest(height(1000, 500));
-    rig.ingest(status(1000));
-    expect(rig.viewAt(1001, 'live')).toMatchObject({ gameActive: false, ballLevel: null });
-    rig.ingest(status(1033, { mode: 'game', game_phase: 'playing', game_score: 4 }));
+    rig.ingest(status(1000, { game_zone: 2, game_in_zone: true }));
+    expect(rig.viewAt(1001, 'live')).toMatchObject({
+      gameActive: false,
+      gameZone: null,
+      gameInZone: null,
+    });
+    rig.ingest(
+      status(1033, {
+        mode: 'game',
+        game_phase: 'playing',
+        game_score: 4,
+        game_zone: 3,
+        game_in_zone: true,
+      }),
+    );
     expect(rig.viewAt(1034, 'live')).toMatchObject({
       gameActive: true,
       gamePhase: 'playing',
       gameScore: 4,
-      ballLevel: 5,
+      gameZone: 3,
+      gameInZone: true,
     });
-  });
-
-  it('splits the usable range into equal levels', () => {
-    expect(levelOf(50, 50, 950, 8)).toBe(1);
-    expect(levelOf(162.4, 50, 950, 8)).toBe(1);
-    expect(levelOf(162.6, 50, 950, 8)).toBe(2);
-    expect(levelOf(949, 50, 950, 8)).toBe(8);
-    expect(levelOf(2000, 50, 950, 8)).toBe(8);
-    expect(levelOf(-10, 50, 950, 8)).toBe(1);
+    // A control board that does not send the zone yet: shown as not known.
+    rig.ingest(status(1066, { mode: 'game', game_phase: 'playing', game_score: 4 }));
+    expect(rig.viewAt(1067, 'live')).toMatchObject({ gameZone: null, gameInZone: null });
   });
 
   it('starts again when the gateway restarts (receive time jumps back)', () => {

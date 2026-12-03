@@ -25,6 +25,10 @@ import { parseSession } from './session';
 import { EMPTY_VIEW, RigStore, type RigView, type SourceKind } from './store';
 import { KEY_RECEIVED } from './wire';
 
+/** Where the camera looks across the rig (mm from the tube axis): the board is to the right. */
+const WHOLE_RIG_CENTRE_X = 80;
+const CLOSE_UP_CENTRE_X = 60;
+
 export interface TwinOptions {
   /** Display settings that differ from the defaults. */
   config?: Partial<TwinConfig>;
@@ -115,7 +119,7 @@ export class Twin {
   ) {
     this.config = { ...DEFAULT_CONFIG, ...options.config };
     const dimensions = options.dimensions ?? loadDimensions();
-    this.store = new RigStore(this.config, dimensions.get('led.levels'));
+    this.store = new RigStore(this.config);
     this.liveClock = new GatewayClock(this.config.clockWindowMs);
     this.rig = new RigScene(dimensions, this.config);
 
@@ -145,7 +149,7 @@ export class Twin {
     this.camera = new PerspectiveCamera(32, 1, 10, extent * 12);
     this.camera.position.set(extent * 0.55, this.rig.focusHeight + extent * 0.1, extent * 1.86);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.target.set(40, this.rig.focusHeight, 0);
+    this.controls.target.set(WHOLE_RIG_CENTRE_X, this.rig.focusHeight, 0);
     this.controls.enablePan = false;
     this.controls.minDistance = extent * 0.15;
     this.controls.maxDistance = extent * 4;
@@ -172,11 +176,16 @@ export class Twin {
     const extent = this.rig.extent;
     if (on) {
       this.followHeight = this.view.ballMm ?? this.view.targetMm ?? this.rig.focusHeight;
-      this.controls.target.set(0, this.followHeight, 0);
-      this.camera.position.set(extent * 0.2, this.followHeight + extent * 0.06, extent * 0.62);
+      // Centred between the tube and the LED strips on the board beside it.
+      this.controls.target.set(CLOSE_UP_CENTRE_X, this.followHeight, 0);
+      this.camera.position.set(
+        CLOSE_UP_CENTRE_X + extent * 0.12,
+        this.followHeight + extent * 0.06,
+        extent * 0.62,
+      );
     } else {
       this.followHeight = this.rig.focusHeight;
-      this.controls.target.set(40, this.rig.focusHeight, 0);
+      this.controls.target.set(WHOLE_RIG_CENTRE_X, this.rig.focusHeight, 0);
       this.camera.position.set(extent * 0.55, this.rig.focusHeight + extent * 0.1, extent * 1.86);
     }
     this.controls.update();

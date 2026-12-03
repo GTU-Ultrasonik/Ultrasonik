@@ -25,15 +25,16 @@
     { "id": "base.width", "value": 450, "unit": "mm", "source": "design value" },
     { "id": "base.depth", "value": 300, "unit": "mm", "source": "design value" },
     { "id": "base.thickness", "value": 18, "unit": "mm", "source": "design value" },
-    { "id": "column.width", "value": 40, "unit": "mm", "source": "design value" },
-    { "id": "column.depth", "value": 40, "unit": "mm", "source": "design value" },
+    { "id": "column.width", "value": 160, "unit": "mm", "source": "design value: wooden board beside the tube (right), carrying the LED strips" },
+    { "id": "column.depth", "value": 18, "unit": "mm", "source": "design value: board thickness" },
     { "id": "column.height", "value": 1380, "unit": "mm", "source": "design value" },
-    { "id": "column.distance_behind_axis", "value": 80, "unit": "mm", "source": "design value" },
-    { "id": "led.columns", "value": 7, "unit": "count", "source": "documentation, Section 8.3" },
-    { "id": "led.levels", "value": 8, "unit": "count", "source": "documentation, Section 8.3" },
-    { "id": "led.pitch", "value": 20, "unit": "mm", "source": "design value" },
-    { "id": "led.size", "value": 10, "unit": "mm", "source": "design value" },
-    { "id": "led.first_column_distance", "value": 110, "unit": "mm", "source": "design value" },
-    { "id": "led.bottom_height", "value": 400, "unit": "mm", "source": "design value" }
+    { "id": "column.distance_beside_axis", "value": 60, "unit": "mm", "source": "design value: near edge of the board from the tube axis, clear of the plenum" },
+    { "id": "led.strips", "value": 7, "unit": "count", "source": "zone game, contract 1.1.0 (M5 game_core.h): one strip per zone boundary" },
+    { "id": "led.strip_leds", "value": 8, "unit": "count", "source": "zone game, contract 1.1.0 (M5 game_core.h)" },
+    { "id": "led.pitch", "value": 16.6, "unit": "mm", "source": "design value: WS2812 strip, 60 LEDs per metre" },
+    { "id": "led.size", "value": 5, "unit": "mm", "source": "design value: 5050 LED" },
+    { "id": "led.first_distance", "value": 70, "unit": "mm", "source": "design value: first LED from the tube axis, on the board" },
+    { "id": "led.lowest_strip_height", "value": 50, "unit": "mm", "source": "M5 game board default: the usable range split into six equal zones" },
+    { "id": "led.highest_strip_height", "value": 950, "unit": "mm", "source": "M5 game board default: the usable range split into six equal zones" }
   ]
 }

@@ -75,9 +75,8 @@ function measure(rig: RigScene): Record<string, number> {
     .map((centre) => centre.y)
     .sort((a, b) => a - b);
   const leds = instanceCentres(rig, 'leds');
-  const ledColumns = distinct(leds.map((centre) => centre.x));
-  const ledLevels = distinct(leds.map((centre) => centre.y));
-  const ledPitch = ledColumns[1] - ledColumns[0];
+  const ledPlaces = distinct(leds.map((centre) => centre.x));
+  const stripHeights = distinct(leds.map((centre) => centre.y));
   return {
     'tube.length': size(rig, 'tube-outer').y,
     'tube.outer_diameter': size(rig, 'tube-outer').x,
@@ -103,13 +102,14 @@ function measure(rig: RigScene): Record<string, number> {
     'column.width': size(rig, 'column').x,
     'column.depth': size(rig, 'column').z,
     'column.height': size(rig, 'column').y,
-    'column.distance_behind_axis': -box(rig, 'column').getCenter(new Vector3()).z,
-    'led.columns': ledColumns.length,
-    'led.levels': ledLevels.length,
-    'led.pitch': ledPitch,
+    'column.distance_beside_axis': box(rig, 'column').min.x,
+    'led.strips': stripHeights.length,
+    'led.strip_leds': ledPlaces.length,
+    'led.pitch': ledPlaces[1] - ledPlaces[0],
     'led.size': geometrySize(rig, 'leds').x,
-    'led.first_column_distance': ledColumns[0],
-    'led.bottom_height': ledLevels[0] - (ledLevels[1] - ledLevels[0]) / 2,
+    'led.first_distance': ledPlaces[0],
+    'led.lowest_strip_height': stripHeights[0],
+    'led.highest_strip_height': stripHeights[stripHeights.length - 1],
   };
 }
 
@@ -165,14 +165,24 @@ describe('R4.10: scene sizes against the dimension sheet', () => {
     const centre = box(rig, 'tube-outer').getCenter(new Vector3());
     expect(Math.abs(centre.x)).toBeLessThan(1e-6);
     expect(Math.abs(centre.z)).toBeLessThan(1e-6);
-    // Column 1 of the LED display is the one next to the tube.
+    // The board stands beside the tube, clear of the tube and the plenum, and the strips are
+    // on its front.
+    expect(box(rig, 'column').min.x).toBeGreaterThanOrEqual(box(rig, 'plenum').max.x);
+    expect(box(rig, 'column').min.x).toBeGreaterThanOrEqual(box(rig, 'tube-outer').max.x);
+    expect(box(rig, 'leds').min.z).toBeGreaterThanOrEqual(box(rig, 'column').max.z);
+    expect(box(rig, 'leds').min.x).toBeGreaterThanOrEqual(box(rig, 'column').min.x);
+    expect(box(rig, 'leds').max.x).toBeLessThanOrEqual(box(rig, 'column').max.x);
+    // LED 0 of a strip is the one next to the tube; strip 0 is the lowest.
     const first = new Matrix4();
     const last = new Matrix4();
-    rig.leds.getMatrixAt(rig.ledIndex(1, 1), first);
-    rig.leds.getMatrixAt(rig.ledIndex(d.get('led.columns'), 1), last);
+    const top = new Matrix4();
+    rig.leds.getMatrixAt(rig.ledIndex(0, 0), first);
+    rig.leds.getMatrixAt(rig.ledIndex(0, d.get('led.strip_leds') - 1), last);
+    rig.leds.getMatrixAt(rig.ledIndex(d.get('led.strips') - 1, 0), top);
     expect(new Vector3().setFromMatrixPosition(first).x).toBeLessThan(
       new Vector3().setFromMatrixPosition(last).x,
     );
+    expect(new Vector3().setFromMatrixPosition(top).y).toBe(d.get('led.highest_strip_height'));
     expect(rig.leds.count).toBe(56);
   });
 
@@ -204,9 +214,10 @@ describe('R4.10: scene sizes against the dimension sheet', () => {
       'tube.length': 812.5,
       'marks.spacing': 90,
       'marks.count': 8,
-      'led.pitch': 16.6,
+      'led.pitch': 20,
+      'led.highest_strip_height': 900,
       'plenum.height': 95,
-      'column.distance_behind_axis': 71,
+      'column.distance_beside_axis': 71,
     };
     for (const entry of sheet.entries) {
       if (entry.id in changes) {
@@ -248,20 +259,38 @@ describe('moving parts', () => {
     expect(rig.bottomImpeller.rotation.z).toBe(held);
   });
 
-  it('dims the LED display outside game mode and lights the ball level in game mode', () => {
+  it('lights the strips as the game board does', () => {
     const rig = new RigScene(loadDimensions(), DEFAULT_CONFIG);
-    const colour = (column: number, level: number): number[] => {
-      const index = rig.ledIndex(column, level);
+    const colour = (strip: number): number[] => {
+      const index = rig.ledIndex(strip, 3);
       return Array.from(rig.leds.instanceColor!.array.slice(index * 3, index * 3 + 3));
     };
+    const all = (): number[][] => [0, 1, 2, 3, 4, 5, 6].map(colour);
     rig.apply(view({}), 0.016);
-    const dimmed = colour(1, 3);
-    rig.apply(view({ gameActive: true, ballLevel: 3 }), 0.016);
-    expect(colour(1, 3)).not.toEqual(dimmed);
-    expect(colour(1, 3)[1]).toBeGreaterThan(colour(1, 4)[1]);
-    expect(colour(2, 3)).toEqual(colour(1, 4));
+    const dimmed = colour(0);
+    expect(new Set(all().map(String)).size).toBe(1);
+
+    // Playing, target zone 2: strips 2 and 3 green; in the zone they turn blue.
+    rig.apply(view({ gameActive: true, gamePhase: 'playing', gameZone: 2, gameInZone: false }), 0.016);
+    const green = colour(2);
+    expect(colour(3)).toEqual(green);
+    expect(green[1]).toBeGreaterThan(green[0]);
+    expect(colour(1)).not.toEqual(green);
+    expect(colour(4)).not.toEqual(green);
+    rig.apply(view({ gameActive: true, gamePhase: 'playing', gameZone: 2, gameInZone: true }), 0.016);
+    expect(colour(2)[2]).toBeGreaterThan(colour(2)[1]);
+
+    // Countdown and game over light every strip; no zone known: none is singled out.
+    rig.apply(view({ gameActive: true, gamePhase: 'countdown' }), 0.016);
+    expect(new Set(all().map(String)).size).toBe(1);
+    expect(colour(0)[0]).toBeGreaterThan(colour(0)[2]);
+    rig.apply(view({ gameActive: true, gamePhase: 'playing', gameZone: null }), 0.016);
+    expect(new Set(all().map(String)).size).toBe(1);
+    rig.apply(view({ gameActive: true, gamePhase: 'playing', gameZone: 9 }), 0.016);
+    expect(new Set(all().map(String)).size).toBe(1);
+
     rig.apply(view({}), 0.016);
-    expect(colour(1, 3)).toEqual(dimmed);
+    expect(colour(2)).toEqual(dimmed);
   });
 });
 
@@ -276,7 +305,9 @@ describe('dimension sheet', () => {
     expect(d.get('tube.inner_diameter')).toBe(46);
     expect(d.get('ball.diameter')).toBe(40);
     expect(d.get('marks.spacing')).toBe(100);
-    expect(d.get('led.columns') * d.get('led.levels')).toBe(56);
+    expect(d.get('led.strips') * d.get('led.strip_leds')).toBe(56);
+    expect(d.get('led.lowest_strip_height')).toBe(DEFAULT_CONFIG.usableMinMm);
+    expect(d.get('led.highest_strip_height')).toBe(DEFAULT_CONFIG.usableMaxMm);
     expect(d.ballFloor).toBe(20);
     expect(d.ballCeiling).toBe(980);
   });

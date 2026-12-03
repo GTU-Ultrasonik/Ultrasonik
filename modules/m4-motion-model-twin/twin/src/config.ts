@@ -41,8 +41,8 @@ export interface TwinConfig {
    */
   maxFrameRate: number;
   /**
-   * Height range split into the eight game levels, used only to light the ball's level on
-   * the LED display. Design values until the measured usable range is known.
+   * Usable height range: shaded on the height gauge. Design values until the measured
+   * usable range is known.
    */
   usableMinMm: number;
   usableMaxMm: number;

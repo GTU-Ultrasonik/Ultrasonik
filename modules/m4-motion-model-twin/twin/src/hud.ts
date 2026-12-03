@@ -77,6 +77,10 @@ const STYLE = `
   font: 12px/1 ui-monospace, "Cascadia Mono", monospace; color: #8a97a8; transform: translateY(50%); }
 .twin-gauge-tick::after { content: ""; position: absolute; right: -10px; top: 50%; width: 6px;
   height: 1px; background: #5b6879; }
+.twin-gauge-zone { position: absolute; left: -4px; right: -4px; border-radius: 4px;
+  background: rgba(0, 208, 74, 0.35); border: 2px solid #00d04a; }
+.twin-gauge-zone[data-in] { background: rgba(47, 107, 255, 0.45); border-color: #2f6bff; }
+.twin-gauge-zone[hidden] { display: none; }
 .twin-gauge-mark { position: absolute; transform: translateY(50%); }
 .twin-gauge-mark[hidden] { display: none; }
 .twin-gauge-mark[data-mark="target"] { left: -6px; right: -6px; height: 3px; background: #ffffff;
@@ -156,6 +160,9 @@ export interface GaugeRange {
   usableMaxMm: number;
 }
 
+/** Zones of the zone game: the usable range split evenly (M5 game board default). */
+const GAME_ZONES = 6;
+
 const DEFAULT_RANGE: GaugeRange = { tubeMm: 1000, usableMinMm: 50, usableMaxMm: 950 };
 
 export class Hud {
@@ -168,6 +175,7 @@ export class Hud {
   private readonly toast: HTMLDivElement;
 
   private readonly gauge: HTMLDivElement;
+  private gaugeZone: HTMLDivElement | null = null;
   private readonly gaugeMarks = new Map<string, HTMLDivElement>();
 
   constructor(container: HTMLElement, private readonly range: GaugeRange = DEFAULT_RANGE) {
@@ -254,6 +262,12 @@ export class Hud {
       tick.textContent = `${mm / 10}`;
       track.appendChild(tick);
     }
+    // Target zone of the zone game: the usable range split into six zones, as the game board.
+    this.gaugeZone = document_.createElement('div');
+    this.gaugeZone.className = 'twin-gauge-zone';
+    this.gaugeZone.setAttribute('data-twin', 'gauge-zone');
+    this.gaugeZone.hidden = true;
+    track.appendChild(this.gaugeZone);
     for (const name of ['target', 'ghost', 'ball']) {
       const mark = document_.createElement('div');
       mark.className = 'twin-gauge-mark';
@@ -264,6 +278,35 @@ export class Hud {
     }
     gauge.appendChild(track);
     return gauge;
+  }
+
+  private placeZone(view: RigView): void {
+    const zone = this.gaugeZone;
+    if (zone === null) {
+      return;
+    }
+    const shown =
+      view.gameActive && view.gamePhase === 'playing' && view.gameZone !== null
+        ? view.gameZone
+        : null;
+    const key = shown === null ? '' : `${shown}|${view.gameInZone === true}`;
+    if (this.shown.get('gauge-zone') === key) {
+      return;
+    }
+    this.shown.set('gauge-zone', key);
+    const zones = GAME_ZONES;
+    zone.hidden = shown === null || shown < 0 || shown >= zones;
+    if (!zone.hidden && shown !== null) {
+      const { tubeMm, usableMinMm, usableMaxMm } = this.range;
+      const step = (usableMaxMm - usableMinMm) / zones;
+      zone.style.bottom = `${(100 * (usableMinMm + shown * step)) / tubeMm}%`;
+      zone.style.height = `${(100 * step) / tubeMm}%`;
+      if (view.gameInZone === true) {
+        zone.setAttribute('data-in', '');
+      } else {
+        zone.removeAttribute('data-in');
+      }
+    }
   }
 
   private placeMark(name: string, mm: number | null): void {
@@ -413,8 +456,14 @@ export class Hud {
     if (!view.gameActive) {
       this.set('game', 'off');
     } else {
-      const phase = view.gamePhase ?? 'on';
-      this.set('game', view.gameScore === null ? phase : `${phase}, score ${view.gameScore}`);
+      const parts = [view.gamePhase ?? 'on'];
+      if (view.gameScore !== null) {
+        parts.push(`score ${view.gameScore}`);
+      }
+      if (view.gameZone !== null && view.gamePhase === 'playing') {
+        parts.push(`zone ${view.gameZone + 1}${view.gameInZone === true ? ' ✓' : ''}`);
+      }
+      this.set('game', parts.join(', '));
     }
 
     let text = '';
@@ -439,6 +488,7 @@ export class Hud {
       origin === null || view.timeMs === null ? null : origin.atS + origin.ageMs / 1000;
     this.showCommands(view.commands, nowS);
 
+    this.placeZone(view);
     this.placeMark('target', view.targetMm);
     this.placeMark('ghost', view.ghostMm);
     this.placeMark('ball', view.ballMm);

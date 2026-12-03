@@ -82,7 +82,7 @@ upper_amplitude = 350                        # large wave, 150 to 850 mm
 
 [[command]]
 at_s = 104
-mode = "game"                                # the game board sets the target; M4 drops the wave
+mode = "game"                                # zone game: the player flies the ball; M4 drops the wave
 
 [[command]]
 at_s = 108

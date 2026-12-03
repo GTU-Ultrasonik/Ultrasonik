@@ -69,12 +69,14 @@ export interface RigView {
   bottomRpm: number | null;
   /** Applied power of the top blower in per mille. */
   topPower: number | null;
-  /** True in game mode; the LED display is dimmed otherwise. */
+  /** True in game mode; the LED strips are dimmed otherwise. */
   gameActive: boolean;
   gamePhase: string | null;
   gameScore: number | null;
-  /** Game level of the ball, 1 (lowest) to the number of levels, or `null`. */
-  ballLevel: number | null;
+  /** Target zone of the zone game (0 = lowest), or `null` when not known. */
+  gameZone: number | null;
+  /** The ball is inside the target zone, or `null` when not known. */
+  gameInZone: boolean | null;
   /** The latest commands up to this moment and the next ones after it, oldest first. */
   commands: CommandLine[];
 }
@@ -97,15 +99,10 @@ export const EMPTY_VIEW: RigView = {
   gameActive: false,
   gamePhase: null,
   gameScore: null,
-  ballLevel: null,
+  gameZone: null,
+  gameInZone: null,
   commands: [],
 };
-
-/** Game level (1 = lowest) of a height when the usable range is split into equal levels. */
-export function levelOf(heightMm: number, minMm: number, maxMm: number, levels: number): number {
-  const share = (heightMm - minMm) / (maxMm - minMm);
-  return Math.min(levels, Math.max(1, Math.floor(share * levels) + 1));
-}
 
 export class RigStore {
   private readonly heights = new NumberTimeline();
@@ -130,10 +127,7 @@ export class RigStore {
   /** How often the gateway's receive time jumped back (the gateway restarted). */
   gatewayRestarts = 0;
 
-  constructor(
-    private readonly config: TwinConfig,
-    private readonly levels: number,
-  ) {}
+  constructor(private readonly config: TwinConfig) {}
 
   get firstTime(): number | null {
     return this.oldestRx;
@@ -299,10 +293,8 @@ export class RigStore {
       gameActive,
       gamePhase: gameActive ? (status?.gamePhase ?? null) : null,
       gameScore: gameActive ? (status?.gameScore ?? null) : null,
-      ballLevel:
-        gameActive && ballMm !== null
-          ? levelOf(ballMm, config.usableMinMm, config.usableMaxMm, this.levels)
-          : null,
+      gameZone: gameActive ? (status?.gameZone ?? null) : null,
+      gameInZone: gameActive ? (status?.gameInZone ?? null) : null,
       commands: this.commandsAt(t),
     };
   }

@@ -166,6 +166,7 @@ def fly(
         record_session=True,
         ghost_model=model,
         record_commands=True,
+        play_game=True,
     )
 
 
@@ -192,7 +193,9 @@ def summary(scenario: Scenario, result: SimulationResult, model_note: str) -> st
             lines.append(f"{head}  -> REFUSED: {decision.reason}")
     # Errors only while the ball is flown: after launch and before a fault.
     end_s = scenario.fault_at_s if scenario.fault_at_s is not None else math.inf
-    flying = (result.time_s >= _SETTLED_S) & (result.time_s < end_s)
+    # In game mode the player flies the ball, not M4: those frames, and the climb back from
+    # the grille after a game, are left out.
+    flying = (result.time_s >= _SETTLED_S) & (result.time_s < end_s) & ~_after_game(result)
     if flying.any():
         error = float(np.sqrt(np.mean((result.height_mm - result.target_mm)[flying] ** 2)))
         lines += ["", f"Ball vs target after launch (RMS): {error:.1f} mm"]
@@ -202,6 +205,18 @@ def summary(scenario: Scenario, result: SimulationResult, model_note: str) -> st
     refused = sum(1 for _, decision in result.decisions if not decision.accepted)
     lines.append(f"Commands: {len(result.decisions)}, refused: {refused}")
     return "\n".join(lines) + "\n"
+
+
+def _after_game(result: SimulationResult) -> np.ndarray:
+    """Frames in game mode and up to _SETTLED_S after a game ended."""
+    if len(result.time_s) < 2 or not result.game_active.any():
+        return np.zeros(len(result.time_s), dtype=bool)
+    frame_s = float(result.time_s[1] - result.time_s[0])
+    reach = int(round(_SETTLED_S / frame_s))
+    marked = result.game_active.copy()
+    for end in np.flatnonzero(result.game_active[:-1] & ~result.game_active[1:]):
+        marked[end + 1 : end + 1 + reach] = True
+    return marked
 
 
 def _ghost_error_mm(result: SimulationResult, end_s: float = math.inf) -> float | None:

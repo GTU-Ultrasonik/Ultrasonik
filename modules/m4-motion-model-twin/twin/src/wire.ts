@@ -40,6 +40,10 @@ const KEY_BOTTOM_POWER = 'bottom_power';
 const KEY_TOP_POWER = 'top_power';
 const KEY_GAME_PHASE = 'game_phase';
 const KEY_GAME_SCORE = 'game_score';
+// Zone game (contract 1.1.0): target zone (0 = lowest) and whether the ball is in it. Not yet
+// in the contract's status message; read when present.
+const KEY_GAME_ZONE = 'game_zone';
+const KEY_GAME_IN_ZONE = 'game_in_zone';
 const KEY_FAULT = 'fault';
 
 // model_height
@@ -59,6 +63,9 @@ export const STATE_LAUNCH = 'launch';
 export const STATE_RUN = 'run';
 export const STATE_FAULT = 'fault';
 export const MODE_GAME = 'game';
+export const GAME_COUNTDOWN = 'countdown';
+export const GAME_PLAYING = 'playing';
+export const GAME_OVER = 'over';
 
 /** What the control board reports about the rig at one moment. */
 export interface StatusSample {
@@ -71,6 +78,8 @@ export interface StatusSample {
   topPower: number;
   gamePhase: string | null;
   gameScore: number | null;
+  gameZone: number | null;
+  gameInZone: boolean | null;
   fault: number;
 }
 
@@ -139,6 +148,8 @@ export function parseMessage(message: unknown): TwinEvent | null {
         topPower: numberOrNull(fields[KEY_TOP_POWER]) ?? 0,
         gamePhase: typeof gamePhase === 'string' ? gamePhase : null,
         gameScore: numberOrNull(fields[KEY_GAME_SCORE]),
+        gameZone: numberOrNull(fields[KEY_GAME_ZONE]),
+        gameInZone: typeof fields[KEY_GAME_IN_ZONE] === 'boolean' ? (fields[KEY_GAME_IN_ZONE] as boolean) : null,
         fault: isNumber(fault) ? fault : 0,
       },
     };

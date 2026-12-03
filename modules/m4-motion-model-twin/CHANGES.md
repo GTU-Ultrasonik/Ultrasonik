@@ -169,3 +169,34 @@ change; every size of the rig is still the dimension sheet's (R4.10).
   without a graphics card the detailed (PBR) shading doubled the frame time (R4.11: 95th
   percentile 33 ms against 17 ms for the whole rig). The rig now uses simple Lambert shading
   and draws the tube as two transparent layers instead of four: 16.8 ms in the close-up.
+
+# Changes: the zone game of contract 1.1.0 (December 2026)
+
+*Why:* M5 replaced the obstacle game with the zone game (PR #57, contract 1.1.0). Seven LED
+strips beside the tube mark six zones; the game board lights the two around a target zone,
+and the player holds the ball there with a potentiometer that sets the bottom blower
+directly. The trajectory program needs no change: in game mode it already stops its wave,
+and M3 now ignores its targets while the game is played.
+
+- **Status fields** (`wire.py`, `twin/src/wire.ts`): `game_zone` (0 = lowest) and
+  `game_in_zone`, read and written when present. **Provisional names:** the contract's
+  status message does not carry them yet; M3 and M5 have to agree on them. Without them the
+  twin shows the phase and score only.
+- **Demo flights** (`zone_game.py`, `simulation.py`, `scenario.py`): with `play_game`
+  (on for scenario files), game mode plays the zone game: the game board's rules (countdown
+  3 s, 3 s in the zone scores, 60 s game, 5 mm hysteresis) and a simulated player on the
+  potentiometer (sees the ball 0.3 s late, turns the knob at a limited speed, shaky hand).
+  Outside `playing` the knob is 0 and the ball rests on the grille. The status has no
+  target in game mode. Tracking errors leave out game mode and the climb back after it.
+  Off by default: the tests and sample sessions are unchanged.
+- **Twin** (`scene.ts`, `store.ts`, `hud.ts`): the 7 x 8 LED display of the obstacle game is
+  replaced by seven strips of eight LEDs on a wooden board beside the tube (right side), at
+  the zone boundaries (5 to 95 cm). Colours as on the game board: dimmed outside the game,
+  orange in the countdown, the two target strips green (blue while the ball is in the zone),
+  red when the game is over. The height gauge shows the target zone as a band; the values
+  show phase, score and zone.
+- **Dimension sheet** (R4.10): the board now stands beside the tube
+  (`column.distance_beside_axis` instead of `column.distance_behind_axis`, 160 x 18 mm); the
+  LED entries describe the strips. Design values until the rig is measured.
+- **Tests**: `tests/test_zone_game.py` (rules, a flight with the game, status fields); the
+  scene and store tests for the strips and the zone.

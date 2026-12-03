@@ -24,6 +24,7 @@ from .config import M4Config
 from .ghost import GhostPredictor
 from .model import ModelParameters, PlantSimulator
 from .trajectory import Decision, TrajectoryGenerator
+from .zone_game import SimulatedPlayer, ZoneGame
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,7 @@ class SimulationResult:
     wanted_rpm: np.ndarray
     feed_forward_rpm: np.ndarray
     assist_level: np.ndarray
+    game_active: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))
     refused: list[tuple[Change, str]] = field(default_factory=list)
     decisions: list[tuple[Change, Decision]] = field(default_factory=list)
     session_lines: list[tuple[int, dict[str, Any]]] = field(default_factory=list)
@@ -81,6 +83,7 @@ def simulate_closed_loop(
     record_session: bool = False,
     ghost_model: ModelParameters | None = None,
     record_commands: bool = False,
+    play_game: bool = False,
 ) -> SimulationResult:
     """Simulates the rig following the trajectory generator for ``duration_s`` seconds.
 
@@ -90,6 +93,11 @@ def simulate_closed_loop(
     started after one second and launched; otherwise the ball starts floating at the target.
     With ``record_session`` and ``record_commands`` every change also goes into the session
     as the gateway's ``command`` and the trajectory program's ``ack``.
+
+    With ``play_game`` game mode is the zone game of contract 1.1.0: a simulated player
+    flies the ball with the potentiometer (``zone_game.py``) and the status carries the game
+    phase, score, zone and whether the ball is in it. Without it the ball holds M4's centre
+    in game mode, as the trajectory program asks.
     """
     gains = gains or ControllerGains()
     rng = np.random.default_rng(seed)
@@ -114,6 +122,10 @@ def simulate_closed_loop(
     if record_session and ghost_model is not None:
         ghost = GhostPredictor(ghost_model, config.ghost, config.rig)
 
+    game = ZoneGame(config.limits.usable_min_mm, config.limits.usable_max_mm, rng)
+    player = SimulatedPlayer(1000.0 * plant_model.hover_rpm / plant_model.bottom_max_rpm, rng)
+    gaming = False
+
     pending = sorted(changes, key=lambda change: change.time_s)
     next_change = 0
     integral = 0.0
@@ -127,6 +139,7 @@ def simulate_closed_loop(
         wanted_rpm=np.zeros(frames),
         feed_forward_rpm=np.zeros(frames),
         assist_level=np.zeros(frames, dtype=int),
+        game_active=np.zeros(frames, dtype=bool),
     )
     board_session, vision_session, model_session = 0x3C0FFEE1, 0x2B1D0C02, 0x4D0DE104
     gateway_session, trajectory_session = 0x5A7E1A05, 0x4D0DE103
@@ -181,7 +194,32 @@ def simulate_closed_loop(
             integral = 0.0
             previous_height = None
 
-        if state == wire.STATE_RUN:
+        in_game = (
+            play_game and state == wire.STATE_RUN and generator.settings.mode == wire.MODE_GAME
+        )
+        if in_game and not gaming:
+            game.start(t)
+            player.reset()
+        elif gaming and not in_game:
+            game.stop()
+            integral = 0.0
+            previous_height = None
+        gaming = in_game
+        if gaming:
+            game.step(t, frame_s, measured)
+
+        if gaming:
+            # M3 in game mode: the blower follows the player's knob; 0 outside playing.
+            knob = (
+                player.turn(t, frame_s, measured, game.zone_centre_mm(game.zone))
+                if game.phase == wire.GAME_PLAYING
+                else 0.0
+            )
+            wanted = knob * plant_model.bottom_max_rpm / 1000.0
+            if knob > 0.0:
+                wanted = max(wanted, plant_model.bottom_min_rpm)
+            top_power, assist = 0.0, 0
+        elif state == wire.STATE_RUN:
             error = target - measured
             integral += gains.ki * error * frame_s
             integral = min(max(integral, -gains.integral_limit_rpm), gains.integral_limit_rpm)
@@ -208,6 +246,7 @@ def simulate_closed_loop(
         result.wanted_rpm[frame] = wanted
         result.feed_forward_rpm[frame] = feed_forward
         result.assist_level[frame] = assist
+        result.game_active[frame] = gaming
 
         if record_session:
             t_ms = int(round(t * 1000.0))
@@ -234,12 +273,16 @@ def simulate_closed_loop(
                     t_ms + board_clock_offset_ms,
                     state=state,
                     mode=generator.settings.mode,
-                    target_mm=target,
+                    target_mm=None if gaming else target,
                     height_mm=measured,
                     bottom_rpm=plant.bottom_rpm,
                     bottom_power=1000.0 * plant.bottom_rpm / plant_model.bottom_max_rpm,
                     top_power=top_power,
                     fault=1 if state == wire.STATE_FAULT else 0,
+                    game_phase=game.phase if gaming else None,
+                    game_score=game.score if gaming else None,
+                    game_zone=game.zone if gaming else None,
+                    game_in_zone=game.in_zone if gaming else None,
                 )
                 result.session_lines.append((t_ms + 3, status_message))
                 if ghost is not None:
