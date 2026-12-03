@@ -1,0 +1,22 @@
+# Tool settings for the Module 4 Python code. Run the tools from the module folder (modules/m4-motion-model-twin/):
+#
+#     ruff check .          (lint)
+#     ruff format --check . (formatting)
+#     pytest                (tests; scripts/run_tests.py runs them and writes the report)
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = ["twin"]
+
+[tool.ruff.lint]
+# E/W: pycodestyle, F: pyflakes, I: import order, B: bugbear, UP: modern syntax
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["ultrasonik_m4"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+addopts = "-ra --import-mode=importlib -p no:cacheprovider"

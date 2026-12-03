@@ -1,0 +1,119 @@
+# Changes: demo with a scenario file (December 2026)
+
+Only an addition for the demo. The existing programs, model, fitting, ghost ball and tests
+are unchanged; no other module and no message is affected.
+
+*Why:* in the demo a visitor chooses the inputs by editing a file, with nothing typed in a
+terminal, and sees the result in the twin.
+
+## Scenario files and `run_scenario.py`
+
+- **`demo/scenario_*.toml`**: `scenario_easy.toml` (60 s, 9 commands, 1 refused),
+  `scenario_hard.toml` (120 s, every mode, 5 refused), `scenario_game.toml` (game mode on
+  and off), `scenario_blank.toml` (no commands, for writing your own). TOML with comments:
+  flight length, model parameter file, camera noise, optional `fault_at_s`, and the
+  gateway's commands with their times.
+- **`demo/model_parameters.json`**: the demo's model (a fit of synthetic data), separate
+  from the programs' `data/model_parameters.json`.
+- **`src/ultrasonik_m4/scenario.py`**: reads and checks a scenario file (unknown keys and
+  settings, times outside the flight, flight-wide keys written inside a command and broken
+  TOML give a message naming the line), flies it with the existing closed-loop simulation on
+  the synthetic rig, and writes a plain-text result: the answer to every command, the
+  tracking error and the ghost ball vs the ball (before a fault, if there is one).
+- **`scripts/run_scenario.py [--scenario FILE] [--watch]`**: writes
+  `twin/public/scenario_session.jsonl`, `demo/sessions/last_scenario.jsonl` and
+  `data/scenario_result.txt`; with `--watch` it flies again whenever the scenario file or
+  its model file is saved. A missing or broken model file falls back to the built-in values,
+  as in the programs (R4.8).
+- **`simulation.simulate_closed_loop(..., record_commands=False)`**: new optional argument.
+  When on, every decision is kept (`SimulationResult.decisions`) and each change's `command`
+  and `ack` are written into the session. Off by default: existing sessions and tests are
+  unchanged.
+- **`tests/test_scenario.py`**: file checks, command order, answers, session content, fault,
+  the script, and that every shipped scenario loads and refuses what its comments say.
+- **`.gitignore`**: the generated scenario sessions.
+
+## Twin page
+
+Only `twin/index.html` and `twin/src/main.ts`; the twin library is unchanged.
+
+- **"Scenario" button**: opens `scenario_session.jsonl` and checks it every 1.5 s, opening it
+  again when it changed. Each check is a plain GET (with a changing query so the browser
+  cache does not answer), so R4.12's read-only check still holds. A missing file gives
+  "No scenario flown yet" (the development server answers a missing file with its own
+  page, which is recognised).
+- **`&follow=1`** does the same for `?session=FILE`.
+- **The "Sample session" button is removed**: that example ends with a fault on purpose (to
+  show the fault display, R4.12) and was mistaken for the scenario. The file stays (the
+  tests use it) and opens with "Open session file".
+- Browser tests: "a followed session file is opened again when it changes", "the Scenario
+  button opens the scenario flight and follows it"; the 7.5 test opens the sample with the
+  file dialog instead of the removed button.
+
+## Documentation
+
+- **`demo/README.md`**: what is in `demo/` and how to start the demo.
+- **`demo/sessions/sample_with_fault.jsonl`**: a copy of the twin's sample session, to open
+  with "Open session file" next to the other demo files.
+- **README**: section "Demo with a scenario file"; the twin section no longer mentions the
+  sample button.
+
+# Changes: critical fixes (December 2026)
+
+Fixes that matter once real rig data arrive. The structure of the code (model functions,
+module layout, names) is unchanged; no other module and no message is affected.
+
+## Camera delay
+
+- New `[model] camera_delay_ms` in `config/m4.toml` (0 until M2 measures it).
+  `fit_model(..., camera_delay_s=...)` and `prediction_error_rms(..., camera_delay_s=...)`
+  move the heights back by that delay before fitting (`dataset.shift_for_delay`);
+  `scripts/fit_model.py` passes it and prints it.
+- *Why:* M2's heights arrive late (camera and filter). Left in, the delay hides in the
+  coefficients: with 40 ms, `tau_top_s` comes out 21 % off while the fit error stays small;
+  undone, every coefficient is within 1 %.
+- Tests (`tests/test_r4_05_fitting.py`): a 40 ms delay is undone; the setting is read in
+  seconds and checked.
+
+## How far the fit can be trusted
+
+- **Standard errors and correlations.** The ball fit computes the covariance from the
+  Jacobian at the solution and reports each coefficient's relative standard error and the
+  correlation of every pair (`FitResult.relative_error`, `FitResult.correlation`, also in
+  `summary()` and so in the model parameter file). A correlation above 0.95 adds a note.
+  *Why:* the RMS error alone cannot show that the data fail to tell two coefficients apart.
+- **Does the rig follow the model?** The measurement noise is estimated from the data
+  (`height_noise_mm`, second differences); `FitResult.mismatch_ratio` = fit error / noise.
+  Above 2 a note says the rig does not follow the model well. *Why:* synthetic data are made
+  by the model itself, so a wrong model shape was never visible.
+- **Start velocity of every run is fitted** (one extra unknown per run, started at the
+  steady velocity of the first speed). *Why:* the rig's runs need not start at a steady
+  speed.
+- `scripts/fit_model.py` prints each coefficient's standard error and the noise ratio.
+- Tests: a rig whose hover speed drifts 1 % between runs makes the fit report the mismatch
+  (ratio about 20, against about 1.1 on matching data); standard errors and correlations are
+  reported.
+
+## Ghost ball (`ghost.py`)
+
+- **Velocity at a restart.** A restart (Start, gap above 10 cm, silence) takes the ball's
+  velocity from a straight-line fit through the measured heights of the last 150 ms
+  (`velocity_from_heights`; at least 3 heights, otherwise 0). Before, it always started at
+  rest. After a restart in the middle of a wave the error was 16 mm; now 2.7 mm.
+- **Top power held between messages**, as the fit and the simulator do (before, the ghost
+  ball ramped it linearly: the model was fitted with one assumption and used with another).
+- **Top-blower effect kept at a restart** when a prediction is running.
+- Tests (`tests/test_r4_09_ghost_ball.py`): R4.9 compares the program with the offline
+  computation, but both use the same predictor. New: the ghost ball against the true
+  (simulated) ball, within 2 mm in hold, sine and asymmetric modes, and within 5 mm right
+  after forced restarts in the middle of a wave; `velocity_from_heights`.
+- Regenerated: `twin/public/sample_session.jsonl` and its copy
+  `demo/sessions/sample_with_fault.jsonl` (the ghost-ball heights changed).
+
+## Programs (`programs.py`)
+
+- **Unexpected errors no longer stop the programs.** A command whose handling raises is
+  refused with `internal error: <type>` (the `ack` still goes out); a target message that
+  raises is skipped (M3 keeps its targets); a `status` that makes the ghost ball raise is
+  skipped. Each is logged with its traceback and counted (`internal_errors`).
+- Tests: `tests/test_programs.py`, the three error cases.
