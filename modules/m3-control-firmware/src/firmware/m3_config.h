@@ -35,8 +35,9 @@
 #define M3_UDP_PORT 5005 /* control board: command, target_points in */
 #endif
 
-/* status goes to the gateway (M5) and the trajectory program (M4). Broadcast by
- * default, so the board needs no address until the rig network is fixed. */
+/* status goes to the gateway (M5) and to M4's trajectory (5006) and model (5007)
+ * programs (contract 1.0.0, section 3). Broadcast by default, so the board needs no
+ * address; on the rig hotspot the gateway computer is 192.168.137.1. */
 #ifndef M3_GATEWAY_IP
 #define M3_GATEWAY_IP "255.255.255.255"
 #endif
@@ -48,6 +49,9 @@
 #endif
 #ifndef M3_M4_PORT
 #define M3_M4_PORT 5006
+#endif
+#ifndef M3_M4_MODEL_PORT
+#define M3_M4_MODEL_PORT 5007
 #endif
 
 #ifndef M3_STATUS_PERIOD_MS
