@@ -191,7 +191,8 @@ and M3 now ignores its targets while the game is played.
   Off by default: the tests and sample sessions are unchanged.
 - **Twin** (`scene.ts`, `store.ts`, `hud.ts`): the 7 x 8 LED display of the obstacle game is
   replaced by seven strips of eight LEDs on a wooden board beside the tube (right side), at
-  the zone boundaries (5 to 95 cm). Colours as on the game board: dimmed outside the game,
+  the zone boundaries; the lowest and highest are level with the ends of the tube, so the
+  six zones split the whole tube. Colours as on the game board: dimmed outside the game,
   orange in the countdown, the two target strips green (blue while the ball is in the zone),
   red when the game is over. The height gauge shows the target zone as a band; the values
   show phase, score and zone.

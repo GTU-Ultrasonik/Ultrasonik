@@ -24,7 +24,7 @@ from .config import M4Config
 from .ghost import GhostPredictor
 from .model import ModelParameters, PlantSimulator
 from .trajectory import Decision, TrajectoryGenerator
-from .zone_game import SimulatedPlayer, ZoneGame
+from .zone_game import HIGHEST_STRIP_MM, LOWEST_STRIP_MM, SimulatedPlayer, ZoneGame
 
 
 @dataclass(frozen=True)
@@ -122,7 +122,7 @@ def simulate_closed_loop(
     if record_session and ghost_model is not None:
         ghost = GhostPredictor(ghost_model, config.ghost, config.rig)
 
-    game = ZoneGame(config.limits.usable_min_mm, config.limits.usable_max_mm, rng)
+    game = ZoneGame(LOWEST_STRIP_MM, HIGHEST_STRIP_MM, rng)
     player = SimulatedPlayer(1000.0 * plant_model.hover_rpm / plant_model.bottom_max_rpm, rng)
     gaming = False
 

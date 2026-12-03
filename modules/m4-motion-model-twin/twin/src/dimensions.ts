@@ -59,6 +59,9 @@ export interface DimensionSheet {
 export const SHEET_FORMAT = 'ultrasonik-dimension-sheet';
 export const SHEET_VERSION = 1;
 
+/** Heights that may be 0: they are measured from the bottom of the tube. */
+const MAY_BE_ZERO = new Set(['led.lowest_strip_height']);
+
 export class DimensionError extends Error {}
 
 /** Sizes of the rig in millimetres (counts for the entries that are counts). */
@@ -82,7 +85,8 @@ export class Dimensions {
         typeof entry?.id !== 'string' ||
         typeof entry.value !== 'number' ||
         !Number.isFinite(entry.value) ||
-        entry.value <= 0
+        entry.value < 0 ||
+        (entry.value === 0 && !MAY_BE_ZERO.has(entry.id))
       ) {
         throw new DimensionError(`the dimension sheet has an invalid entry: ${String(entry?.id)}`);
       }
@@ -100,6 +104,9 @@ export class Dimensions {
     }
     if (this.get('ball.diameter') >= this.get('tube.inner_diameter')) {
       throw new DimensionError('the ball must be smaller than the tube inner diameter');
+    }
+    if (this.get('led.highest_strip_height') <= this.get('led.lowest_strip_height')) {
+      throw new DimensionError("'led.highest_strip_height' must be above 'led.lowest_strip_height'");
     }
     if (this.get('led.strips') < 2) {
       throw new DimensionError("'led.strips' must be at least 2 (two strips enclose a zone)");

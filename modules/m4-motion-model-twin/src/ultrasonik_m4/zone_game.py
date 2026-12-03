@@ -1,10 +1,12 @@
 """Stand-in for the zone game of the game board (M5, contract 1.1.0) and a simulated player.
 
 Only for demo flights: the game is M5's and M3's. Seven LED strips beside the tube split the
-usable range into six equal zones. The game board picks a target zone; the player holds the
-ball there with a potentiometer that sets the bottom blower directly. Three seconds in the
-zone scores a point and a new zone is picked; a game lasts 60 s. In every phase but
-``playing`` the knob reads 0 and the ball rests on the grille.
+tube into six equal zones: the lowest strip is level with the bottom of the tube, the highest
+with its top (the twin draws them from the same heights, ``twin/src/dimension_sheet.json``).
+The game board picks a target zone; the player holds the ball there with a potentiometer that
+sets the bottom blower directly. Three seconds in the zone scores a point and a new zone is
+picked; a game lasts 60 s. In every phase but ``playing`` the knob reads 0 and the ball rests
+on the grille.
 
 The rules follow M5's game core (``game_core.c``: countdown 3 s, hold 3 s, game 60 s,
 5 mm hysteresis when leaving a zone). The player is a person turning a knob: they see the
@@ -22,6 +24,9 @@ from . import wire
 
 STRIPS = 7
 ZONES = STRIPS - 1
+# Heights of the lowest and highest strip (mm, ball height scale): the ends of the tube.
+LOWEST_STRIP_MM = 0.0
+HIGHEST_STRIP_MM = 1000.0
 
 
 @dataclass
@@ -43,7 +48,7 @@ class ZoneGame:
     _phase_since: float = 0.0
 
     def strip_mm(self, index: int) -> float:
-        """Height of strip ``index`` (0 = lowest): the usable range split into equal zones."""
+        """Height of strip ``index`` (0 = lowest): the strips are evenly spaced."""
         return self.low_mm + (self.high_mm - self.low_mm) * index / ZONES
 
     def zone_centre_mm(self, zone: int) -> float:

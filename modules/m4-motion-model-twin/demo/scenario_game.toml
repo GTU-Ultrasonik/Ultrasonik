@@ -1,6 +1,6 @@
 # Game-mode scenario: the zone game (contract 1.1.0) switched on and off.
 #
-# Seven LED strips beside the tube split 5-95 cm into six zones. The game board lights the two
+# Seven LED strips beside the tube split it into six equal zones. The game board lights the two
 # strips around a target zone; the player holds the ball there with a potentiometer that sets
 # the bottom blower directly. Three seconds in the zone scores a point and a new zone is
 # chosen. A simulated player plays here (late, with a shaky hand). During the game M4 only

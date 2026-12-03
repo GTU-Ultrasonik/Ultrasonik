@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
+from helpers import M4_ROOT
 
 from ultrasonik_m4 import wire
 from ultrasonik_m4.config import load_config
 from ultrasonik_m4.scenario import Scenario, fly, summary
 from ultrasonik_m4.simulation import Change
 from ultrasonik_m4.synthetic import SYNTHETIC_RIG
-from ultrasonik_m4.zone_game import ZONES, ZoneGame
+from ultrasonik_m4.zone_game import HIGHEST_STRIP_MM, LOWEST_STRIP_MM, ZONES, ZoneGame
 
 FRAME_S = 1.0 / 60.0
 
@@ -22,10 +25,19 @@ def run(game: ZoneGame, heights: list[float], start_s: float = 0.0) -> list[tupl
     return seen
 
 
-def test_strips_split_the_usable_range_into_six_equal_zones() -> None:
-    game = ZoneGame(50.0, 950.0, np.random.default_rng(0))
-    assert [game.strip_mm(i) for i in range(ZONES + 1)] == [50, 200, 350, 500, 650, 800, 950]
-    assert game.zone_centre_mm(0) == 125.0
+def test_strips_split_the_tube_into_six_equal_zones() -> None:
+    game = ZoneGame(LOWEST_STRIP_MM, HIGHEST_STRIP_MM, np.random.default_rng(0))
+    assert game.strip_mm(0) == 0.0
+    assert game.strip_mm(ZONES) == 1000.0
+    assert game.zone_centre_mm(0) == 1000.0 / 12
+
+
+def test_the_twin_draws_the_strips_at_the_same_heights() -> None:
+    sheet = json.loads((M4_ROOT / "twin" / "src" / "dimension_sheet.json").read_text("utf-8"))
+    values = {entry["id"]: entry["value"] for entry in sheet["entries"]}
+    assert values["led.lowest_strip_height"] == LOWEST_STRIP_MM
+    assert values["led.highest_strip_height"] == HIGHEST_STRIP_MM
+    assert values["led.strips"] == ZONES + 1
 
 
 def test_countdown_then_a_point_after_three_seconds_in_the_zone() -> None:

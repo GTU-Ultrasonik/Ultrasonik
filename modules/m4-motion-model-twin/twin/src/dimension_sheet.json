@@ -34,7 +34,7 @@
     { "id": "led.pitch", "value": 16.6, "unit": "mm", "source": "design value: WS2812 strip, 60 LEDs per metre" },
     { "id": "led.size", "value": 5, "unit": "mm", "source": "design value: 5050 LED" },
     { "id": "led.first_distance", "value": 70, "unit": "mm", "source": "design value: first LED from the tube axis, on the board" },
-    { "id": "led.lowest_strip_height", "value": 50, "unit": "mm", "source": "M5 game board default: the usable range split into six equal zones" },
-    { "id": "led.highest_strip_height", "value": 950, "unit": "mm", "source": "M5 game board default: the usable range split into six equal zones" }
+    { "id": "led.lowest_strip_height", "value": 0, "unit": "mm", "source": "level with the bottom of the tube; the strips split the tube into six equal zones" },
+    { "id": "led.highest_strip_height", "value": 1000, "unit": "mm", "source": "level with the top of the tube" }
   ]
 }

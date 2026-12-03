@@ -136,6 +136,8 @@ export class Twin {
       tubeMm: dimensions.get('tube.length'),
       usableMinMm: this.config.usableMinMm,
       usableMaxMm: this.config.usableMaxMm,
+      lowestStripMm: dimensions.get('led.lowest_strip_height'),
+      highestStripMm: dimensions.get('led.highest_strip_height'),
     });
 
     this.scene.background = new Color(0x141c2b);

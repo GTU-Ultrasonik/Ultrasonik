@@ -153,17 +153,26 @@ export function showFailure(container: HTMLElement, error: unknown): void {
   container.replaceChildren(panel);
 }
 
-/** Heights of the gauge on the left: the tube, and the part the ball may use. */
+/** Heights of the gauge on the left: the tube, the part the ball may use, and the lowest and
+ * highest LED strip (the zones of the zone game lie evenly between them). */
 export interface GaugeRange {
   tubeMm: number;
   usableMinMm: number;
   usableMaxMm: number;
+  lowestStripMm: number;
+  highestStripMm: number;
 }
 
-/** Zones of the zone game: the usable range split evenly (M5 game board default). */
+/** Zones of the zone game: the space between the lowest and highest strip split evenly. */
 const GAME_ZONES = 6;
 
-const DEFAULT_RANGE: GaugeRange = { tubeMm: 1000, usableMinMm: 50, usableMaxMm: 950 };
+const DEFAULT_RANGE: GaugeRange = {
+  tubeMm: 1000,
+  usableMinMm: 50,
+  usableMaxMm: 950,
+  lowestStripMm: 0,
+  highestStripMm: 1000,
+};
 
 export class Hud {
   readonly element: HTMLDivElement;
@@ -297,9 +306,9 @@ export class Hud {
     const zones = GAME_ZONES;
     zone.hidden = shown === null || shown < 0 || shown >= zones;
     if (!zone.hidden && shown !== null) {
-      const { tubeMm, usableMinMm, usableMaxMm } = this.range;
-      const step = (usableMaxMm - usableMinMm) / zones;
-      zone.style.bottom = `${(100 * (usableMinMm + shown * step)) / tubeMm}%`;
+      const { tubeMm, lowestStripMm, highestStripMm } = this.range;
+      const step = (highestStripMm - lowestStripMm) / zones;
+      zone.style.bottom = `${(100 * (lowestStripMm + shown * step)) / tubeMm}%`;
       zone.style.height = `${(100 * step) / tubeMm}%`;
       if (view.gameInZone === true) {
         zone.setAttribute('data-in', '');
