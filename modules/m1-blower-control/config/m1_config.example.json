@@ -1,0 +1,6 @@
+{
+  "_comment": "M1 tool settings. Copy to m1_config.json (not committed) and set your ports. The firmware's fixed limits are in src/core/m1_core/m1_limits.h, never here.",
+  "board_port": "COM7",
+  "board_baud": 115200,
+  "m2_heights_udp_port": 5011
+}

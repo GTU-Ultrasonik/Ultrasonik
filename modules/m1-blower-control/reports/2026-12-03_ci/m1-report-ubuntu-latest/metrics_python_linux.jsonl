@@ -1,0 +1,3 @@
+{"req": "R1.11", "what": "dataset files failing the validator", "value": 0.0, "limit": 0, "op": "==", "unit": "files"}
+{"req": "R1.11", "what": "full plan, 3 repetitions, wall time (virtual board)", "value": 0.793, "limit": 120, "op": "<=", "unit": "s"}
+{"req": "R1.13", "what": "link loss over the frames (tool <-> virtual board): outputs off after", "value": 88.0, "limit": 100, "op": "<=", "unit": "ms"}
