@@ -177,19 +177,20 @@ void try_send_fan_config(uint32_t now)
             {
                 uint8_t byte = (uint8_t)Serial1.read();
 
-                if (!ct_decoder_feed(&dec, byte, &frame))
-                    continue;
-
-                if (!m3_decode_game_out(&frame, &in.msg))
-                    continue;
-
-                in.session = frame.session;
-                in.seq = frame.seq;
-                in.rx_ms = now_ms();
-
-                if (xQueueSend(g_game_in, &in, 0) != pdTRUE)
+                // after a CRC error several frames can be ready: drain them all
+                for (bool got = ct_decoder_feed(&dec, byte, &frame); got; got = ct_decoder_poll(&dec, &frame))
                 {
-                    xSemaphoreGive(g_game_overflow);
+                    if (!m3_decode_game_out(&frame, &in.msg))
+                        continue;
+
+                    in.session = frame.session;
+                    in.seq = frame.seq;
+                    in.rx_ms = now_ms();
+
+                    if (xQueueSend(g_game_in, &in, 0) != pdTRUE)
+                    {
+                        xSemaphoreGive(g_game_overflow);
+                    }
                 }
             }
 
@@ -422,6 +423,9 @@ void try_send_fan_config(uint32_t now)
                     udp.beginPacket(m4, M3_M4_PORT);
                     udp.write((const uint8_t *)buf, n);
                     udp.endPacket();
+                    udp.beginPacket(m4, M3_M4_MODEL_PORT);
+                    udp.write((const uint8_t *)buf, n);
+                    udp.endPacket();
                 }
             }
             vTaskDelay(1);
@@ -447,7 +451,10 @@ void try_send_fan_config(uint32_t now)
         {
             while (a->port->available())
             {
-                if (!ct_decoder_feed(&dec, (uint8_t)a->port->read(), &f) || f.type != a->type)
+                // after a CRC error several frames can be ready: drain them all
+                for (bool got = ct_decoder_feed(&dec, (uint8_t)a->port->read(), &f); got; got = ct_decoder_poll(&dec, &f))
+                {
+                if (f.type != a->type)
                     continue;
                 ev.session = f.session;
                 ev.seq = f.seq;
@@ -466,6 +473,7 @@ void try_send_fan_config(uint32_t now)
                 }
                 if (ok && xQueueSend(g_events, &ev, 0) != pdTRUE && f.type == CT_HEIGHT)
                     g_heights_lost++;
+                }
             }
             vTaskDelay(1);
         }

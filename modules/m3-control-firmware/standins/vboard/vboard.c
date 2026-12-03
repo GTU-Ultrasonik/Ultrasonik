@@ -94,15 +94,14 @@ static void send_udp(const char *s, size_t n)
 }
 
 /* Same per-port filtering as rx_task in main.cpp: a port only accepts its own type. */
-static void rx_bytes(ct_decoder_t *dec, uint8_t want, const uint8_t *p, size_t n, uint32_t now)
+static void rx_frame(uint8_t want, const ct_frame_t *fp, uint32_t now)
 {
-    ct_frame_t f;
+    const ct_frame_t f = *fp;
     ct_fan_cmd_t cmd;
     uint32_t seq;
-    for (size_t i = 0; i < n; i++)
+    if (f.type != want)
+        return;
     {
-        if (!ct_decoder_feed(dec, p[i], &f) || f.type != want)
-            continue;
         if (want == CT_HEIGHT)
         {
             ct_height_t h;
@@ -135,6 +134,15 @@ static void rx_bytes(ct_decoder_t *dec, uint8_t want, const uint8_t *p, size_t n
                     now);
         }
     }
+}
+
+static void rx_bytes(ct_decoder_t *dec, uint8_t want, const uint8_t *p, size_t n, uint32_t now)
+{
+    ct_frame_t f;
+    for (size_t i = 0; i < n; i++)
+        /* after a CRC error several frames can be ready: drain them all */
+        for (bool got = ct_decoder_feed(dec, p[i], &f); got; got = ct_decoder_poll(dec, &f))
+            rx_frame(want, &f, now);
 }
 
 /* net_task + control_task of main.cpp in one: parse, apply, ack. */

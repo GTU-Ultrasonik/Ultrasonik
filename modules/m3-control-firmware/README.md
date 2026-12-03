@@ -4,7 +4,7 @@
 
 **Stack:** C (hardware-free core) and C++ (ESP32 glue) with PlatformIO; Python for the HIL simulator and reports.
 
-**Status (2026-12-01):** The local Windows working tree based on `9f0082e` passed 112 native C tests, 25 Python tests, 24 Verification Center tests, 110 virtual safety scenarios and 10 virtual performance scenarios. Both firmware build targets (`esp32`, `esp32_simball`) compiled. These are local software results (281 test/scenario executions, excluding builds), not clean-commit or physical-board verification. See [requirement traceability](REQUIREMENTS_TRACEABILITY.md) for evidence paths and limitations. The current clean-checkout Windows/Linux CI results are pending. Prior Windows V0.3 evidence is available in [the historical report](reports/2026-11-30_virtual_windows/). The earlier ESP32 HIL report ([2026-11-28](reports/2026-11-28_board/)) predates the communication changes; it recorded 2.08 ms worst height-to-command latency, zero lost heights, and a 100.1 ms fan-state loss response (above the strict 100 ms limit). Current physical board timing and rig tests remain unverified.
+**Status (2026-12-01):** The local Windows working tree based on `9f0082e` passed 112 native C tests, 25 Python tests, 24 Verification Center tests, 110 virtual safety scenarios and 10 virtual performance scenarios. Both firmware build targets (`esp32`, `esp32_simball`) compiled. These are local software results (281 test/scenario executions, excluding builds), not clean-commit or physical-board verification. See [requirement traceability](REQUIREMENTS_TRACEABILITY.md) for evidence paths and limitations. The current clean-checkout Windows/Linux CI results are pending. Prior Windows V0.3 evidence is available in [the historical report](reports/2026-11-30_virtual_windows/). The earlier ESP32 HIL report ([2026-11-28](reports/2026-11-28_board/)) predates the communication changes; it recorded 2.08 ms worst height-to-command latency, zero lost heights, and a 100.1 ms fan-state loss response (above the strict 100 ms limit). **Board HIL 2026-12-02** ([report](reports/2026-12-02_board/)): `main` at `fbbca48` plus the decoder fix and the game scenario, on the real ESP32 with both adapters: every scenario passes, R3.3 worst 2.18 ms over 10 min with Wi-Fi load (0 above 5 ms, 0 lost), fan-state loss 96.5 ms, game link 30 Hz. Rig tests (B, R) remain unverified.
 
 ## Interface
 - Inputs: height (serial, M2), fan_state (serial, M1), target_points (UDP, M4), game_out (serial, game board), command (UDP, M5).
@@ -83,7 +83,8 @@ Keys: Up/Down level, s Stop, g Start. Closing the window ends the run.
 Wiring (all 3.3 V, common ground; on many DevKit boards the pins are printed D16, D17):
 - board USB → computer (directly, no hub): height link and flashing
 - USB–UART adapter TXD → GPIO16 (RX2), RXD → GPIO17 (TX2), GND → GND: M1 link (fan_cmd / fan_state)
-- second adapter on GPIO26/27: game-board link (firmware implemented; physical link verification pending)
+- second adapter TXD → GPIO26 (RX1), RXD → GPIO27 (TX1), GND → GND: game-board link (game_out / game_in);
+  the `game` scenario plays the game board on it (Section 6.6). Without it, run with `--no-game`.
 
 Do not connect the adapters' 3.3 V/5 V pins; the board is powered from its USB.
 
@@ -92,7 +93,8 @@ Do not connect the adapters' 3.3 V/5 V pins; the board is powered from its USB.
    The computer must be on the same network, with the network profile set to Private and inbound
    UDP 5010 allowed for Python in the firewall.
 2. Copy `config/hil_config.example.json` to `config/hil_config.json` and set `height_port` (board)
-   and `m1_port` (adapter). `board_ip: auto` takes the address from the board's status.
+   and `m1_port` (adapter), `game_port` (second adapter). `board_ip: auto` takes the address from
+   the board's status.
 3. First check, simulated ball inside the board:
    ```
    python -m platformio run -e esp32_simball -t upload --upload-port COM9
@@ -139,13 +141,13 @@ See [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md) for acceptance 
 | Req | Level | Tests | Issue | State |
 |---|---|---|---|---|
 | R3.1 PID | S | `test_pid` | #13 | pass (native) |
-| R3.2 states, reset | S | `test_fsm`, HIL failure scenarios | #14 | pass (native/virtual; prior board evidence only) |
-| R3.3 height → fan_cmd ≤ 5 ms with Wi-Fi | S (board) | `run_board_hil.py --r33 600` | #15 | prior board firmware: 2.08 ms max, 0 lost, 10 min; current board pending |
-| R3.4 fan_cmd every 10 ms | S | `test_ctrl`, board run | #15 | pass (native, 600 s virtual; physical maximum gap pending) |
-| R3.5, R3.6 timeout, raw fallback, bridged | S | `test_height_gate`, `test_ctrl`, HIL | #16 | pass (native/virtual; prior board evidence only) |
-| R3.7, R3.10 targets, commands | S | `test_target_buffer`, `test_command`, `test_net`, HIL | #17 | pass (native/virtual; prior board evidence only) |
-| R3.8, R3.9 hold, step, robustness | S | `test_ctrl`, HIL, `standins/tuning` | #18 | pass (native/virtual; prior board evidence only) |
-| R3.11 faults, stuck ball | S | `test_ctrl`, `test_stuck`, HIL | #19 | partial: software fault tests and conditional stuck warning pass; timing origin needs documented agreement, current board pending |
+| R3.2 states, reset | S | `test_fsm`, HIL failure scenarios | #14 | pass (native/virtual; board 2026-12-02) |
+| R3.3 height → fan_cmd ≤ 5 ms with Wi-Fi | S (board) | `run_board_hil.py --r33 600` | #15 | pass (board 2026-12-02: 2.18 ms max, 0 above 5 ms, 0 lost, 10 min with Wi-Fi load) |
+| R3.4 fan_cmd every 10 ms | S | `test_ctrl`, board run | #15 | pass (board 2026-12-02: ~120 /s for 600 s; max interval seen by the computer 15.8 ms incl. USB adapter) |
+| R3.5, R3.6 timeout, raw fallback, bridged | S | `test_height_gate`, `test_ctrl`, HIL | #16 | pass (native/virtual; board 2026-12-02: 191.7 / 194.2 ms) |
+| R3.7, R3.10 targets, commands | S | `test_target_buffer`, `test_command`, `test_net`, HIL | #17 | pass (native/virtual; board 2026-12-02) |
+| R3.8, R3.9 hold, step, robustness | S | `test_ctrl`, HIL, `standins/tuning` | #18 | pass (native/virtual; board 2026-12-02) |
+| R3.11 faults, stuck ball | S | `test_ctrl`, `test_stuck`, HIL | #19 | partial: software fault tests and conditional stuck warning pass; timing origin needs documented agreement; board 2026-12-02: M1 fault 7.3, E-stop 7.4, fan_state lost 96.5 ms |
 | R3.12 real ball | R | — | #21 | not run (rig) |
 | R3.13 Windows and Linux | S | `tests/run_all.py`, CI | #20 | partial: local Windows pass, prior CI on both; current clean checkout and CI pending |
 

@@ -141,6 +141,17 @@ def test_R3_8_hil_step_30_to_50_cm(vboard):
     assert r.p2p_mm <= 30.0, r           # oscillation within 3 cm
 
 
+def test_R3_10_hil_game_scenario_script_plays_the_game_board(vboard):
+    # Section 6.6: a script plays the game board. The same scenario and limits run on the
+    # real board (run_board_hil.py, game_port on GPIO26/27).
+    r = _run(vboard, "--scenario", "game", "--seed", "21")
+    failed = [c["check"] for c in r.game["checks"] if not c["pass"]]
+    assert not failed, (failed, r.game)
+    assert r.final_state == "Idle"  # the hit stopped the blowers
+    reasons = [(a["cmd"], a["reason"]) for a in r.acks]
+    assert ("stop", "ok") in reasons and ("mode", "ok") in reasons, reasons
+
+
 def test_R3_13_control_panel_actions_drive_the_board(vboard):
     # The panel's actions (manual scenario) without a window: M4 hold level, M1 fault,
     # Reset/Start, camera loss. The level reaches the board as target_points.

@@ -1,0 +1,7 @@
+{
+  "format": "m1-dataset/0.1 (provisional)",
+  "link": "virtual board",
+  "blower": "simulated (gain 1.0)",
+  "repeats": 3,
+  "hover": "not measured (needs the rig and M2, R1.12)"
+}

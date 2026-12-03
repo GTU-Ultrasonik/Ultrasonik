@@ -113,12 +113,15 @@ def measurement_pass(value, limit, op):
 
 def software_pass(rc_c, rc_py, rc_fw, results, hil_res):
     scenarios = {"hold_bad_data": "hold", "start_and_status": "hold"}
+    final_states = {"game": "Idle"}  # the game ends with a hit, which stops the blowers
     required = {row[1] for row in HIL_CHECKS} | {"start_and_status", "commands"}
     return (rc_c == 0 and rc_py == 0 and rc_fw in (None, 0)
             and bool(results) and all(row[2] for row in results)
             and required.issubset(hil_res)
             and all(r.get("mode") == "virtual" and r.get("scenario") == scenarios.get(name, name)
-                    and r.get("final_state") == "Run" and type(r.get("crc_errors")) is int and r["crc_errors"] == 0
+                    and r.get("final_state") == final_states.get(name, "Run")
+                    and type(r.get("crc_errors")) is int and r["crc_errors"] == 0
+                    and (name != "game" or (r.get("game") or {}).get("pass") is True)
                     for name, r in hil_res.items())
             and all(measurement_pass((hil_res.get(scen) or {}).get(key), limit, op)
                     for _, scen, key, limit, op, _ in HIL_CHECKS))

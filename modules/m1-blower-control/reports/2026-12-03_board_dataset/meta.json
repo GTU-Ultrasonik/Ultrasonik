@@ -1,0 +1,13 @@
+{
+  "format": "m1-dataset/0.1 (provisional)",
+  "created": "2026-12-03_10-59-33",
+  "link": "serial /dev/cu.usbserial-0001",
+  "blower": "real",
+  "repeats": 3,
+  "hover": "not measured (needs the rig and M2, R1.12)",
+  "system": "Darwin 27.2.0",
+  "rpm_max": 6000,
+  "power_max_pm": 900,
+  "pulses_per_rev": 2,
+  "run_s": 159.0
+}

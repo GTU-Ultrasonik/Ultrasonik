@@ -95,6 +95,27 @@ class Readiness(unittest.TestCase):
         self.assertFalse(runner.software_pass(0, 0, 0, rows, good))
         self.assertFalse(runner.software_pass(0, 0, None, rows, {}))
 
+    def test_game_scenario_gate_expects_idle_and_its_own_checks(self):
+        good = {}
+        for _, scenario, key, limit, _, _ in runner.HIL_CHECKS:
+            good.setdefault(scenario, {})[key] = limit / 2
+        for scenario in ("start_and_status", "commands"):
+            good[scenario] = {}
+        for scenario, result in good.items():
+            result.update(mode="virtual", final_state="Run", crc_errors=0,
+                          scenario="hold" if scenario in ("hold_bad_data", "start_and_status") else scenario)
+        rows = [("native", "example", True, "")]
+        good["game"] = {"mode": "virtual", "scenario": "game", "final_state": "Idle", "crc_errors": 0,
+                        "game": {"pass": True}}
+        self.assertTrue(runner.software_pass(0, 0, 0, rows, good))
+        good["game"]["game"]["pass"] = False                     # a failed game check fails the gate
+        self.assertFalse(runner.software_pass(0, 0, 0, rows, good))
+        good["game"].update(final_state="Run", game={"pass": True})  # no hit stop: fails
+        self.assertFalse(runner.software_pass(0, 0, 0, rows, good))
+        good["game"]["final_state"] = "Idle"
+        good["hold_bad_data"]["final_state"] = "Idle"            # other scenarios still need Run
+        self.assertFalse(runner.software_pass(0, 0, 0, rows, good))
+
     def test_junit_missing_empty_failure_skipped(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "report.xml"
