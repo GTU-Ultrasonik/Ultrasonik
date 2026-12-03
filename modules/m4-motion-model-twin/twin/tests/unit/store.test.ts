@@ -123,35 +123,51 @@ describe('commands and their answers', () => {
     expect(parseMessage({ type: 'command', rx: 1, param: 'mode' })).toBeNull();
   });
 
-  it('lists the commands up to the moment shown, newest first, with their answers', () => {
+  it('lists the latest commands and the next ones, oldest first, with their answers', () => {
     const rig = store();
     rig.ingest(status(0));
     rig.ingest(sent(1000, 1, 'mode', 'sine'));
     rig.ingest(answer(1001, 1, { result: 'ok', applied: 'sine' }));
     rig.ingest(sent(2000, 2, 'centre', 900));
     rig.ingest(answer(2001, 2, { result: 'refused', reason: 'peak above 950 mm' }));
-    expect(rig.viewAt(500, 'replay').commands).toEqual([]);
-    expect(rig.viewAt(1000, 'replay').commands).toEqual([
-      { req: 1, param: 'mode', value: 'sine', ageMs: 0, accepted: null, detail: '' },
+    const summary = (t: number) =>
+      rig
+        .viewAt(t, 'replay')
+        .commands.map((line) => [line.param, line.upcoming, line.accepted, line.detail, line.atS]);
+    expect(summary(500)).toEqual([
+      ['mode', true, null, '', 1],
+      ['centre', true, null, '', 2],
     ]);
-    const later = rig.viewAt(2500, 'replay').commands;
-    expect(later.map((line) => [line.param, line.accepted, line.detail, line.ageMs])).toEqual([
-      ['centre', false, 'peak above 950 mm', 500],
-      ['mode', true, 'sine', 1500],
+    expect(summary(1000)).toEqual([
+      ['mode', false, null, '', 1],
+      ['centre', true, null, '', 2],
     ]);
+    expect(summary(2500)).toEqual([
+      ['mode', false, true, 'sine', 1],
+      ['centre', false, false, 'peak above 950 mm', 2],
+    ]);
+    expect(rig.viewAt(2500, 'replay').commands.map((line) => line.ageMs)).toEqual([1500, 500]);
     expect(rig.counts.cmd).toBe(2);
     expect(rig.counts.ack).toBe(2);
   });
 
-  it('shows at most five commands and forgets them with the samples', () => {
+  it('shows at most four earlier and three later commands, and forgets them with the samples', () => {
     const rig = store();
-    for (let req = 1; req <= 8; req += 1) {
+    for (let req = 1; req <= 12; req += 1) {
       rig.ingest(sent(req * 100, req, 'centre', 400 + req));
     }
-    const lines = rig.viewAt(1000, 'replay').commands;
-    expect(lines.map((line) => line.req)).toEqual([8, 7, 6, 5, 4]);
+    const lines = rig.viewAt(650, 'replay').commands;
+    expect(lines.map((line) => [line.req, line.upcoming])).toEqual([
+      [3, false],
+      [4, false],
+      [5, false],
+      [6, false],
+      [7, true],
+      [8, true],
+      [9, true],
+    ]);
     rig.clear();
-    expect(rig.viewAt(1000, 'replay').commands).toEqual([]);
+    expect(rig.viewAt(650, 'replay').commands).toEqual([]);
   });
 });
 

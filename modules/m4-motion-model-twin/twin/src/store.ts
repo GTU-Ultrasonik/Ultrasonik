@@ -14,9 +14,13 @@ import {
 
 export type SourceKind = 'live' | 'replay';
 
-/** One command as it looks at a moment: sent, and maybe answered by then. */
+/** One command as it looks at a moment: sent (and maybe answered), or still to come. */
 export interface CommandLine {
   req: number;
+  /** Seconds from the first message of the data, as on the player. */
+  atS: number;
+  /** True for a command later than the moment shown (a recorded session only). */
+  upcoming: boolean;
   param: string;
   value: string;
   /** Time since the command arrived, in ms. */
@@ -37,8 +41,9 @@ interface CommandRecord {
   detail: string;
 }
 
-/** How many commands the view lists. */
-export const COMMANDS_SHOWN = 5;
+/** How many commands the view lists before and after the moment shown. */
+export const COMMANDS_PAST = 4;
+export const COMMANDS_UPCOMING = 3;
 
 /** The picture of the rig at one moment: everything the scene and the labels show. */
 export interface RigView {
@@ -70,7 +75,7 @@ export interface RigView {
   gameScore: number | null;
   /** Game level of the ball, 1 (lowest) to the number of levels, or `null`. */
   ballLevel: number | null;
-  /** The latest commands up to this moment, newest first. */
+  /** The latest commands up to this moment and the next ones after it, oldest first. */
   commands: CommandLine[];
 }
 
@@ -302,27 +307,31 @@ export class RigStore {
     };
   }
 
-  /** The latest commands that had arrived by time `t`, newest first. */
+  /** The commands around time `t`, oldest first: the latest ones and the next ones. */
   private commandsAt(t: number): CommandLine[] {
-    const lines: CommandLine[] = [];
-    for (let index = this.commandLog.length - 1; index >= 0; index -= 1) {
-      const entry = this.commandLog[index];
-      if (entry.rx > t) {
-        continue;
-      }
-      const answered = entry.ackRx !== null && entry.ackRx <= t;
-      lines.push({
+    const origin = this.oldestRx ?? 0;
+    let split = 0;
+    while (split < this.commandLog.length && this.commandLog[split].rx <= t) {
+      split += 1;
+    }
+    const past = this.commandLog.slice(Math.max(0, split - COMMANDS_PAST), split);
+    const upcoming = this.commandLog.slice(split, split + COMMANDS_UPCOMING);
+    const line = (entry: CommandRecord, later: boolean): CommandLine => {
+      const answered = !later && entry.ackRx !== null && entry.ackRx <= t;
+      return {
         req: entry.req,
+        atS: (entry.rx - origin) / 1000,
+        upcoming: later,
         param: entry.param,
         value: entry.value,
         ageMs: t - entry.rx,
         accepted: answered ? entry.accepted : null,
         detail: answered ? entry.detail : '',
-      });
-      if (lines.length === COMMANDS_SHOWN) {
-        break;
-      }
-    }
-    return lines;
+      };
+    };
+    return [
+      ...past.map((entry) => line(entry, false)),
+      ...upcoming.map((entry) => line(entry, true)),
+    ];
   }
 }

@@ -128,7 +128,11 @@ export class Twin {
 
     container.classList.add('twin-root');
     container.replaceChildren(this.renderer.domElement);
-    this.hud = new Hud(container);
+    this.hud = new Hud(container, {
+      tubeMm: dimensions.get('tube.length'),
+      usableMinMm: this.config.usableMinMm,
+      usableMaxMm: this.config.usableMaxMm,
+    });
 
     this.scene.background = new Color(0x141c2b);
     this.scene.add(this.rig.root);

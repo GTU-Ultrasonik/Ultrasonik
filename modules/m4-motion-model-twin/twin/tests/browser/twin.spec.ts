@@ -243,31 +243,38 @@ test('commands and their answers in a session are shown as they come', async ({ 
     '{"type":"ack","src":"m4_trajectory","session":3,"t":4001,"req":2,"result":"refused","reason":"peak above 950 mm","rx":4001}',
   );
   const toast = page.locator('[data-twin="toast"]');
-  const rows = page.locator('[data-twin="commands"] .twin-command');
+  const past = page.locator('[data-twin="commands"] [data-when="past"]');
+  const upcoming = page.locator('[data-twin="commands"] [data-when="upcoming"]');
+  const ball = page.locator('[data-twin="gauge"] [data-mark="ball"]');
   try {
     writeFileSync(file, lines.join('\n') + '\n');
     await page.goto(`/?session=${name}&t=1&paused=1`);
     await expect(source(page)).toHaveText(/replay/i);
     await expect(toast).toBeHidden();
-    await expect(page.locator('[data-twin="commands"]')).toBeHidden();
+    await expect(past).toHaveCount(0);
+    await expect(upcoming).toHaveCount(2);
+    await expect(ball).toBeVisible();
 
     await page.evaluate(() => window.twin?.seek(2500));
     await expect(toast).toBeVisible();
     await expect(toast).toContainText('mode = sine');
     await expect(toast).toContainText('applied');
-    await expect(rows).toHaveCount(1);
+    await expect(past).toHaveCount(1);
+    await expect(upcoming).toHaveCount(1);
+    await expect(upcoming.first()).toContainText('centre = 900');
 
     await page.evaluate(() => window.twin?.seek(4500));
     await expect(toast).toContainText('centre = 900');
     await expect(toast).toContainText('refused');
     await expect(toast).toContainText('peak above 950 mm');
-    await expect(rows).toHaveCount(2);
-    await expect(rows.first()).toHaveAttribute('data-tone', 'bad');
-    await expect(rows.nth(1)).toHaveAttribute('data-tone', 'ok');
+    await expect(past).toHaveCount(2);
+    await expect(upcoming).toHaveCount(0);
+    await expect(past.first()).toHaveAttribute('data-tone', 'ok');
+    await expect(past.nth(1)).toHaveAttribute('data-tone', 'bad');
 
     await page.evaluate(() => window.twin?.seek(8500));
     await expect(toast).toBeHidden();
-    await expect(rows).toHaveCount(2);
+    await expect(past).toHaveCount(2);
   } finally {
     rmSync(file, { force: true });
   }

@@ -150,3 +150,14 @@ change; every size of the rig is still the dimension sheet's (R4.10).
 - **Colours** (`scene.ts`, `twin.ts`, `page.css`): navy background instead of near-black,
   brighter light, a more visible tube, a glowing ball and ghost ball, a thicker target ring.
 - **Text** (`hud.ts`, `page.css`): larger values, chips, commands list and note.
+
+# Changes: a timeline of commands and a height gauge (December 2026)
+
+- **Commands as a timeline** (`store.ts`, `hud.ts`): the list now runs oldest first, with
+  the time of each command, a line marking the moment shown, and below it the next three
+  commands of a recorded session (dimmed, *upcoming*). Live data has no upcoming commands.
+  The note about a new command moved to the top of the view so it covers nothing.
+- **Height gauge** (`hud.ts`): a strip on the left with the whole tube (0–100 cm, the usable
+  part shaded) and the ball, the ghost ball and the target on it. The close-up shows the
+  detail; the gauge shows where in the tube it is. The tube itself is not shortened: the rig
+  is drawn to scale (R4.10).

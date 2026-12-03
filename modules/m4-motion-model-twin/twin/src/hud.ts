@@ -28,23 +28,58 @@ const STYLE = `
   background: #a32828; color: #fff; pointer-events: none; }
 .twin-banner[data-tone="warn"] { background: #8a5a00; }
 .twin-banner[hidden] { display: none; }
-.twin-commands { position: absolute; right: 16px; bottom: 16px; width: 380px; padding: 12px 14px;
-  border-radius: 10px; background: rgba(10, 15, 24, 0.85); border: 1px solid #2e3b4e; pointer-events: none; }
+.twin-commands { position: absolute; right: 16px; bottom: 16px; width: 400px; padding: 12px 14px;
+  border-radius: 10px; background: rgba(10, 15, 24, 0.85); border: 1px solid #2e3b4e;
+  pointer-events: none; }
 .twin-commands[hidden] { display: none; }
 .twin-commands h4 { margin: 0 0 8px; font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase;
-  color: #9aa5b1; font-weight: 600; }
-.twin-command { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; padding: 6px 8px;
-  border-radius: 6px; border-left: 4px solid #4a5563; margin-top: 3px; }
-.twin-command code { font: 15px/1.4 ui-monospace, "Cascadia Mono", monospace; color: #e8ecf1; }
-.twin-command .twin-result { font-size: 13px; font-weight: 700; text-transform: uppercase; color: #9aa5b1; }
-.twin-command .twin-detail { grid-column: 1 / -1; font-size: 13px; color: #b6c0cb; }
-.twin-command[data-tone="ok"] { border-left-color: #3fae6a; }
+  color: #a9b6c6; font-weight: 600; }
+.twin-line { position: relative; padding-left: 4px; }
+.twin-line::before { content: ""; position: absolute; left: 64px; top: 6px; bottom: 6px; width: 2px;
+  background: #3a4758; }
+.twin-command { position: relative; display: grid; grid-template-columns: 52px 1fr auto; gap: 0 10px;
+  align-items: baseline; padding: 5px 6px 5px 0; }
+.twin-command .twin-at { font: 13px/1.4 ui-monospace, "Cascadia Mono", monospace; color: #a9b6c6;
+  text-align: right; }
+.twin-command::before { content: ""; position: absolute; left: 56px; top: 11px; width: 10px; height: 10px;
+  border-radius: 50%; background: #6b7787; box-shadow: 0 0 0 3px rgba(10, 15, 24, 0.85); }
+.twin-command code { padding-left: 14px; font: 15px/1.4 ui-monospace, "Cascadia Mono", monospace;
+  color: #eef2f6; }
+.twin-command .twin-result { font-size: 13px; font-weight: 700; text-transform: uppercase; color: #a9b6c6; }
+.twin-command .twin-detail { grid-column: 2 / -1; padding-left: 14px; font-size: 13px; color: #c3ccd7; }
+.twin-command[data-tone="ok"]::before { background: #3fae6a; }
 .twin-command[data-tone="ok"] .twin-result { color: #6fd393; }
-.twin-command[data-tone="bad"] { border-left-color: #e05252; }
+.twin-command[data-tone="bad"]::before { background: #e05252; }
 .twin-command[data-tone="bad"] .twin-result { color: #ff8d8d; }
-.twin-command[data-fresh] { background: rgba(255, 255, 255, 0.09); }
-.twin-toast { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
-  max-width: min(640px, calc(100% - 440px)); padding: 12px 22px; border-radius: 12px;
+.twin-command[data-fresh] { background: rgba(255, 255, 255, 0.08); border-radius: 6px; }
+.twin-command[data-when="upcoming"] { opacity: 0.55; }
+.twin-command[data-when="upcoming"]::before { background: transparent; border: 2px dashed #8a97a8;
+  width: 6px; height: 6px; }
+.twin-now { position: relative; display: grid; grid-template-columns: 52px 1fr; gap: 0 10px;
+  margin: 4px 0; align-items: center; }
+.twin-now span { font: 700 13px/1.4 ui-monospace, "Cascadia Mono", monospace; color: #ffb054;
+  text-align: right; }
+.twin-now::after { content: ""; height: 2px; background: #ff8a1f; margin-left: 6px; }
+.twin-gauge { position: absolute; left: 16px; top: 360px; bottom: 16px; width: 120px;
+  pointer-events: none; }
+.twin-gauge[hidden] { display: none; }
+.twin-gauge-track { position: absolute; left: 44px; top: 8px; bottom: 8px; width: 22px;
+  border-radius: 11px; background: rgba(214, 239, 255, 0.12); border: 1px solid #3a4758; }
+.twin-gauge-band { position: absolute; left: 0; right: 0; background: rgba(214, 239, 255, 0.1); }
+.twin-gauge-tick { position: absolute; left: -44px; width: 38px; text-align: right;
+  font: 12px/1 ui-monospace, "Cascadia Mono", monospace; color: #8a97a8; transform: translateY(50%); }
+.twin-gauge-tick::after { content: ""; position: absolute; right: -10px; top: 50%; width: 6px;
+  height: 1px; background: #5b6879; }
+.twin-gauge-mark { position: absolute; transform: translateY(50%); }
+.twin-gauge-mark[hidden] { display: none; }
+.twin-gauge-mark[data-mark="target"] { left: -6px; right: -6px; height: 3px; background: #ffffff;
+  border-radius: 2px; }
+.twin-gauge-mark[data-mark="ghost"] { left: 2px; width: 18px; height: 18px; border-radius: 50%;
+  background: rgba(79, 179, 255, 0.6); border: 2px solid #4fb3ff; }
+.twin-gauge-mark[data-mark="ball"] { left: 2px; width: 18px; height: 18px; border-radius: 50%;
+  background: #ff8a1f; box-shadow: 0 0 10px #ff6a00; }
+.twin-toast { position: absolute; left: 50%; top: 64px; transform: translateX(-50%);
+  max-width: min(640px, calc(100% - 560px)); padding: 12px 22px; border-radius: 12px;
   background: #1f2a3a; border: 2px solid #4a5563; color: #fff; font-weight: 600;
   text-align: center; pointer-events: none; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45); }
 .twin-toast[hidden] { display: none; }
@@ -107,6 +142,15 @@ export function showFailure(container: HTMLElement, error: unknown): void {
   container.replaceChildren(panel);
 }
 
+/** Heights of the gauge on the left: the tube, and the part the ball may use. */
+export interface GaugeRange {
+  tubeMm: number;
+  usableMinMm: number;
+  usableMaxMm: number;
+}
+
+const DEFAULT_RANGE: GaugeRange = { tubeMm: 1000, usableMinMm: 50, usableMaxMm: 950 };
+
 export class Hud {
   readonly element: HTMLDivElement;
   private readonly fields = new Map<string, HTMLElement>();
@@ -116,7 +160,10 @@ export class Hud {
   private readonly commandRows: HTMLDivElement;
   private readonly toast: HTMLDivElement;
 
-  constructor(container: HTMLElement) {
+  private readonly gauge: HTMLDivElement;
+  private readonly gaugeMarks = new Map<string, HTMLDivElement>();
+
+  constructor(container: HTMLElement, private readonly range: GaugeRange = DEFAULT_RANGE) {
     const document_ = container.ownerDocument;
     ensureStyle(document_);
     this.element = document_.createElement('div');
@@ -175,45 +222,127 @@ export class Hud {
     this.toast.setAttribute('role', 'status');
     this.toast.hidden = true;
 
-    container.append(this.element, this.banner, this.commands, this.toast);
+    this.gauge = this.buildGauge(document_);
+
+    container.append(this.element, this.banner, this.commands, this.toast, this.gauge);
   }
 
-  private showCommands(lines: CommandLine[]): void {
+  /** A strip with the whole height of the tube: where the ball, ghost ball and target are. */
+  private buildGauge(document_: Document): HTMLDivElement {
+    const gauge = document_.createElement('div');
+    gauge.className = 'twin-gauge';
+    gauge.setAttribute('data-twin', 'gauge');
+    const track = document_.createElement('div');
+    track.className = 'twin-gauge-track';
+    const share = (mm: number): string => `${(100 * mm) / this.range.tubeMm}%`;
+    const band = document_.createElement('div');
+    band.className = 'twin-gauge-band';
+    band.style.bottom = share(this.range.usableMinMm);
+    band.style.top = `${100 - (100 * this.range.usableMaxMm) / this.range.tubeMm}%`;
+    track.appendChild(band);
+    for (let mm = 0; mm <= this.range.tubeMm; mm += 200) {
+      const tick = document_.createElement('div');
+      tick.className = 'twin-gauge-tick';
+      tick.style.bottom = share(mm);
+      tick.textContent = `${mm / 10}`;
+      track.appendChild(tick);
+    }
+    for (const name of ['target', 'ghost', 'ball']) {
+      const mark = document_.createElement('div');
+      mark.className = 'twin-gauge-mark';
+      mark.setAttribute('data-mark', name);
+      mark.hidden = true;
+      track.appendChild(mark);
+      this.gaugeMarks.set(name, mark);
+    }
+    gauge.appendChild(track);
+    return gauge;
+  }
+
+  private placeMark(name: string, mm: number | null): void {
+    const mark = this.gaugeMarks.get(name);
+    if (mark === undefined) {
+      return;
+    }
+    const key = mm === null ? '' : String(Math.round(mm));
+    if (this.shown.get(`gauge-${name}`) === key) {
+      return;
+    }
+    this.shown.set(`gauge-${name}`, key);
+    mark.hidden = mm === null;
+    if (mm !== null) {
+      const clamped = Math.min(this.range.tubeMm, Math.max(0, mm));
+      mark.style.bottom = `${(100 * clamped) / this.range.tubeMm}%`;
+    }
+  }
+
+  private showCommands(lines: CommandLine[], nowS: number | null): void {
     const document_ = this.element.ownerDocument;
-    const key = lines
-      .map((line) => `${line.req}|${resultText(line)}|${line.ageMs < FRESH_MS ? 1 : 0}`)
-      .join(',');
+    const past = lines.filter((line) => !line.upcoming);
+    const key =
+      lines
+        .map(
+          (line) =>
+            `${line.req}|${line.upcoming ? 'u' : resultText(line)}|${line.ageMs >= 0 && line.ageMs < FRESH_MS ? 1 : 0}`,
+        )
+        .join(',') + `|${nowS === null ? '' : nowS.toFixed(1)}`;
     if (this.shown.get('commands') !== key) {
       this.shown.set('commands', key);
       this.commands.hidden = lines.length === 0;
-      const rows = lines.map((line) => {
+      const rows: HTMLElement[] = [];
+      const nowRow = (): HTMLElement => {
+        const row = document_.createElement('div');
+        row.className = 'twin-now';
+        row.setAttribute('data-twin', 'now');
+        const label = document_.createElement('span');
+        label.textContent = nowS === null ? 'now' : `${nowS.toFixed(1)}`;
+        row.appendChild(label);
+        return row;
+      };
+      let nowShown = false;
+      for (const line of lines) {
+        if (line.upcoming && !nowShown) {
+          rows.push(nowRow());
+          nowShown = true;
+        }
         const row = document_.createElement('div');
         row.className = 'twin-command';
-        const tone = toneOf(line);
+        row.setAttribute('data-when', line.upcoming ? 'upcoming' : 'past');
+        const tone = line.upcoming ? '' : toneOf(line);
         if (tone !== '') {
           row.setAttribute('data-tone', tone);
         }
-        if (line.ageMs < FRESH_MS) {
+        if (!line.upcoming && line.ageMs < FRESH_MS) {
           row.setAttribute('data-fresh', '');
         }
+        const at = document_.createElement('span');
+        at.className = 'twin-at';
+        at.textContent = `${line.atS.toFixed(1)} s`;
         const what = document_.createElement('code');
         what.textContent = `${line.param} = ${line.value}`;
         const result = document_.createElement('span');
         result.className = 'twin-result';
-        result.textContent = resultText(line);
-        row.append(what, result);
+        result.textContent = line.upcoming ? 'upcoming' : resultText(line);
+        row.append(at, what, result);
         if (line.accepted === false && line.detail !== '') {
           const detail = document_.createElement('span');
           detail.className = 'twin-detail';
           detail.textContent = line.detail;
           row.appendChild(detail);
         }
-        return row;
-      });
-      this.commandRows.replaceChildren(...rows);
+        rows.push(row);
+      }
+      if (!nowShown && lines.length > 0) {
+        rows.push(nowRow());
+      }
+      const line = document_.createElement('div');
+      line.className = 'twin-line';
+      line.append(...rows);
+      this.commandRows.replaceChildren(line);
     }
 
-    const newest = lines.length > 0 && lines[0].ageMs < TOAST_MS ? lines[0] : null;
+    const latest = past.length > 0 ? past[past.length - 1] : null;
+    const newest = latest !== null && latest.ageMs < TOAST_MS ? latest : null;
     const toastKey = newest === null ? '' : `${newest.req}|${resultText(newest)}`;
     if (this.shown.get('toast') !== toastKey) {
       this.shown.set('toast', toastKey);
@@ -298,7 +427,14 @@ export class Hud {
       this.banner.setAttribute('data-tone', tone);
     }
 
-    this.showCommands(view.commands);
+    const origin = view.commands.length > 0 ? view.commands[0] : null;
+    const nowS =
+      origin === null || view.timeMs === null ? null : origin.atS + origin.ageMs / 1000;
+    this.showCommands(view.commands, nowS);
+
+    this.placeMark('target', view.targetMm);
+    this.placeMark('ghost', view.ghostMm);
+    this.placeMark('ball', view.ballMm);
   }
 
   dispose(): void {
@@ -306,5 +442,6 @@ export class Hud {
     this.banner.remove();
     this.commands.remove();
     this.toast.remove();
+    this.gauge.remove();
   }
 }
