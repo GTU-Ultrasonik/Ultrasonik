@@ -28,7 +28,7 @@ Close the Tk test window before proceeding. Check `$LASTEXITCODE` after each tes
 
 ## Live demonstration
 
-In **Live Control**, choose **Virtual board** and **Open live control and PID**. The virtual board compiles the shared M3 control core. Partner inputs come from stand-ins.
+In **M3 Test Paneli**, choose **Sanal kart** and **Canlı paneli aç**. The virtual board compiles the shared M3 control core. Partner inputs come from stand-ins. Use `python verification_ui/app.py --advanced` for the Verification Center steps below.
 
 1. Observe power-up Fault; Reset and Start. Show state, height, target and blower RPM.
 2. Move target from 500 to 600 mm; show closed-loop tracking.

@@ -757,7 +757,8 @@ SCENARIOS = ("hold", "step", "targets", "commands", "manual", "game") + FAULT_SC
 SETTLED_BAND_MM = 20.0
 
 
-def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
+def run(args: argparse.Namespace, on_sample=None, control=None, *,
+        operator_factory=None, hold_targets_factory=None, virtual_board_factory=None) -> Result:
     """Runs one scenario. on_sample(dict) is called every 10 ms (live plot).
 
     control: a queue.Queue of operator actions for the manual scenario (control panel):
@@ -778,14 +779,14 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
     # then the measured step --step-from -> --step-to at --settle.
     hold_mm = args.target
     res = Result(sc, mode, platform.system(), args.duration, args.step_to if sc == "step" else args.target)
-    op = Operator(rig.rng)
+    op = (operator_factory or Operator)(rig.rng)
     if sc == "manual" and args.manual_start:
         op.wait_for_manual_start()
     m4 = None
     if sc == "targets":
         m4 = TargetSender(rig.rng, max(0.0, args.settle - 5.0), args.target, args.amp, args.freq, args.max_delay)
     elif sc in ("step", "manual"):
-        m4 = HoldTargets(rig.rng, args.target)  # hold levels come from M4 (Section 6.3)
+        m4 = (hold_targets_factory or HoldTargets)(rig.rng, args.target)
     if sc == "manual" and args.duration == 30.0:
         args.duration = 3600.0  # until the window is closed
     gb = None
@@ -831,7 +832,7 @@ def run(args: argparse.Namespace, on_sample=None, control=None) -> Result:
 
     board = udp = h_port = m1_port = game_port = None
     if args.virtual:
-        board = VirtualBoard(Path(args.virtual), hold_mm)
+        board = (virtual_board_factory or VirtualBoard)(Path(args.virtual), hold_mm)
     else:
         h_port = open_serial(cfg["height_port"])
         m1_port = open_serial(cfg["m1_port"])

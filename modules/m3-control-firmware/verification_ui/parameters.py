@@ -3,6 +3,7 @@ from __future__ import annotations
 import json, math, queue, subprocess, sys, time, uuid
 from pathlib import Path
 from datetime import datetime
+from functools import partial
 import tkinter as tk
 from tkinter import ttk
 
@@ -111,13 +112,15 @@ class ParameterWindow:
             self.state.set(f"{e['param']}: {result} | applied: {shown} | {reason}")
         self.window.after(100,self.poll)
 
-def main():
+def main(args=None, *, demo=None):
     sys.path.insert(0,str(HIL))
     import matplotlib
     matplotlib.use('TkAgg')
     import hil_sim, live_plot
     from matplotlib.widgets import Button
-    args=hil_sim.parse_args(sys.argv[1:]);args.scenario='manual';args.realtime=True
+    if args is None:
+        args = hil_sim.parse_args()
+    args.scenario='manual';args.realtime=True
     out=ROOT/'reports/generated';out.mkdir(parents=True,exist_ok=True)
     mode='virtual' if args.virtual else 'board'
     base=out/f'live_{mode}_{datetime.now():%Y-%m-%d_%H-%M-%S}_{uuid.uuid4().hex[:8]}'
@@ -132,10 +135,14 @@ def main():
         except (OSError, subprocess.CalledProcessError):
             record[key]='unknown'
     started=time.perf_counter()
-    original_op=hil_sim.Operator; original_panel=live_plot._panel
-    hil_sim.Operator=bridge.attach(original_op)
+    operator = demo.operator(hil_sim.Operator) if demo else hil_sim.Operator
+    factories = {"operator_factory": bridge.attach(operator)}
+    if demo:
+        factories.update(hold_targets_factory=demo.targets(), virtual_board_factory=demo.board())
     def panel(fig,control,level0):
-        widgets=original_panel(fig,control,level0)
+        widgets=live_plot._panel(fig,control,level0)
+        if demo:
+            demo.add_controls(widgets, fig)
         holder=[]
         def open_parameters(_):
             if not holder: holder.append(ParameterWindow(fig.canvas.manager.window,bridge))
@@ -147,16 +154,14 @@ def main():
                 except tk.TclError: pass
         fig.canvas.mpl_connect('close_event',close)
         return widgets
-    live_plot._panel=panel
     try:
-        result=live_plot.run_with_plot(hil_sim.run,args)
+        result=live_plot.run_with_plot(partial(hil_sim.run, **factories), args, panel_factory=panel)
         record.update(execution='completed',inputs=result.inputs,measurements=result.__dict__)
         print(json.dumps(result.__dict__,indent=2))
     except Exception as exc:
         record['error'] = str(exc)
         raise
     finally:
-        hil_sim.Operator=original_op;live_plot._panel=original_panel
         record['execution_seconds']=time.perf_counter()-started
         if bridge.path.is_file():
             record['artifacts']=[str(bridge.path)]

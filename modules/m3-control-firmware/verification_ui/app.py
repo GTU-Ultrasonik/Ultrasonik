@@ -1,6 +1,7 @@
 """Tk Verification Center for the existing M3 tools and recorded evidence."""
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import queue
@@ -24,6 +25,7 @@ REPORTS = ROOT / "reports"
 GENERATED = REPORTS / "generated"
 HIL = ROOT / "standins" / "hil"
 HERE = Path(__file__).resolve().parent
+BOARD_CONFIG = ROOT / "config" / "hil_config.json"
 BG = "#eef2f7"
 INK = "#162940"
 MUTED = "#425772"
@@ -57,6 +59,29 @@ def build_command(binary):
                *sorted((core / "m3_core").glob("*.c"))]
     return ["gcc", "-O2", "-std=gnu11", "-I" + str(core / "contract"), "-I" + str(core / "m3_core"),
             *map(str, sources), "-lm", "-o", str(binary)]
+
+
+def live_command(binary=None):
+    argv = [sys.executable, str(HERE / "live_demo.py"), "--plot", "--manual-start"]
+    if binary is not None:
+        argv.extend(["--virtual", str(binary), "--config", str(VIRTUAL_CONFIG)])
+    return argv
+
+
+def run_live(virtual):
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    env.pop("MPLBACKEND", None)
+    with tempfile.TemporaryDirectory(prefix="m3_live_") as folder, tempfile.TemporaryFile() as log:
+        binary = Path(folder) / ("vboard.exe" if os.name == "nt" else "vboard")
+        commands = [build_command(binary), live_command(binary)] if virtual else [live_command()]
+        for command in commands:
+            result = subprocess.run(command, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if result.returncode:
+                log.seek(max(0, log.tell() - 1500))
+                detail = log.read().decode("utf-8", errors="replace").strip().splitlines()
+                return "\n".join(detail[-6:]) or f"Çıkış kodu {result.returncode}"
+    return None
 
 
 class ScrollPane(ttk.Frame):
@@ -194,9 +219,9 @@ class App(tk.Tk):
         row.pack(fill="x", pady=(0, 14))
         self.mode = tk.StringVar(value="Virtual board")
         ttk.Combobox(row, textvariable=self.mode, values=("Virtual board", "ESP32 HIL"), state="readonly", width=19).pack(side="left")
-        self.run_button(row, "Open live control and PID", self.live, primary=True).pack(side="left", padx=8)
+        self.run_button(row, "Open live panel", self.live, primary=True).pack(side="left", padx=8)
         procedure = (
-            ("Start and change target", "Send Reset, then Start. Adjust the M4 hold slider. Press Stop to return to Idle."),
+            ("Hold, Wave or Game", "Send Reset and select a mode before Start. Use the hold slider, start a wave, or change the game level and send a hit."),
             ("Inspect actual SET replies", "Open Live PID / parameters. Try Kp 2.2, Kp 999 and the read-only rejection action."),
             ("Inject and clear a fault", "Toggle camera off, bridged only, fan_state off, M1 fault or E-stop. Clear the cause, then send Reset and Start."),
             ("Review this session", "Close the live plot to view the trace, command replies and saved artifacts."),
@@ -293,17 +318,16 @@ class App(tk.Tk):
         self.form.canvas.yview_moveto(0)
 
     def confirm_board(self):
-        if not (ROOT / "config/hil_config.json").is_file():
+        if not BOARD_CONFIG.is_file():
             messagebox.showerror("Configuration missing", "Configure config/hil_config.json before running ESP32 HIL.", parent=self)
             return False
         return messagebox.askyesno("ESP32 HIL", "Confirm the flashed board and stand-ins are connected with the physical rig and blowers disconnected.", parent=self)
 
     def live(self):
-        argv = [sys.executable, str(HERE / "parameters.py"), "--scenario", "manual", "--plot", "--manual-start"]
         if self.mode.get() == "Virtual board":
-            self.virtual_run("Live virtual control", lambda binary: argv + ["--virtual", str(binary), "--config", str(VIRTUAL_CONFIG)])
+            self.virtual_run("Live virtual control", live_command)
         elif self.confirm_board():
-            self.launch("Live ESP32 HIL", [argv])
+            self.launch("Live ESP32 HIL", [live_command()])
 
     def software(self, build):
         self.launch("Software gate", [[sys.executable, str(ROOT / "tests/run_all.py"), *([] if build else ["--no-firmware"])]])
@@ -732,5 +756,15 @@ class App(tk.Tk):
         self.launch("Trace replay", [[sys.executable, str(HIL / "live_plot.py"), str(self.trace_to_replay)]], produces_evidence=False)
 
 
+def main(argv=None):
+    from launcher import Launcher
+
+    parser = argparse.ArgumentParser(description="M3 test panel")
+    parser.add_argument("--advanced", action="store_true", help="open the full Verification Center")
+    args = parser.parse_args(argv)
+    window = App() if args.advanced else Launcher(BOARD_CONFIG, run_live)
+    window.mainloop()
+
+
 if __name__ == "__main__":
-    App().mainloop()
+    main()

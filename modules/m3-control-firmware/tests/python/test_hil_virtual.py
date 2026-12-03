@@ -239,6 +239,53 @@ def test_live_operator_ack_and_fault_recovery(vboard, tmp_path, monkeypatch):
     assert result.final_state == "Run"
 
 
+def test_live_demo_switches_target_sources_and_stops_on_hit(vboard, tmp_path, monkeypatch):
+    import queue
+
+    monkeypatch.syspath_prepend(str(ROOT / "verification_ui"))
+    from live_demo import DemoSession
+
+    demo = DemoSession(virtual=True, config={})
+    controls = queue.Queue()
+    plan = [
+        (0.2, controls, ("reset",)),
+        (0.6, demo.actions, ("mode", "wave")),
+        (0.8, demo.actions, ("wave", None)),
+        (1.0, controls, ("start",)),
+        (4.0, controls, ("stop",)),
+        (4.3, demo.actions, ("mode", "game")),
+        (4.6, controls, ("start",)),
+        (7.0, demo.actions, ("level", 1)),
+        (10.0, demo.actions, ("hit", None)),
+    ]
+    samples = []
+
+    def collect(sample):
+        samples.append(sample)
+        while plan and sample["t"] >= plan[0][0]:
+            _, destination, action = plan.pop(0)
+            destination.put(action)
+
+    args = hil_sim.parse_args([
+        "--virtual", str(vboard), "--config", str(CONFIG), "--output-dir", str(tmp_path),
+        "--scenario", "manual", "--manual-start", "--duration", "11", "--seed", "21",
+    ])
+    hil_sim.run(args, collect, controls, operator_factory=demo.operator(hil_sim.Operator),
+                hold_targets_factory=demo.targets(), virtual_board_factory=demo.board())
+
+    def at(t):
+        return min(samples, key=lambda sample: abs(sample["t"] - t))
+
+    assert at(2.5)["state"] == "Run"
+    assert at(2.5)["status"]["mode"] == "wave"
+    assert at(2.5)["board_target"] > 550
+    assert at(9.0)["state"] == "Run"
+    assert at(9.0)["status"]["mode"] == "game"
+    assert at(9.0)["board_target"] == pytest.approx(100 + 750 * 4 / 7, abs=0.1)
+    assert at(10.2)["state"] == "Idle"
+    assert at(10.2)["rpm_cmd"] == 0
+
+
 def test_game_board_binary_integration(vboard):
     import io
     import struct

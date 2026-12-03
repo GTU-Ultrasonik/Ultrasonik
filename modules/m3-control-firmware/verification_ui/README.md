@@ -8,9 +8,21 @@ From the module directory on Windows, use the existing virtual environment. Virt
 
 ## Live Control
 
-Choose **Virtual board** and open live control. The launcher waits for operator commands. Send **Reset**, then **Start**. Change the M4 stand-in target and use **Stop** to return to Idle. After a fault, clear the injected cause, then send Reset and Start again.
+The launcher opens with **Sanal kart** and **ESP32**. Choose a board and click **Canlı paneli aç**. Send **Reset**, wait for Idle, choose a mode and send **Start**. Use **Stop** before changing modes. After a fault, clear the cause, then send Reset and Start again.
 
-**Live PID / parameters** sends actual SET commands through the existing M5 stand-in. Try Kp 2.2, then 999, then **Test read-only rejection**. The table shows the board’s ACK and applied value when present. The initial entry is a suggested value. Close the live plot to save the session and open its evidence.
+- **Hold** sends the slider's height as an M4 target.
+- **Wave** sends a sinusoidal M4 target when you press **Dalgayı çalıştır**. The demo uses a 500 mm centre, 100 mm amplitude and 0.2 Hz frequency.
+- **Game** simulates the M5 game board with eight target levels. Use **−** or **+** to change level and **Çarpışma gönder** to send a hit. In Game, a hit stops M3 and returns it to Idle.
+
+For Game over ESP32 HIL, set `game_port` in `config/hil_config.json` to the additional 3.3 V USB–UART adapter. Connect the adapter TXD to GPIO26 (RX), RXD to GPIO27 (TX) and GND to GND. See the [module wiring and configuration](../README.md#hil-with-the-real-board) for the height and fan links.
+
+**Live PID / parameters** sends actual SET commands through the existing M5 stand-in. Try Kp 2.2, then 999, then **Test read-only rejection**. The table shows the board’s ACK and applied value when present. Closing the live plot saves session evidence under `reports/generated/`.
+
+To open the full Verification Center, including the test laboratory, requirements, saved evidence and execution logs, use:
+
+```powershell
+.\.venv\Scripts\python.exe .\verification_ui\app.py --advanced
+```
 
 ## Test Laboratory
 
