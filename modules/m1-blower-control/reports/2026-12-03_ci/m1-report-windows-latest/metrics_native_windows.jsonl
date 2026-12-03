@@ -1,0 +1,26 @@
+{"req":"R1.9","what":"E-stop in fan_state after pressing, worst of 10","value":10,"limit":20,"op":"<=","unit":"ms"}
+{"req":"R1.8","what":"fault, switched on with a stalled blower","value":500,"limit":501,"op":"<=","unit":"ms after switching on"}
+{"req":"R1.8","what":"fault, switched on without a speed signal","value":500,"limit":501,"op":"<=","unit":"ms after switching on"}
+{"req":"R1.8","what":"fault after the speed signal is cut while running","value":294,"limit":300,"op":"<=","unit":"ms"}
+{"req":"R1.8","what":"power rise while the speed signal is cut, before the fault","value":0,"limit":10,"op":"<=","unit":"per mille"}
+{"req":"R1.7","what":"corrupted frames not rejected (10 min, 10 %)","value":0,"limit":0,"op":"==","unit":"frames"}
+{"req":"R1.7","what":"milliseconds with a different output than the clean run","value":0,"limit":0,"op":"==","unit":"ms"}
+{"req":"R1.6","what":"highest applied power, 60 s of extreme commands","value":900,"limit":900,"op":"<=","unit":"per mille"}
+{"req":"R1.6","what":"largest power rise in 100 ms (rate limit 4000 per mille/s + one 10 ms update)","value":433.6,"limit":440.5,"op":"<=","unit":"per mille"}
+{"req":"R1.4","what":"outputs off after the last valid fan_cmd, worst of 20 stops","value":98,"limit":100,"op":"<=","unit":"ms"}
+{"req":"R1.4","what":"outputs off with only a repeated frame arriving","value":98,"limit":100,"op":"<=","unit":"ms"}
+{"req":"R1.5","what":"heartbeat stops after the last valid fan_cmd (S part)","value":95,"limit":100,"op":"<=","unit":"ms"}
+{"req":"R1.3","what":"speed computation error, ten exact frequencies (S part)","value":0.00499907,"limit":2,"op":"<","unit":"%"}
+{"req":"R1.3","what":"0 rpm after the pulses stop (S part)","value":200,"limit":200,"op":"<=","unit":"ms"}
+{"req":"R1.10","what":"fan_state rate over 10 min","value":100,"limit":100,"op":">=","unit":"Hz"}
+{"req":"R1.10","what":"largest gap between fan_state frames","value":10,"limit":25,"op":"<=","unit":"ms"}
+{"req":"R1.10","what":"largest fan_state gap, main loop jittering 1..12 ms","value":21.296,"limit":25,"op":"<=","unit":"ms"}
+{"req":"R1.10","what":"top level applied after its fan_cmd, worst","value":0,"limit":10,"op":"<","unit":"ms"}
+{"req":"R1.1","what":"settling time, 30 -> 70 %, nominal blower","value":210,"limit":500,"op":"<=","unit":"ms"}
+{"req":"R1.1","what":"overshoot, 30 -> 70 %, nominal blower","value":2.0789,"limit":15,"op":"<","unit":"% of step"}
+{"req":"R1.1","what":"settling time, 70 -> 30 % (coasting down; recorded, not judged)","value":650,"limit":1000,"op":"<=","unit":"ms"}
+{"req":"R1.1","what":"settling time, 30 -> 70 %, blower 20 % weaker","value":375,"limit":500,"op":"<=","unit":"ms"}
+{"req":"R1.1","what":"overshoot, 30 -> 70 %, blower 20 % weaker","value":0.204997,"limit":15,"op":"<","unit":"% of step"}
+{"req":"R1.1","what":"settling time, 30 -> 70 %, blower 20 % stronger","value":355,"limit":500,"op":"<=","unit":"ms"}
+{"req":"R1.1","what":"overshoot, 30 -> 70 %, blower 20 % stronger","value":8.04291,"limit":15,"op":"<","unit":"% of step"}
+{"req":"R1.2","what":"open-loop mean error on the nominal curve (S part)","value":0.126259,"limit":5,"op":"<=","unit":"%"}
