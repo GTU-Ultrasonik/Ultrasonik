@@ -57,3 +57,63 @@ Only `twin/index.html` and `twin/src/main.ts`; the twin library is unchanged.
   with "Open session file" next to the other demo files.
 - **README**: section "Demo with a scenario file"; the twin section no longer mentions the
   sample button.
+
+# Changes: critical fixes (December 2026)
+
+Fixes that matter once real rig data arrive. The structure of the code (model functions,
+module layout, names) is unchanged; no other module and no message is affected.
+
+## Camera delay
+
+- New `[model] camera_delay_ms` in `config/m4.toml` (0 until M2 measures it).
+  `fit_model(..., camera_delay_s=...)` and `prediction_error_rms(..., camera_delay_s=...)`
+  move the heights back by that delay before fitting (`dataset.shift_for_delay`);
+  `scripts/fit_model.py` passes it and prints it.
+- *Why:* M2's heights arrive late (camera and filter). Left in, the delay hides in the
+  coefficients: with 40 ms, `tau_top_s` comes out 21 % off while the fit error stays small;
+  undone, every coefficient is within 1 %.
+- Tests (`tests/test_r4_05_fitting.py`): a 40 ms delay is undone; the setting is read in
+  seconds and checked.
+
+## How far the fit can be trusted
+
+- **Standard errors and correlations.** The ball fit computes the covariance from the
+  Jacobian at the solution and reports each coefficient's relative standard error and the
+  correlation of every pair (`FitResult.relative_error`, `FitResult.correlation`, also in
+  `summary()` and so in the model parameter file). A correlation above 0.95 adds a note.
+  *Why:* the RMS error alone cannot show that the data fail to tell two coefficients apart.
+- **Does the rig follow the model?** The measurement noise is estimated from the data
+  (`height_noise_mm`, second differences); `FitResult.mismatch_ratio` = fit error / noise.
+  Above 2 a note says the rig does not follow the model well. *Why:* synthetic data are made
+  by the model itself, so a wrong model shape was never visible.
+- **Start velocity of every run is fitted** (one extra unknown per run, started at the
+  steady velocity of the first speed). *Why:* the rig's runs need not start at a steady
+  speed.
+- `scripts/fit_model.py` prints each coefficient's standard error and the noise ratio.
+- Tests: a rig whose hover speed drifts 1 % between runs makes the fit report the mismatch
+  (ratio about 20, against about 1.1 on matching data); standard errors and correlations are
+  reported.
+
+## Ghost ball (`ghost.py`)
+
+- **Velocity at a restart.** A restart (Start, gap above 10 cm, silence) takes the ball's
+  velocity from a straight-line fit through the measured heights of the last 150 ms
+  (`velocity_from_heights`; at least 3 heights, otherwise 0). Before, it always started at
+  rest. After a restart in the middle of a wave the error was 16 mm; now 2.7 mm.
+- **Top power held between messages**, as the fit and the simulator do (before, the ghost
+  ball ramped it linearly: the model was fitted with one assumption and used with another).
+- **Top-blower effect kept at a restart** when a prediction is running.
+- Tests (`tests/test_r4_09_ghost_ball.py`): R4.9 compares the program with the offline
+  computation, but both use the same predictor. New: the ghost ball against the true
+  (simulated) ball, within 2 mm in hold, sine and asymmetric modes, and within 5 mm right
+  after forced restarts in the middle of a wave; `velocity_from_heights`.
+- Regenerated: `twin/public/sample_session.jsonl` and its copy
+  `demo/sessions/sample_with_fault.jsonl` (the ghost-ball heights changed).
+
+## Programs (`programs.py`)
+
+- **Unexpected errors no longer stop the programs.** A command whose handling raises is
+  refused with `internal error: <type>` (the `ack` still goes out); a target message that
+  raises is skipped (M3 keeps its targets); a `status` that makes the ghost ball raise is
+  skipped. Each is logged with its traceback and counted (`internal_errors`).
+- Tests: `tests/test_programs.py`, the three error cases.

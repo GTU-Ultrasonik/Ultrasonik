@@ -186,6 +186,36 @@ def _simulate_run(
     )
 
 
+def delayed(times: np.ndarray, values: np.ndarray, delay_s: float) -> np.ndarray:
+    """What a sensor with a constant delay reports: the value ``delay_s`` seconds earlier.
+
+    Before the first sample the first value is reported."""
+    return np.interp(times - delay_s, times, values)
+
+
+def shift_for_delay(run: Run, delay_s: float) -> Run:
+    """Undoes a constant measurement delay of the heights (the camera and filter of M2).
+
+    The height measured at time t shows the ball at t - delay, so the ball's height at t is
+    the measurement made at t + delay. Samples whose corrected height would lie after the
+    end of the run become NaN (not used).
+    """
+    if delay_s <= 0.0 or not np.any(np.isfinite(run.height_mm)):
+        return run
+    valid = np.isfinite(run.height_mm)
+    shifted = np.interp(
+        run.time_s + delay_s,
+        run.time_s[valid],
+        run.height_mm[valid],
+        left=np.nan,
+        right=np.nan,
+    )
+    shifted[run.time_s + delay_s > run.time_s[valid][-1]] = np.nan
+    return Run(
+        run.run, run.test, run.time_s, run.wanted_rpm, run.bottom_rpm, run.top_power, shifted
+    )
+
+
 def make_synthetic_dataset(
     truth: ModelParameters,
     rig: RigConfig,

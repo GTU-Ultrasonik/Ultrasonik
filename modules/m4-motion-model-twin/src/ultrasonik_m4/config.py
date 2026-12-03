@@ -94,6 +94,8 @@ class M4Config:
     rig: RigConfig
     model_parameter_file: Path
     source: Path
+    # How late the measured heights are (camera and filter of M2); the fit undoes it.
+    camera_delay_s: float = 0.0
 
     def with_network(self, **changes: Any) -> M4Config:
         """Returns a copy with some network values replaced (used by the tests)."""
@@ -171,6 +173,11 @@ def load_config(path: Path | str | None = None) -> M4Config:
     model_path = Path(model_section["parameter_file"])
     if not model_path.is_absolute():
         model_path = M4_ROOT / model_path
+    delay_ms = model_section.get("camera_delay_ms", 0.0)
+    if isinstance(delay_ms, bool) or not isinstance(delay_ms, (int, float)):
+        raise ConfigError(f"[model] camera_delay_ms must be a number, got {delay_ms!r}")
+    if not 0.0 <= delay_ms <= 500.0:
+        raise ConfigError("[model] camera_delay_ms must be between 0 and 500")
 
     config = M4Config(
         network=_build(NetworkConfig, _section(data, "network"), "network"),
@@ -182,6 +189,7 @@ def load_config(path: Path | str | None = None) -> M4Config:
         rig=_build(RigConfig, _section(data, "rig"), "rig"),
         model_parameter_file=model_path,
         source=config_path,
+        camera_delay_s=float(delay_ms) / 1000.0,
     )
     _validate(config)
     return config

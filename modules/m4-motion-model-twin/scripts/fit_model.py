@@ -44,20 +44,28 @@ def main() -> int:
         training, holdout = split_holdout(runs, arguments.holdout)
     else:
         training, holdout = list(runs), []
-    result = fit_model(training)
+    delay = config.camera_delay_s
+    result = fit_model(training, camera_delay_s=delay)
 
     print(f"dataset: {arguments.dataset} ({len(runs)} runs, {len(holdout)} kept back)")
     for name in (*COEFFICIENT_NAMES, "bottom_min_rpm", "bottom_max_rpm"):
         origin = "fitted" if name in result.fitted else "start value"
-        print(f"  {name:<24} {getattr(result.parameters, name):>10.3f}   ({origin})")
-    print(f"  height error of the fit: {result.height_rms_mm:.2f} mm RMS")
+        spread = result.relative_error.get(name)
+        error_text = f"   +-{spread * 100:.1f} %" if spread is not None else ""
+        print(f"  {name:<24} {getattr(result.parameters, name):>10.3f}   ({origin}){error_text}")
+    print(f"  camera delay undone: {delay * 1000:.0f} ms (config [model] camera_delay_ms)")
+    print(
+        f"  height error of the fit: {result.height_rms_mm:.2f} mm RMS; "
+        f"measurement noise {result.height_noise_mm:.2f} mm (ratio {result.mismatch_ratio:.1f}, "
+        "about 1 when the rig follows the model)"
+    )
     for note in result.notes:
         print(f"  note: {note}")
 
     summary = result.summary()
     summary["dataset"] = arguments.dataset.name
     if holdout:
-        error = prediction_error_rms(result.parameters, holdout, window_s=2.0)
+        error = prediction_error_rms(result.parameters, holdout, window_s=2.0, camera_delay_s=delay)
         summary["holdout_prediction_rms_mm_over_2_s"] = round(error, 2)
         print(f"  prediction on the runs kept back: {error:.1f} mm RMS over 2 s (limit 50 mm)")
     path = save_model_file(out, result.parameters, f"fit of {arguments.dataset.name}", summary)

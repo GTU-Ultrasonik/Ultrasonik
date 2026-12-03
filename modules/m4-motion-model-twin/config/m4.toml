@@ -67,6 +67,10 @@ frequency_ramp_share = 0.05
 # model programs. Without it the trajectory program runs on built-in values and the
 # model program sends no ghost ball.
 parameter_file = "data/model_parameters.json"
+# How late the camera height arrives (camera + filter of M2, measured by M2 in R2.1/R2.10).
+# The fit moves the heights back by this much; left at 0 the delay would end up hidden in the
+# fitted coefficients. 0 until M2 has measured it.
+camera_delay_ms = 0.0
 
 [ghost]
 # The ghost ball is reset to the measured height when the gap exceeds this value.
