@@ -200,3 +200,15 @@ and M3 now ignores its targets while the game is played.
   LED entries describe the strips. Design values until the rig is measured.
 - **Tests**: `tests/test_zone_game.py` (rules, a flight with the game, status fields); the
   scene and store tests for the strips and the zone.
+
+# Changes: demo tour and command guide (December 2026)
+
+- **`demo/1_waves.toml` … `4_fault.toml`**: four short scenarios, each showing one thing:
+  every mode with smooth changes; five refusals with their reasons and the top blower making
+  a refused command possible; the zone game; a fault. The older `scenario_*.toml` files stay.
+- **`demo/COMMANDS.md`**: how to write a command, every setting with its range and start
+  value, when a change takes effect, every reason for a refusal, and the mistakes that stop a
+  file from being flown, with the messages the terminal prints.
+- **`scenario_blank.toml`**: `top_assist` is 0 to 1000 (it said 0 to 3).
+- **Tests**: the new files are loaded, and `2_refusals.toml` refuses exactly what its
+  comments and COMMANDS.md say.

@@ -1,0 +1,26 @@
+# 3. Zone game (contract 1.1.0): a simulated player flies the ball with the potentiometer.
+#
+# Watch on the twin: countdown (all strips orange, ball on the grille), the two strips of
+# the target zone green, blue while the ball is in it, 3 s in the zone scores; after 60 s
+# the strips turn red. M4 stops its wave during the game, keeps the settings sent meanwhile,
+# and the wave starts again with them when the game is switched off.
+
+duration_s = 90
+model_file = "demo/model_parameters.json"    # what M4 believes about the rig
+noise_mm = 1.0                               # camera noise (mm)
+
+[[command]]
+at_s = 3
+mode = "sine"
+
+[[command]]
+at_s = 10
+mode = "game"                                # countdown 3 s, then 60 s of play
+
+[[command]]
+at_s = 40
+frequency = 0.25                             # sent during the game: kept for later
+
+[[command]]
+at_s = 80
+mode = "sine"                                # game off: the wave starts at 0.25 Hz

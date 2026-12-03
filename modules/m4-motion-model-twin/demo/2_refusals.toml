@@ -1,0 +1,43 @@
+# 2. Refusals: settings the rig cannot fly are refused with the reason, and the ball keeps
+#    flying the last good setting (R4.3). At the end the top blower is allowed to help, and a
+#    command refused earlier is accepted.
+#
+# Watch on the twin: a red note at the top with the reason; the wave does not change.
+
+duration_s = 64
+model_file = "demo/model_parameters.json"    # what M4 believes about the rig
+noise_mm = 1.0                               # camera noise (mm)
+
+[[command]]
+at_s = 3
+mode = "sine"
+frequency = 0.4
+upper_amplitude = 150
+
+[[command]]
+at_s = 10
+frequency = 0.7                              # outside the offered range 0.02 to 0.5 Hz
+
+[[command]]
+at_s = 17
+centre = 900                                 # peak 1050 mm: above the usable maximum 950 mm
+
+[[command]]
+at_s = 24
+upper_amplitude = 300                        # the bottom blower alone cannot lift it that fast
+
+[[command]]
+at_s = 31
+mode = "circle"                              # no such mode
+
+[[command]]
+at_s = 38
+rise_fall_ratio = 20                         # outside 0.1 to 10
+
+[[command]]
+at_s = 45
+top_assist = 1000                            # the top blower may now help (0 = never, 1000 = fully)
+
+[[command]]
+at_s = 52
+upper_amplitude = 300                        # the command refused at 24 s: now accepted
