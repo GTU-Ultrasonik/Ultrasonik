@@ -160,14 +160,14 @@ class DemoSession:
         session = self
 
         class Board(hil.VirtualBoard):
-            def exchange(self, now_ms, usb, m1, datagrams):
+            def exchange(self, now_ms, usb, m1, datagrams, *args, **kwargs):  # main adds game args
                 data = session.frame(now_ms / 1000)
                 if data:
                     self.p.stdin.write(self._rec(4, now_ms, data) + self._rec(5, now_ms, b""))
                     self.p.stdin.flush()
                     length, = struct.unpack("<H", self._read(2))
                     session.feedback(self._read(length))
-                return super().exchange(now_ms, usb, m1, datagrams)
+                return super().exchange(now_ms, usb, m1, datagrams, *args, **kwargs)
 
         return Board
 
