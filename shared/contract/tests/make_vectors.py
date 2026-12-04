@@ -50,8 +50,9 @@ def frames() -> list[dict]:
                                                   obstacle_speed=3)),
         frame_vec("game_in", 0x12345678, 11, dict(ball_mm=-32768, range_lo_mm=-5, range_hi_mm=32767, game_enabled=0,
                                                   obstacle_speed=10)),
-        frame_vec("game_out", 0xCAFEBABE, 20, dict(target_level=7, hit=1, phase=4, score=65535)),
-        frame_vec("game_out", 0xCAFEBABE, 21, dict(target_level=0, hit=0, phase=0, score=0)),
+        frame_vec("game_out", 0xCAFEBABE, 20, dict(zone=5, in_zone=1, phase=2, score=65535, knob_pm=1000)),
+        frame_vec("game_out", 0xCAFEBABE, 21, dict(zone=0, in_zone=0, phase=0, score=0, knob_pm=0)),
+        frame_vec("game_out", 0xCAFEBABE, 22, dict(zone=3, in_zone=0, phase=3, score=12, knob_pm=487)),
     ]
     return v
 

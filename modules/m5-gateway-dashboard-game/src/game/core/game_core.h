@@ -1,18 +1,18 @@
 /*
- * Obstacle game logic (M5, Section 8.3). No hardware calls, no allocation: time and
- * button levels are passed in, so the same code runs on the game board and in the
- * native tests on Windows and Linux.
+ * Zone game logic (M5; contract 1.1.0). No hardware calls, no allocation: time, button
+ * levels and the potentiometer are passed in, so the same code runs on the game board and
+ * in the native tests on Windows and Linux.
  *
- * Display: 7 columns x 8 levels. Column 1 is next to the tube, column 7 the far end.
- * Obstacles appear in column 7 at random levels and step toward the tube, one column
- * per step; the step period comes from the obstacle speed in game_in. When an
- * obstacle reaches column 1 at the ball's level it is a hit: buzzer, hit reported in
- * game_out (M3 then stops the blowers and the ball drops). An obstacle that leaves
- * column 1 without a hit adds one to the score.
+ * Display: GAME_STRIPS LED strips beside the tube at increasing heights (strip 0 lowest).
+ * Two neighbouring strips enclose a zone: 7 strips, 6 zones. The game lights the two strips
+ * around the target zone; the player holds the ball there with the potentiometer, which
+ * sets the bottom blower directly (knob_pm in game_out; M3 turns it into the blower command).
  *
- * Phases: waiting -> (button) countdown 3 s -> playing <-> paused (no fresh ball
- * height for 200 ms) -> over (hit). Any button in "over" (after 1 s) -> waiting.
- * Each button press moves the target level by one, in every phase except "over".
+ * Rules: the ball inside the target zone for hold_ms without a break scores a point and a
+ * new random zone is chosen; leaving the zone restarts the hold time. A game lasts game_ms
+ * of playing time. Phases: waiting -> (button) countdown -> playing <-> paused (no fresh
+ * ball height for 200 ms; the clocks stop) -> over. Any button in "over" (after 1 s) ->
+ * waiting. knob_pm is sent only while playing; in every other phase it is 0.
  */
 #ifndef GAME_CORE_H
 #define GAME_CORE_H
@@ -26,59 +26,56 @@
 extern "C" {
 #endif
 
-#define GAME_COLS 7u
-#define GAME_LEVELS 8u
-#define GAME_MAX_OBST 16u
+#define GAME_STRIPS 7u
+#define GAME_ZONES (GAME_STRIPS - 1u)
+#define GAME_STRIP_LEDS 8u
 
 typedef struct {
-    uint32_t countdown_ms;     /* 3000 */
-    uint32_t pause_after_ms;   /* 200: no fresh game_in -> paused (contract timeout) */
-    uint32_t debounce_ms;      /* 25: a level must be stable this long to count */
-    uint32_t over_lock_ms;     /* 1000: buttons ignored right after a hit */
-    uint32_t buzz_ms;          /* 600 */
-    uint8_t hysteresis_pct;    /* 15: % of a level's height beyond a border to change level */
-    uint8_t spawn_every;       /* 2: a new obstacle every N steps */
+    uint32_t countdown_ms;   /* 3000 */
+    uint32_t pause_after_ms; /* 200: no fresh game_in -> paused (contract timeout) */
+    uint32_t debounce_ms;    /* 25: a button level must be stable this long to count */
+    uint32_t over_lock_ms;   /* 1000: buttons ignored right after the end */
+    uint32_t hold_ms;        /* 3000: time in the zone that scores a point */
+    uint32_t game_ms;        /* 60000: playing time of one game */
+    int16_t zone_hyst_mm;    /* 5: the ball leaves the zone only this far beyond a strip */
+    uint16_t knob_event_pm;  /* 10: a knob change this large sends game_out at once */
+    bool fixed_strips;       /* true: strip heights below; false: game_in range split evenly */
+    int16_t strip_mm[GAME_STRIPS]; /* heights of the strips (ball centre), ascending */
 } game_cfg_t;
 
 void game_cfg_default(game_cfg_t *c);
 
 typedef struct {
-    bool stable;        /* debounced level (true = pressed) */
+    bool stable;     /* debounced level (true = pressed) */
     bool last_raw;
-    uint32_t since;     /* time the raw level last changed */
-    uint32_t presses;   /* presses counted */
+    uint32_t since;  /* time the raw level last changed */
+    uint32_t presses;
 } game_button_t;
-
-typedef struct {
-    uint8_t col;   /* 1..7 */
-    uint8_t level; /* 0..7 */
-} game_obstacle_t;
 
 typedef struct {
     game_cfg_t cfg;
     uint32_t rng;
     /* from game_in */
     bool have_in;
-    uint32_t in_at;          /* arrival time of the last game_in */
-    int16_t ball_mm;         /* UC_BALL_INVALID when invalid */
+    uint32_t in_at;
+    int16_t ball_mm; /* UC_BALL_INVALID when invalid */
     int16_t lo_mm, hi_mm;
     bool enabled;
-    uint8_t speed;           /* 1..10 obstacle steps per 2 s */
     /* game state */
-    uint8_t phase;           /* UC_GAME_* */
-    uint8_t target_level;    /* 0..7 */
-    int8_t ball_level;       /* -1 = unknown */
-    uint16_t score;
-    bool hit;
+    uint8_t phase;   /* UC_GAME_* */
     uint32_t phase_since;
-    uint32_t next_step;
-    uint32_t steps;
-    uint32_t buzz_until;
-    game_obstacle_t obst[GAME_MAX_OBST];
-    uint8_t n_obst;
-    game_button_t up, down;
-    bool event;              /* something to report now (game_out sent at once) */
-    uint32_t hits_reported;
+    uint8_t zone;    /* target zone 0..GAME_ZONES-1 */
+    bool in_zone;
+    uint32_t held_ms;   /* continuous time in the zone so far */
+    uint32_t left_ms;   /* playing time left */
+    uint32_t last_tick;
+    uint16_t score;
+    uint16_t knob_pm;   /* latest potentiometer reading 0..1000 */
+    uint16_t knob_sent; /* knob_pm in the last game_out */
+    uint32_t beep_until;
+    game_button_t a, b;
+    bool event;         /* something to report now (game_out is sent at once) */
+    uint32_t points;    /* points scored since power-up (tests) */
 } game_t;
 
 void game_init(game_t *g, const game_cfg_t *cfg, uint32_t seed, uint32_t now);
@@ -87,29 +84,33 @@ void game_init(game_t *g, const game_cfg_t *cfg, uint32_t seed, uint32_t now);
 void game_on_game_in(game_t *g, const uc_game_in_t *m, uint32_t now);
 
 /* Raw button levels, sampled every loop (true = pressed). Debounced inside. */
-void game_buttons(game_t *g, bool up_pressed, bool down_pressed, uint32_t now);
+void game_buttons(game_t *g, bool a_pressed, bool b_pressed, uint32_t now);
+
+/* Potentiometer, 0..1000 (already smoothed by the caller). */
+void game_set_knob(game_t *g, uint16_t knob_pm);
 
 /* Advances the game. Returns true when game_out must be sent now (event). */
 bool game_tick(game_t *g, uint32_t now);
 
-void game_make_out(const game_t *g, uc_game_out_t *out);
+void game_make_out(game_t *g, uc_game_out_t *out);
 
-/* Level of a height in the usable range, with hysteresis around the current level. */
-int8_t game_level_of(int16_t mm, int16_t lo, int16_t hi, int8_t current, uint8_t hysteresis_pct);
+/* Height of strip i (0..GAME_STRIPS-1); INT16_MIN when the range is not known yet. */
+int16_t game_strip_mm(const game_t *g, unsigned i);
 
-/* LED picture: grid[level][col-1], 0 off, 1 obstacle, 2 ball level, 3 target level,
- * 4 dimmed frame (not in game mode). */
-enum { GAME_PX_OFF = 0, GAME_PX_OBSTACLE, GAME_PX_BALL, GAME_PX_TARGET, GAME_PX_DIM };
-void game_render(const game_t *g, uint8_t grid[GAME_LEVELS][GAME_COLS]);
+/* Is a height inside zone z? `was_in` applies the hysteresis (leaving needs zone_hyst_mm). */
+bool game_inside(const game_t *g, unsigned z, int16_t mm, bool was_in);
+
+/* LED picture: px[strip][led], strip 0 lowest, led 0 nearest the tube. */
+enum { GAME_PX_OFF = 0, GAME_PX_TARGET, GAME_PX_HELD, GAME_PX_DIM, GAME_PX_COUNT, GAME_PX_OVER };
+void game_render(const game_t *g, uint32_t now, uint8_t px[GAME_STRIPS][GAME_STRIP_LEDS]);
 
 bool game_buzzer_on(const game_t *g, uint32_t now);
 
-/* Position of a display pixel in the LED chain. The display is GAME_COLS strips of
- * GAME_LEVELS LEDs (one strip per column) chained one after the other.
- *   first_col  : column of the first strip in the chain (1 = next to the tube, or 7)
- *   serpentine : true when every second strip runs top to bottom (data in at the top)
- * Returns -1 for a position outside the display. */
-int game_led_index(unsigned col, unsigned level, unsigned first_col, bool serpentine);
+/* Position of LED `led` of strip `strip` in the chain of strips.
+ *   top_first  : the chain starts at the top strip
+ *   serpentine : every second strip in the chain runs the other way
+ * Returns -1 outside the display. */
+int game_led_index(unsigned strip, unsigned led, bool top_first, bool serpentine);
 
 #ifdef __cplusplus
 }
