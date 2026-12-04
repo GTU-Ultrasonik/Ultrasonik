@@ -306,9 +306,9 @@ describe('dimension sheet', () => {
     expect(d.get('ball.diameter')).toBe(40);
     expect(d.get('marks.spacing')).toBe(100);
     expect(d.get('led.strips') * d.get('led.strip_leds')).toBe(56);
-    // The lowest and highest strips are level with the ends of the tube.
-    expect(d.get('led.lowest_strip_height')).toBe(0);
-    expect(d.get('led.highest_strip_height')).toBe(d.get('tube.length'));
+    // The lowest and highest strips mark M5's game range, 10 cm inside the ends of the tube.
+    expect(d.get('led.lowest_strip_height')).toBe(100);
+    expect(d.get('led.highest_strip_height')).toBe(d.get('tube.length') - 100);
     expect(d.ballFloor).toBe(20);
     expect(d.ballCeiling).toBe(980);
   });

@@ -1,8 +1,9 @@
 """Stand-in for the zone game of the game board (M5, contract 1.1.0) and a simulated player.
 
 Only for demo flights: the game is M5's and M3's. Seven LED strips beside the tube split the
-tube into six equal zones: the lowest strip is level with the bottom of the tube, the highest
-with its top (the twin draws them from the same heights, ``twin/src/dimension_sheet.json``).
+game range into six equal zones: the lowest strip is 10 cm above the bottom of the tube, the
+highest 10 cm below its top (the twin draws them from the same heights,
+``twin/src/dimension_sheet.json``).
 The game board picks a target zone; the player holds the ball there with a potentiometer that
 sets the bottom blower directly. Three seconds in the zone scores a point and a new zone is
 picked; a game lasts 60 s. In every phase but ``playing`` the knob reads 0 and the ball rests
@@ -24,9 +25,10 @@ from . import wire
 
 STRIPS = 7
 ZONES = STRIPS - 1
-# Heights of the lowest and highest strip (mm, ball height scale): the ends of the tube.
-LOWEST_STRIP_MM = 0.0
-HIGHEST_STRIP_MM = 1000.0
+# Heights of the lowest and highest strip (mm, ball height scale): the game range of M5,
+# 10 cm inside each end of the tube.
+LOWEST_STRIP_MM = 100.0
+HIGHEST_STRIP_MM = 900.0
 
 
 @dataclass

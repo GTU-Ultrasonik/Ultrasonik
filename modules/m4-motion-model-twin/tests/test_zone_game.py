@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import numpy as np
+import pytest
 from helpers import M4_ROOT
 
 from ultrasonik_m4 import wire
@@ -27,9 +28,9 @@ def run(game: ZoneGame, heights: list[float], start_s: float = 0.0) -> list[tupl
 
 def test_strips_split_the_tube_into_six_equal_zones() -> None:
     game = ZoneGame(LOWEST_STRIP_MM, HIGHEST_STRIP_MM, np.random.default_rng(0))
-    assert game.strip_mm(0) == 0.0
-    assert game.strip_mm(ZONES) == 1000.0
-    assert game.zone_centre_mm(0) == 1000.0 / 12
+    assert game.strip_mm(0) == 100.0
+    assert game.strip_mm(ZONES) == 900.0
+    assert game.zone_centre_mm(0) == pytest.approx(100.0 + 800.0 / 12)
 
 
 def test_the_twin_draws_the_strips_at_the_same_heights() -> None:

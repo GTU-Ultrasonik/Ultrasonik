@@ -213,3 +213,6 @@ and M3 now ignores its targets while the game is played.
 - **`scenario_blank.toml`**: `top_assist` is 0 to 1000 (it said 0 to 3).
 - **Tests**: the new files are loaded, and `2_refusals.toml` refuses exactly what its
   comments and COMMANDS.md say.
+
+- **Strip heights** (`dimension_sheet.json`, `zone_game.py`): the strips mark M5's game
+  range, 10 cm inside each end of the tube (100 and 900 mm); the six zones are 13.3 cm each.
