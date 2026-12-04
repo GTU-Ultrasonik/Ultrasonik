@@ -1,7 +1,7 @@
 /*
  * Ultrasonik shared message contract - serial frames (C99 / C++11, header only).
  *
- * Contract version 1.0.0. Written by hand from schemas/contract.json and checked
+ * Contract version 1.1.0 (1.1.0: game_out for the zone game, 7 bytes). Written by hand from schemas/contract.json and checked
  * against test_vectors/vectors.json, the same vectors the Python module passes,
  * so both implementations produce and accept exactly the same bytes (R5.1).
  *
@@ -28,7 +28,7 @@
 extern "C" {
 #endif
 
-#define UC_CONTRACT_VERSION "1.0.0"
+#define UC_CONTRACT_VERSION "1.1.0"
 
 #define UC_START0 0xA5u
 #define UC_START1 0x5Au
@@ -111,17 +111,20 @@ typedef struct {
     int16_t range_lo_mm;
     int16_t range_hi_mm;
     uint8_t game_enabled;
-    uint8_t obstacle_speed; /* 1..10 */
+    uint8_t obstacle_speed; /* unused since 1.1.0 (zone game); kept so the layout does not change */
 } uc_game_in_t;
 #define UC_GAME_IN_LEN 8u
 
+/* Zone game (1.1.0): the player holds the ball between two lit strips with the knob. */
+#define UC_GAME_ZONES 6u
 typedef struct {
-    uint8_t target_level; /* 0..7 */
-    uint8_t hit;
-    uint8_t phase; /* UC_GAME_* */
-    uint16_t score;
+    uint8_t zone;     /* target zone 0..5, 0 = lowest */
+    uint8_t in_zone;  /* 1 = the ball is inside the target zone now */
+    uint8_t phase;    /* UC_GAME_* */
+    uint16_t score;   /* zones held */
+    uint16_t knob_pm; /* player's blower setting 0..1000; 0 outside "playing" */
 } uc_game_out_t;
-#define UC_GAME_OUT_LEN 5u
+#define UC_GAME_OUT_LEN 7u
 
 /* ---- little-endian helpers ---- */
 static inline void uc_put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
@@ -379,19 +382,21 @@ static inline bool uc_unpack_game_in(const uint8_t *p, uint8_t len, uc_game_in_t
 
 static inline uint8_t uc_pack_game_out(uint8_t *p, const uc_game_out_t *m)
 {
-    p[0] = m->target_level;
-    p[1] = m->hit;
+    p[0] = m->zone;
+    p[1] = m->in_zone;
     p[2] = m->phase;
     uc_put16(&p[3], m->score);
+    uc_put16(&p[5], m->knob_pm);
     return UC_GAME_OUT_LEN;
 }
 static inline bool uc_unpack_game_out(const uint8_t *p, uint8_t len, uc_game_out_t *m)
 {
     if (len != UC_GAME_OUT_LEN) return false;
-    m->target_level = p[0];
-    m->hit = p[1];
+    m->zone = p[0];
+    m->in_zone = p[1];
     m->phase = p[2];
     m->score = uc_get16(&p[3]);
+    m->knob_pm = uc_get16(&p[5]);
     return true;
 }
 

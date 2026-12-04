@@ -1,0 +1,90 @@
+# M4 module verification (R4.13): the module's two commands on Windows and Linux.
+#     python scripts/install.py
+#     python scripts/run_tests.py
+# Stand-alone (S) tests only; R4.6 needs the rig's characterization dataset.
+name: M4 motion, model and twin
+
+on:
+  pull_request:
+    paths:
+      - "modules/m4-motion-model-twin/**"
+      - ".github/workflows/m4-motion-model-twin.yml"
+  push:
+    branches: [main]
+    paths:
+      - "modules/m4-motion-model-twin/**"
+      - ".github/workflows/m4-motion-model-twin.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m4-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: M4 / Python ${{ matrix.python-version }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        # 3.11 is the oldest supported version; 3.13 is the newest one in use.
+        python-version: ["3.11", "3.13"]
+    defaults:
+      run:
+        working-directory: modules/m4-motion-model-twin
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: modules/m4-motion-model-twin/requirements.txt
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: modules/m4-motion-model-twin/twin/package-lock.json
+
+      - name: Install (one command)
+        run: python scripts/install.py
+
+      - name: Download the browser for the twin's browser tests
+        working-directory: modules/m4-motion-model-twin/twin
+        run: npx playwright install --with-deps chromium
+
+      - name: Run every test and write the report (one command)
+        run: python scripts/run_tests.py
+
+      - name: Report to job summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -f reports/latest/test_report.md ]; then
+            cat reports/latest/test_report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Keep the test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m4-test-report-${{ matrix.os }}-python${{ matrix.python-version }}
+          path: modules/m4-motion-model-twin/reports/latest/
+          if-no-files-found: warn
+
+      - name: Keep the browser-test details of a failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m4-browser-test-results-${{ matrix.os }}-python${{ matrix.python-version }}
+          path: modules/m4-motion-model-twin/twin/test-results/
+          if-no-files-found: ignore

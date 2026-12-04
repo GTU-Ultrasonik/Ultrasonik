@@ -1,0 +1,87 @@
+# Module 4 configuration: motion planning, plant model and digital twin.
+#
+# Every network address, port, rate and limit that the M4 programs use is read from this file.
+# Paths are relative to the module folder (modules/m4-motion-model-twin/). The same file works on Windows and Linux.
+
+[network]
+# Trajectory program: listens for `command`, sends `target_points` and `ack`.
+trajectory_bind_host = "127.0.0.1"
+trajectory_port = 5006
+# Model program: listens for `status`, sends `model_height`.
+model_bind_host = "127.0.0.1"
+model_port = 5007
+# Control board (M3): destination of `target_points`.
+control_board_host = "127.0.0.1"
+control_board_port = 5005
+# Gateway (M5): destination of `ack` and `model_height`.
+gateway_host = "127.0.0.1"
+gateway_port = 5010
+
+[trajectory]
+# Messages per second.
+send_rate_hz = 30
+# Every message carries the targets of the next `horizon_ms` milliseconds.
+horizon_ms = 200
+# Time between two target points inside one message.
+point_interval_ms = 20
+# Shortest duration of a smooth step of the centre height.
+centre_step_min_s = 1.0
+# Shortest duration of a frequency change.
+frequency_ramp_min_s = 0.5
+# Shortest duration of the smooth stop of a wave.
+wave_stop_min_s = 0.5
+
+[defaults]
+# Settings in effect when the trajectory program starts, before any command.
+mode = "hold"
+centre_mm = 500.0
+upper_amplitude_mm = 100.0
+lower_amplitude_mm = 100.0
+frequency_hz = 0.1
+rise_fall_ratio = 1.0
+top_assist = 0
+
+[limits]
+# Lowest and highest target height of the ball's centre (design values until the rig's
+# dimension sheet and the measured usable range are available).
+usable_min_mm = 50.0
+usable_max_mm = 950.0
+# Frequency range offered. The highest value is replaced by the measured limit of the rig.
+frequency_min_hz = 0.02
+frequency_max_hz = 0.5
+# Rise time divided by fall time of the asymmetric wave.
+rise_fall_ratio_min = 0.1
+rise_fall_ratio_max = 10.0
+
+[feasibility]
+# Share of the blower speed range above and below the hover speed that a steady shape may use.
+# The rest is kept for the height controller and for changes of settings.
+steady_share = 0.80
+# Share used by a smooth step of the centre while a wave runs.
+centre_step_share = 0.10
+# Share used by the extra motion of a frequency change.
+frequency_ramp_share = 0.05
+
+[model]
+# Model parameter file written by the fitting program and read by the trajectory and
+# model programs. Without it the trajectory program runs on built-in values and the
+# model program sends no ghost ball.
+parameter_file = "data/model_parameters.json"
+# How late the camera height arrives (camera + filter of M2, measured by M2 in R2.1/R2.10).
+# The fit moves the heights back by this much; left at 0 the delay would end up hidden in the
+# fitted coefficients. 0 until M2 has measured it.
+camera_delay_ms = 0.0
+
+[ghost]
+# The ghost ball is reset to the measured height when the gap exceeds this value.
+reset_gap_mm = 100.0
+# Longest time step integrated in one piece; longer steps are split.
+max_step_s = 0.010
+# A longer silence between two `status` messages restarts the prediction.
+restart_after_s = 0.5
+
+[rig]
+# Height of the ball's centre when it rests on the bottom grille, and the highest centre
+# height it can reach under the top grille. Design values; replaced by the dimension sheet.
+ball_floor_mm = 20.0
+ball_ceiling_mm = 980.0

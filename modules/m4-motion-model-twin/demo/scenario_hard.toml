@@ -1,0 +1,95 @@
+# Hard scenario: 2 minutes, every mode, changes in the middle of a wave, 5 refusals.
+# Same format as scenario_easy.toml (see the comments there).
+
+duration_s = 120
+model_file = "demo/model_parameters.json"
+noise_mm = 2.0                               # twice the camera noise
+# fault_at_s = 116                           # optional: the control board reports a fault then
+
+# --- 1. Start low, move the centre while the wave runs ---
+[[command]]
+at_s = 3
+centre = 300                                 # down while holding
+
+[[command]]
+at_s = 8
+mode = "sine"
+frequency = 0.15
+upper_amplitude = 120
+
+[[command]]
+at_s = 18
+centre = 650                                 # centre moves 350 mm up during the wave
+
+[[command]]
+at_s = 20
+frequency = 0.35                             # faster, in the middle of the wave
+
+# --- 2. Push the amplitude ---
+[[command]]
+at_s = 30
+upper_amplitude = 300                        # accepted: 350 to 950 mm
+
+[[command]]
+at_s = 32
+upper_amplitude = 220                        # taken back (applied at the next trough)
+
+[[command]]
+at_s = 38
+frequency = 0.5                              # REFUSED: the blowers cannot keep up at this amplitude
+
+# --- 3. Asymmetric wave and top blower ---
+[[command]]
+at_s = 45
+mode = "asymmetric"
+upper_amplitude = 250
+lower_amplitude = 120
+rise_fall_ratio = 0.3                        # REFUSED: rise too fast for the blower
+
+[[command]]
+at_s = 55
+rise_fall_ratio = 0.1                        # REFUSED: even faster rise
+
+[[command]]
+at_s = 57
+top_assist = 3                               # full top-blower assist
+rise_fall_ratio = 0.5                        # accepted: quick rise, slow fall
+
+# --- 4. Close to the lower limit ---
+[[command]]
+at_s = 65
+centre = 150                                 # REFUSED: trough at 30 mm, limit is 50 mm
+
+[[command]]
+at_s = 68
+lower_amplitude = 60
+centre = 200                                 # accepted: the trough was made smaller first
+
+[[command]]
+at_s = 75
+frequency = 0.02                             # very slow wave (50 s period)
+
+# --- 5. Large sine, game, end ---
+[[command]]
+at_s = 85
+centre = 500
+
+[[command]]
+at_s = 96
+mode = "sine"
+frequency = 0.25
+upper_amplitude = 350                        # large wave, 150 to 850 mm
+
+[[command]]
+at_s = 104
+mode = "game"                                # the game board sets the target; M4 drops the wave
+
+[[command]]
+at_s = 108
+mode = "hold"
+centre = 800
+top_assist = 0
+
+[[command]]
+at_s = 114
+frequency = 0.7                              # REFUSED: outside 0.02 to 0.5 Hz

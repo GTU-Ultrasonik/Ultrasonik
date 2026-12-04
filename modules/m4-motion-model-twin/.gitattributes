@@ -1,0 +1,9 @@
+# M4 files keep LF line endings in the repository and in working copies on every system,
+# so the Python, TypeScript, JSON and session files are byte-identical on Windows and Linux.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.pdf binary
+*.zip binary
+*.glb binary
