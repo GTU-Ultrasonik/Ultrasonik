@@ -221,7 +221,7 @@ class App(tk.Tk):
         ttk.Combobox(row, textvariable=self.mode, values=("Virtual board", "ESP32 HIL"), state="readonly", width=19).pack(side="left")
         self.run_button(row, "Open live panel", self.live, primary=True).pack(side="left", padx=8)
         procedure = (
-            ("Hold, Wave or Game", "Send Reset and select a mode before Start. Use the hold slider, start a wave, or change the game level and send a hit."),
+            ("Hold or Wave", "Send Reset and select a mode before Start. Use the Hold slider or start a Wave. The plots show height and fan speed."),
             ("Inspect actual SET replies", "Open Live PID / parameters. Try Kp 2.2, Kp 999 and the read-only rejection action."),
             ("Inject and clear a fault", "Toggle camera off, bridged only, fan_state off, M1 fault or E-stop. Clear the cause, then send Reset and Start."),
             ("Review this session", "Close the live plot to view the trace, command replies and saved artifacts."),
