@@ -1,12 +1,13 @@
 /*
- * Virtual game board: the real game logic (src/game/core) behind stdin/stdout, so the
+ * Virtual game board: the real zone-game logic (src/game/core) behind stdin/stdout, so the
  * control-board script can play a full game without the board. Lock-step and
  * deterministic: time comes from the script.
  *
  * stdin : contract frames game_in (0x20), plus the stand-in-only frame
- *         TICK (0xF0): now_ms u32, buttons u8 (bit0 up, bit1 down)
+ *         TICK (0xF0): now_ms u32, buttons u8 (bit0 a, bit1 b), knob_pm u16
  * stdout: contract frames game_out (0x21), sent on events and every 33 ms, plus
- *         TICK_DONE (0xF1): now_ms u32, buzzer u8, grid 56 bytes (level-major, col 1..7)
+ *         TICK_DONE (0xF1): now_ms u32, buzzer u8, LEDs 56 bytes (strip-major, strip 0 lowest),
+ *                           presses u16 (buttons counted since start; for the press-robot test)
  * The two 0xF* types exist only between this program and its script, never on the rig.
  * A game_in is applied at the next TICK, with that tick's time.
  *
@@ -25,6 +26,7 @@
 
 #define VG_TICK 0xF0u
 #define VG_TICK_DONE 0xF1u
+#define VG_TICK_LEN 7u
 
 typedef struct {
     game_t game;
@@ -57,12 +59,14 @@ static void on_tick(vgame_t *v, const uc_frame_t *f)
 {
     uint32_t now = uc_get32(f->payload);
     uint8_t buttons = f->payload[4];
+    uint16_t knob = uc_get16(&f->payload[5]);
     game_t *g = &v->game;
     if (v->have_in) {
         game_on_game_in(g, &v->in, now);
         v->have_in = false;
     }
     game_buttons(g, (buttons & 1u) != 0, (buttons & 2u) != 0, now);
+    game_set_knob(g, knob);
     bool ev = game_tick(g, now);
     if (ev || !v->sent_once || now - v->last_out >= 33u) {
         uc_game_out_t o;
@@ -72,13 +76,14 @@ static void on_tick(vgame_t *v, const uc_frame_t *f)
         v->last_out = now;
         v->sent_once = true;
     }
-    uint8_t grid[GAME_LEVELS][GAME_COLS];
-    game_render(g, grid);
-    uint8_t d[5 + GAME_LEVELS * GAME_COLS];
+    uint8_t px[GAME_STRIPS][GAME_STRIP_LEDS];
+    game_render(g, now, px);
+    uint8_t d[5 + GAME_STRIPS * GAME_STRIP_LEDS + 2];
     uc_put32(d, now);
     d[4] = game_buzzer_on(g, now) ? 1u : 0u;
-    for (unsigned l = 0; l < GAME_LEVELS; l++)
-        for (unsigned c = 0; c < GAME_COLS; c++) d[5 + l * GAME_COLS + c] = grid[l][c];
+    for (unsigned s = 0; s < GAME_STRIPS; s++)
+        for (unsigned l = 0; l < GAME_STRIP_LEDS; l++) d[5 + s * GAME_STRIP_LEDS + l] = px[s][l];
+    uc_put16(&d[5 + GAME_STRIPS * GAME_STRIP_LEDS], (uint16_t)(g->a.presses + g->b.presses));
     put_frame(v, VG_TICK_DONE, d, (uint8_t)sizeof d);
     fflush(stdout);
 }
@@ -101,7 +106,7 @@ int main(int argc, char **argv)
         bool got = uc_decoder_feed(&dec, (uint8_t)c, &f);
         while (got) {
             if (f.type == UC_GAME_IN) on_game_in(&v, &f);
-            else if (f.type == VG_TICK && f.len == 5) on_tick(&v, &f);
+            else if (f.type == VG_TICK && f.len == VG_TICK_LEN) on_tick(&v, &f);
             got = uc_decoder_poll(&dec, &f);
         }
     }

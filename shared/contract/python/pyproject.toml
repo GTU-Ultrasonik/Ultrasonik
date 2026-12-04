@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ultrasonik-contract"
-version = "1.0.0"
+version = "1.1.0"
 description = "Ultrasonik shared message contract: serial frames, JSON messages and validators"
 requires-python = ">=3.11"
 dependencies = []

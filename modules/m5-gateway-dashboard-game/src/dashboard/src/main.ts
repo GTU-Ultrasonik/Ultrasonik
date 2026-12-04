@@ -109,6 +109,10 @@ function buttonHelp(id: string): Help {
         : `Now: ${s.toUpperCase()}, so Reset is not needed.`;
       return { what: `Leaves FAULT after a safety stop. Enabled only in FAULT, with control. The blower controller is re-armed; then press Start to fly again. It does not change any parameter. ${now}${ctrl}` };
     }
+    case "b-defaults": {
+      const n = changedFromDefault().length;
+      return { what: `Sets every live parameter that differs from its default back to the default from the contract (${n} now). Each change goes to its module and is confirmed and marked on the graphs, like a slider. While the ball flies the controller's settings change too. This is not the Reset button: it does not touch the rig's state or the safety limits.` };
+    }
     case "b-recal":
       return { what: "The vision program (M2) finds the tube's calibration marks again, e.g. after the camera was moved. Until then its heights are invalid." };
     case "b-csv":
@@ -126,7 +130,7 @@ function buttonHelp(id: string): Help {
 
 const BUTTON_TITLES: Record<string, string> = {
   "b-control": "Take / release control", "b-start": "Start", "b-stop": "Stop", "b-reset": "Reset",
-  "b-recal": "Recalibrate camera", "b-csv": "Export CSV", "b-png": "Export PNG", window: "Window", stats: "Error figures",
+  "b-recal": "Recalibrate camera", "b-defaults": "Restore defaults", "b-csv": "Export CSV", "b-png": "Export PNG", window: "Window", stats: "Error figures",
 };
 for (const [id, title] of Object.entries(BUTTON_TITLES)) {
   const el = $(id);
@@ -193,6 +197,37 @@ function send(cmd: string, extra: Record<string, unknown> = {}): number | null {
   state.pending.set(req, { cmd, param: extra.param as string | undefined });
   conn.send({ ws: "cmd", client_req: req, cmd, ...extra });
   return req;
+}
+
+// Order that keeps every step consistent for the receiving module: the speed limits before the
+// hover speed (M3 refuses a hover speed outside them), the centre before the amplitudes (M4
+// refuses a wave that leaves the tube).
+const DEFAULTS_FIRST = ["n_min_rpm", "n_max_rpm", "centre_mm"];
+
+function changedFromDefault(): ParamUi[] {
+  const list = [...params.values()].filter((u) => u.confirmed === null || Math.abs(u.confirmed - u.p.default) > 1e-9);
+  const rank = (u: ParamUi) => (DEFAULTS_FIRST.includes(u.p.name) ? DEFAULTS_FIRST.indexOf(u.p.name) : 99);
+  return list.sort((a, b) => rank(a) - rank(b));
+}
+
+async function restoreDefaults(): Promise<void> {
+  const list = changedFromDefault();
+  if (!list.length) {
+    activity("all parameters are already at their defaults");
+    return;
+  }
+  const flying = state.status?.state === "run" || state.status?.state === "launch";
+  const q = `Set ${list.length} parameter(s) back to their defaults?` +
+    (flying ? "\n\nThe ball is flying: the controller's settings change at once." : "");
+  if (!window.confirm(q)) return;
+  activity(`restoring ${list.length} default(s)`);
+  for (const u of list) {
+    if (!canCommand()) break;
+    u.input.value = String(u.p.default);
+    u.val.textContent = shown(u.p, u.p.default);
+    sendSet(u, u.p.default);
+    await new Promise((r) => setTimeout(r, 60)); // one after another, in the order above
+  }
 }
 
 function sendSet(ui: ParamUi, value: number): void {
@@ -322,6 +357,7 @@ function renderHeader(): void {
   $<HTMLButtonElement>("b-stop").disabled = !live || !(s === "launch" || s === "run");
   $<HTMLButtonElement>("b-reset").disabled = !live || s !== "fault";
   $<HTMLButtonElement>("b-recal").disabled = !live;
+  $<HTMLButtonElement>("b-defaults").disabled = !live;
   for (const ui of params.values()) ui.input.disabled = !live;
   const m3mode = st?.mode as string | undefined;
   for (const [m, b] of Object.entries(modeButtons)) {
@@ -387,6 +423,7 @@ $("b-start").addEventListener("click", () => send("start"));
 $("b-stop").addEventListener("click", () => send("stop"));
 $("b-reset").addEventListener("click", () => send("reset"));
 $("b-recal").addEventListener("click", () => send("recalibrate"));
+$("b-defaults").addEventListener("click", () => void restoreDefaults());
 $<HTMLSelectElement>("window").addEventListener("change", (e) => {
   state.windowS = Number((e.target as HTMLSelectElement).value);
 });

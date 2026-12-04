@@ -256,3 +256,31 @@ test("info box: every parameter explains itself; Reset says why it is disabled",
   await expect(page.locator("#tip")).toContainText("Enabled only in FAULT");
   record("R5.8", "info boxes", "every parameter: what, higher, lower", `${names.length} parameters; Reset explains its state`, true);
 });
+
+test("Restore defaults: every parameter back to its contract default, confirmed", async ({ page }) => {
+  await open(page, LIVE);
+  await takeControl(page);
+  await setParam(page, "kp", 3.5);
+  await setParam(page, "freq_hz", 0.6);
+  await setParam(page, "centre_mm", 700);
+  await expect.poll(async () => (await params(page)).centre_mm.confirmed).toBe(700);
+  const contract = JSON.parse(fs.readFileSync(path.resolve(here, "../../../../../shared/contract/schemas/contract.json"), "utf8"));
+  const defaults: Record<string, number> = Object.fromEntries(contract.parameters.map((p: any) => [p.name, p.default]));
+  let asked = "";
+  page.once("dialog", (d) => { asked = d.message(); void d.accept(); });
+  await page.click("#b-defaults");
+  await expect.poll(async () => {
+    const now = await params(page);
+    return Object.entries(defaults).every(([k, v]) => now[k].confirmed === v);
+  }, { timeout: 10_000 }).toBe(true);
+  const markers = await page.evaluate(() => (window as any).__ultrasonik.series.markers.map((m: any) => m.label));
+  const pass = asked.includes("back to their defaults") && markers.some((l: string) => l.startsWith("kp"));
+  record("R5.8", "restore defaults", "every parameter confirmed at its default", `${Object.keys(defaults).length} parameters at default; asked first; markers drawn`, pass);
+  expect(pass).toBe(true);
+  // nothing left to restore: no question, no command
+  let asked2 = false;
+  page.once("dialog", (d) => { asked2 = true; void d.dismiss(); });
+  await page.click("#b-defaults");
+  await page.waitForTimeout(300);
+  expect(asked2).toBe(false);
+});

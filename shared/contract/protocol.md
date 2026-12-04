@@ -1,4 +1,4 @@
-# Ultrasonik message contract — version 1.0.0
+# Ultrasonik message contract — version 1.1.0
 
 **Status: proposed for freeze.** M5 owns this document. The byte layouts are the
 ones M3 has run since its first HIL tests and on the real ESP32 board, made
@@ -52,8 +52,8 @@ A5 5A | type u8 | len u8 | session u32 | seq u32 | payload (len bytes) | crc u16
 | 0x10 | `fan_cmd` | M3 → M1 | 4 | `bottom_rpm u16, top_level u8 (0–3), flags u8` |
 | 0x11 | `fan_config` | M3 → M1 | 8 | `kp_x1000 u16, ki_x1000 u16, rate_rpm_s u16, power_limit_pm u16` |
 | 0x12 | `fan_state` | M1 → M3 | 12 | `bottom_rpm u16, bottom_power_pm u16, top_power_pm u16, state u8, fault_code u8, echo_seq u32` |
-| 0x20 | `game_in` | M3 → game | 8 | `ball_mm i16 (-32768 = invalid), range_lo_mm i16, range_hi_mm i16, game_enabled u8, obstacle_speed u8 (1–10)` |
-| 0x21 | `game_out` | game → M3 | 5 | `target_level u8 (0–7), hit u8, phase u8, score u16` |
+| 0x20 | `game_in` | M3 → game | 8 | `ball_mm i16 (-32768 = invalid), range_lo_mm i16, range_hi_mm i16, game_enabled u8, obstacle_speed u8 (unused since 1.1.0)` |
+| 0x21 | `game_out` | game → M3 | 7 | `zone u8 (0–5, 0 = lowest), in_zone u8, phase u8, score u16, knob_pm u16 (0–1000)` |
 
 Flags: `height.flags` bit0 raw valid, bit1 filtered valid, bit2 bridged.
 `fan_cmd.flags` bit0 enable, bit1 re-arm.
@@ -195,7 +195,7 @@ Browser → gateway:
 ## 6. Files
 
 **Session log** (gateway): JSON lines, `session_YYYY-MM-DD_HH-MM-SS.jsonl`.
-Line 1: `{"log": "ultrasonik-session", "contract": "1.0.0", "started": "..."}`.
+Line 1: `{"log": "ultrasonik-session", "contract": "<version>", "started": "..."}`.
 Then one line per message: `{"rx": ms, "dir": "in"|"out"|"note", "peer": "...", "msg": {...}}`
 at full rate, plus every command and marker.
 
@@ -227,7 +227,27 @@ python -m ultrasonik_contract FILE [FILE ...]      (from shared/contract/python)
 
 These values are not parameters and no message can change them.
 
-## 8. Freeze checklist
+## 8. The game link (1.1.0)
+
+The team replaced the obstacle game of the project document (Section 8.3) with a **zone game**:
+seven LED strips beside the tube mark six zones; the game board lights the two strips around a
+target zone, and the player holds the ball there with a potentiometer that sets the bottom
+blower directly. Three seconds in the zone scores a point and a new zone is chosen; a game lasts
+60 s.
+
+- **Game board (M5)** chooses the zone, lights the strips, reads the potentiometer, keeps time
+  and score, and sends `game_out` at least every 33 ms and at once on every change.
+- **Control board (M3)** sends `game_in` as before. In game mode and in the phase `playing` it
+  sets the bottom blower from `knob_pm` instead of running the height controller:
+  `fan_cmd.bottom_rpm = knob_pm × n_max_rpm / 1000`, through its usual limits and rate limit.
+  In every other phase `knob_pm` is 0 and the ball rests on the grille. `zone`, `in_zone` and
+  `score` are for the status message and the dashboard; M3 does not act on them.
+- All safety paths are unchanged: no new real height for 200 ms still means fault and blowers
+  off, and the absolute maximum power still applies.
+- A receiver built for 1.0.0 rejects the 7-byte `game_out` (wrong length) instead of reading it
+  wrongly.
+
+## 9. Freeze checklist
 
 - [x] Message type ids, field names, widths, signedness, units, ranges and payload layouts
 - [x] CRC byte order (little-endian) and parser resynchronisation
@@ -237,3 +257,4 @@ These values are not parameters and no message can change them.
 - [x] Golden vectors for every message, plus malformed, duplicate and restarted-session cases
 - [x] T5.1 passes locally (Linux); Windows run in CI (`.github/workflows/m5-gateway-dashboard-game.yml`)
 - [ ] Agreement of M1, M2, M3, M4 recorded (name and date) — then status becomes **frozen**
+- [ ] M3 agrees to the 1.1.0 `game_out` and the knob-driven game mode (Section 8)

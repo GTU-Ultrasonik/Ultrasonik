@@ -40,7 +40,7 @@ REQUIREMENTS = {
     "R5.8": "Every live parameter can be changed and its state is shown",
     "R5.9": "Graphs mark every change and export the data; the trace finds its events",
     "R5.10": "Every button press is counted exactly once",
-    "R5.11": "A hit is detected only at the ball's level and reported at once",
+    "R5.11": "Zone game: the ball counts as in the zone only inside the target zone, reported at once",
     "R5.12": "The game pauses when the ball height stops and resumes after",
     "R5.13": "M5 runs alone on Windows and Linux",
 }
@@ -135,8 +135,8 @@ def main() -> int:
     elif pio is None:
         part("game board firmware build", None, "not run: PlatformIO not installed (pip install platformio)")
     else:
-        code, out = sh([pio, "run", "-d", MODULE / "src/game", "-e", "esp32", "-e", "esp32_knob"], timeout=1800)
-        part("game board firmware build", code == 0, "esp32 and esp32_knob built" if code == 0 else out[-300:])
+        code, out = sh([pio, "run", "-d", MODULE / "src/game", "-e", "esp32", "-e", "esp32_solo"], timeout=1800)
+        part("game board firmware build", code == 0, "esp32 and esp32_solo built" if code == 0 else out[-300:])
 
     # 3. Python tests: gateway, replay, trace, game board over frames
     code, out = sh([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/python"], env=env)
