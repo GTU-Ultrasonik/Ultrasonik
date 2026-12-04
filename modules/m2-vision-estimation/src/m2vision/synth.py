@@ -220,6 +220,55 @@ def make(name: str, **kw) -> Scenario:
     return Scenario(name=name, traj=traj, **kw)
 
 
+def from_spec(spec: str, duration_s: float = 60.0) -> Scenario:
+    """Scenario from a command-line spec, so the input can be changed at the demo:
+
+        wave,glare,flicker              named trajectory + disturbances
+        hold,h=700                      ball held at 700 mm
+        wave,h=400,amp=250,freq=1       centre, amplitude (mm), frequency (Hz)
+        step,from=200,to=800,at=2       step 200 -> 800 mm at t = 2 s
+        hold,drop=3:0.5                 no ball from t = 3 s for 0.5 s (gap); repeatable
+        hold,noball                     no ball at all
+        wave,move=4                     camera moved 8 px at t = 4 s
+        wave,fps=45 / noise=15 / delay=60   lower frame rate, sensor noise, camera delay (ms)
+    """
+    name, *opts = (spec or "wave").split(",")
+    if name not in TRAJECTORIES:
+        raise ValueError(f"unknown scenario {name!r} (choose from {', '.join(sorted(TRAJECTORIES))})")
+    flags, vals = set(), {}
+    for o in opts:
+        k, eq, v = o.partition("=")
+        (vals.setdefault(k, []).append(v) if eq else flags.add(k))
+    unknown = (flags - {"glare", "flicker", "noball"}) | (
+        set(vals) - {"h", "amp", "freq", "from", "to", "at", "drop", "move", "fps", "noise", "delay"})
+    if unknown:
+        raise ValueError(f"unknown option(s) {sorted(unknown)} in {spec!r}")
+
+    def num(k, default):
+        return float(vals[k][-1]) if k in vals else default
+
+    if name == "hold":
+        traj = traj_hold(num("h", 500.0))
+    elif name == "wave":
+        traj = traj_wave(num("h", 500.0), num("amp", 150.0), num("freq", 0.5))
+    elif name == "step":
+        traj = traj_step(num("from", 300.0), num("to", num("h", 500.0)), num("at", 3.0))
+    else:
+        traj = traj_wave(num("h", 500.0), num("amp", 50.0), num("freq", 0.1))
+    fps = num("fps", 60.0)
+    kw = dict(name=name, traj=traj, duration_s=duration_s, fps=fps, glare="glare" in flags,
+              flicker="flicker" in flags, no_ball="noball" in flags,
+              noise_sigma=num("noise", 6.0), delay_s=num("delay", 30.0) / 1000.0)
+    drops = []
+    for d in vals.get("drop", []):
+        t0, _, dur = d.partition(":")
+        drops.append((int(round(float(t0) * fps)), max(1, int(round(float(dur or 0.1) * fps)))))
+    kw["drops"] = drops
+    if "move" in vals:
+        kw.update(shift_px=(8.0, 0.0), shift_from_s=num("move", 0.0))
+    return Scenario(**kw)
+
+
 # ---------------------------------------------------------------- CLI: write a video + truth CSV
 
 def main(argv: list[str] | None = None) -> int:
