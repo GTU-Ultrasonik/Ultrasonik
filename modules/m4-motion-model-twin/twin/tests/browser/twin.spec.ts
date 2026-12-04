@@ -9,7 +9,12 @@ import { fileURLToPath } from 'node:url';
 
 import { expect, test, type Page } from '@playwright/test';
 
-import { MockGateway, gatewayNow, waveHeight, waveSessionText } from '../support/mock-gateway';
+import {
+  MockGateway,
+  gatewayNow,
+  heightsFromSamples,
+  waveSessionText,
+} from '../support/mock-gateway';
 import { PROFILE, record } from '../support/results';
 
 const SAMPLE = fileURLToPath(new URL('../../public/sample_session.jsonl', import.meta.url));
@@ -323,6 +328,7 @@ test('R4.12: live data is shown 100 ms late and nothing is ever sent', async ({ 
     const freshest: number[] = [];
     const oldest: number[] = [];
     let worstHeight = 0;
+    const readings: Array<[number, number]> = [];
     for (let sample = 0; sample < 40; sample += 1) {
       const before = gatewayNow();
       const shown = await view(page);
@@ -331,9 +337,15 @@ test('R4.12: live data is shown 100 ms late and nothing is ever sent', async ({ 
       expect(shown?.ballMm ?? null).not.toBeNull();
       freshest.push(after - shown!.timeMs!);
       oldest.push(before - shown!.timeMs!);
-      // The ball is on the line between the samples around that moment.
-      worstHeight = Math.max(worstHeight, Math.abs(shown!.ballMm! - waveHeight(shown!.timeMs!)));
+      readings.push([shown!.timeMs!, shown!.ballMm!]);
       await page.waitForTimeout(50);
+    }
+    // The ball is on the line between the samples around that moment, or held at the last
+    // sample when the next one is late (checked against the samples the gateway really sent).
+    for (const [timeMs, ballMm] of readings) {
+      const allowed = heightsFromSamples(gateway.sentHeights, timeMs, DISPLAY_DELAY_MS);
+      const deviation = Math.min(...allowed.map((height) => Math.abs(ballMm - height)));
+      worstHeight = Math.max(worstHeight, deviation);
     }
     const stats = await page.evaluate(() => window.twin?.stats() ?? null);
     const statsSeconds = (Date.now() - statsFrom) / 1000;
@@ -371,7 +383,7 @@ test('R4.12: live data is shown 100 ms late and nothing is ever sent', async ({ 
       condition:
         `moment shown at least ${lowest} ms old even at the end of a reading; at the start of ` +
         `a reading at most ${DISPLAY_DELAY_MS} ms + 95th-percentile frame time + ` +
-        `${DELIVERY_MARGIN_MS} ms old (median); ball within 1 mm of the line between the samples`,
+        `${DELIVERY_MARGIN_MS} ms old (median); ball within 1 mm of the line between the samples sent, or of the last one while the next is late`,
       measured:
         `youngest ${youngest.toFixed(0)} ms; median at the start ${medianOldest.toFixed(0)} ms ` +
         `(limit ${highest.toFixed(0)} ms with a ${frameP95.toFixed(1)} ms frame time); largest ` +
