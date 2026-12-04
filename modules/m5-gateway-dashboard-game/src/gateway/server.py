@@ -34,6 +34,21 @@ log = logging.getLogger("gateway")
 CLIENT_QUEUE_MAX = 200  # data frames beyond this are dropped for a slow browser; events never
 
 
+def _windows_timer_1ms(enable: bool) -> bool:
+    """On Windows, sleeps and loop timeouts round to the system timer (about 15.6 ms by
+    default), which made replay timing ~15 ms late and spread out the 30 Hz forwarding.
+    timeBeginPeriod(1) asks for 1 ms while the gateway runs; every call is matched by
+    timeEndPeriod in stop(). Elsewhere this does nothing."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        winmm = ctypes.WinDLL("winmm")
+        return (winmm.timeBeginPeriod(1) if enable else winmm.timeEndPeriod(1)) == 0
+    except (OSError, AttributeError):
+        return False
+
+
 class UdpProtocol(asyncio.DatagramProtocol):
     def __init__(self, gw: "GatewayServer"):
         self.gw = gw
@@ -181,6 +196,7 @@ class GatewayServer:
         self.replay_done.set()
 
     async def start(self) -> None:
+        self._timer_1ms = _windows_timer_1ms(True)
         loop = asyncio.get_running_loop()
         if self.replay_file is None:
             _, self.udp = await loop.create_datagram_endpoint(lambda: UdpProtocol(self),
@@ -219,6 +235,9 @@ class GatewayServer:
             await self.runner.cleanup()
         if self.session_log:
             self.session_log.close()
+        if getattr(self, "_timer_1ms", False):
+            _windows_timer_1ms(False)
+            self._timer_1ms = False
 
 
 async def amain(args: argparse.Namespace) -> None:
