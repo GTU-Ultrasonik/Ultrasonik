@@ -1,0 +1,38 @@
+{
+  "format": "ultrasonik-model-parameters",
+  "version": 1,
+  "source": "fit of the synthetic dataset (scripts/make_demo_data.py), copied for the demo",
+  "units": {
+    "hover_rpm": "rpm",
+    "terminal_velocity_mm_s": "mm/s",
+    "tau_bottom_s": "s",
+    "top_gain_rpm": "rpm at full top-blower power",
+    "tau_top_s": "s",
+    "bottom_min_rpm": "rpm",
+    "bottom_max_rpm": "rpm",
+    "assist_duty_permille": "per mille, assist levels 0 to 3"
+  },
+  "coefficients": {
+    "hover_rpm": 2840.4,
+    "terminal_velocity_mm_s": 1713.1,
+    "tau_bottom_s": 0.1198,
+    "top_gain_rpm": 522.9,
+    "tau_top_s": 0.2604
+  },
+  "limits": {
+    "bottom_min_rpm": 897.7,
+    "bottom_max_rpm": 4300.0
+  },
+  "assist_duty_permille": [
+    0,
+    400,
+    700,
+    1000
+  ],
+  "fit": {
+    "height_rms_mm": 1.701,
+    "height_noise_mm": 1.502,
+    "camera_delay_ms": 0.0,
+    "notes": []
+  }
+}
