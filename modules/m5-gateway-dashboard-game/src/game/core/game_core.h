@@ -106,6 +106,15 @@ void game_render(const game_t *g, uint32_t now, uint8_t px[GAME_STRIPS][GAME_STR
 
 bool game_buzzer_on(const game_t *g, uint32_t now);
 
+/* USB power budget for WS2812 LEDs. Estimated current: each colour channel draws up to
+ * GAME_LED_MA_PER_CHANNEL at full value and full brightness, plus GAME_LED_MA_IDLE per LED.
+ * Returns the brightness (0..255) to use: `brightness` when the picture fits in budget_ma,
+ * otherwise the largest brightness that does. rgb holds n pixels as R, G, B. */
+#define GAME_LED_MA_PER_CHANNEL 20u
+#define GAME_LED_MA_IDLE 1u
+uint8_t game_led_brightness(const uint8_t (*rgb)[3], unsigned n, uint8_t brightness, uint16_t budget_ma);
+uint32_t game_led_current_ma(const uint8_t (*rgb)[3], unsigned n, uint8_t brightness);
+
 /* Position of LED `led` of strip `strip` in the chain of strips.
  *   top_first  : the chain starts at the top strip
  *   serpentine : every second strip in the chain runs the other way

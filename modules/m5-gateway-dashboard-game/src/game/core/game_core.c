@@ -277,3 +277,24 @@ int game_led_index(unsigned strip, unsigned led, bool top_first, bool serpentine
     unsigned i = (serpentine && (pos & 1u)) ? GAME_STRIP_LEDS - 1u - led : led;
     return (int)(pos * GAME_STRIP_LEDS + i);
 }
+
+uint32_t game_led_current_ma(const uint8_t (*rgb)[3], unsigned n, uint8_t brightness)
+{
+    uint32_t sum = 0; /* sum of channel values, 0..255 each */
+    for (unsigned i = 0; i < n; i++) sum += (uint32_t)rgb[i][0] + rgb[i][1] + rgb[i][2];
+    /* drive = sum / 255 * mA per channel * brightness / 255, rounded up */
+    uint32_t drive = (sum * GAME_LED_MA_PER_CHANNEL * brightness + 255u * 255u - 1u) / (255u * 255u);
+    return drive + n * GAME_LED_MA_IDLE;
+}
+
+uint8_t game_led_brightness(const uint8_t (*rgb)[3], unsigned n, uint8_t brightness, uint16_t budget_ma)
+{
+    if (game_led_current_ma(rgb, n, brightness) <= budget_ma) return brightness;
+    uint8_t lo = 0, hi = brightness; /* largest brightness within the budget */
+    while (lo < hi) {
+        uint8_t mid = (uint8_t)((lo + hi + 1u) / 2u);
+        if (game_led_current_ma(rgb, n, mid) <= budget_ma) lo = mid;
+        else hi = (uint8_t)(mid - 1u);
+    }
+    return lo;
+}
