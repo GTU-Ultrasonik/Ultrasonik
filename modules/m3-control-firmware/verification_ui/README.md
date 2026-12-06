@@ -12,9 +12,10 @@ The launcher opens with **Sanal kart** and **ESP32**. Choose a board and click *
 
 - **Hold** sends the slider's height as an M4 target.
 - **Wave** sends a sinusoidal M4 target when you press **Dalgayı çalıştır**. The demo uses a 500 mm centre, 100 mm amplitude and 0.2 Hz frequency.
-- **Game** simulates the M5 game board with eight target levels. Use **−** or **+** to change level and **Çarpışma gönder** to send a hit. In Game, a hit stops M3 and returns it to Idle.
 
-For Game over ESP32 HIL, set `game_port` in `config/hil_config.json` to the additional 3.3 V USB–UART adapter. Connect the adapter TXD to GPIO26 (RX), RXD to GPIO27 (TX) and GND to GND. See the [module wiring and configuration](../README.md#hil-with-the-real-board) for the height and fan links.
+For Hold and Wave on the ESP32, connect the board's USB data cable and the M1 USB–UART adapter. See the [module wiring and configuration](../README.md#hil-with-the-real-board) for the two connections and their COM ports.
+
+For the M5 game integration, use M3 in Hold and send `SET target_mm` through the M5 gateway. Run this check with M5 as the sole target sender, since the live panel simulates an M4 target stream. Read the height used by M3 from `status.h_used_mm`. M5 can send `Stop` to end the run.
 
 **Live PID / parameters** sends actual SET commands through the existing M5 stand-in. Try Kp 2.2, then 999, then **Test read-only rejection**. The table shows the board’s ACK and applied value when present. Closing the live plot saves session evidence under `reports/generated/`.
 

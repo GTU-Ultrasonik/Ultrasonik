@@ -138,7 +138,7 @@ def main(args=None, *, demo=None):
     operator = demo.operator(hil_sim.Operator) if demo else hil_sim.Operator
     factories = {"operator_factory": bridge.attach(operator)}
     if demo:
-        factories.update(hold_targets_factory=demo.targets(), virtual_board_factory=demo.board())
+        factories["hold_targets_factory"] = demo.targets()
     def panel(fig,control,level0):
         widgets=live_plot._panel(fig,control,level0)
         if demo:

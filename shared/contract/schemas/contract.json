@@ -1,6 +1,6 @@
 {
   "_comment": "Machine-readable message contract. Single source of truth for the Python module, the dashboard (parameter names and ranges) and the validator. The C/C++ header cpp/ultrasonik_contract.h is written by hand from this file and checked against the same test vectors.",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "status": "proposed-for-freeze",
   "units": {
     "height": "mm (ball centre above the top of the bottom grille)",
@@ -50,7 +50,7 @@
         "fields": [
           {"name": "bottom_rpm", "wire": "u16", "unit": "rpm", "min": 0, "max": 6000},
           {"name": "top_level",  "wire": "u8",  "min": 0, "max": 3},
-          {"name": "flags",      "wire": "u8",  "bits": {"enable": 1, "rearm": 2}}
+          {"name": "flags",      "wire": "u8",  "bits": {"enable": 1, "rearm": 2, "bench": 4}, "unit": "bench (M1-local, characterization tool only): bottom_rpm carries power in per mille; M3 never sets it"}
         ]
       },
       "fan_config": {
@@ -80,23 +80,31 @@
           {"name": "range_lo_mm",    "wire": "i16", "unit": "mm"},
           {"name": "range_hi_mm",    "wire": "i16", "unit": "mm"},
           {"name": "game_enabled",   "wire": "u8",  "min": 0, "max": 1},
-          {"name": "obstacle_speed", "wire": "u8",  "min": 1, "max": 10, "unit": "obstacle steps per 2 s"}
+          {"name": "obstacle_speed", "wire": "u8",  "min": 1, "max": 10, "unit": "unused since 1.1.0 (zone game); kept so the layout does not change"}
         ]
       },
       "game_out": {
-        "type": 33, "len": 5, "from": "game", "to": "m3", "rate": "30 Hz and on events",
+        "type": 33, "len": 7, "from": "game", "to": "m3", "rate": "30 Hz and on events",
         "fields": [
-          {"name": "target_level", "wire": "u8",  "min": 0, "max": 7},
-          {"name": "hit",          "wire": "u8",  "min": 0, "max": 1},
-          {"name": "phase",        "wire": "u8",  "enum": "game_phase"},
-          {"name": "score",        "wire": "u16"}
+          {"name": "zone",    "wire": "u8",  "min": 0, "max": 5, "unit": "target zone, 0 = lowest"},
+          {"name": "in_zone", "wire": "u8",  "min": 0, "max": 1, "unit": "ball inside the target zone now"},
+          {"name": "phase",   "wire": "u8",  "enum": "game_phase"},
+          {"name": "score",   "wire": "u16", "unit": "zones held"},
+          {"name": "knob_pm", "wire": "u16", "min": 0, "max": 1000, "unit": "player's blower setting, per mille; 0 outside playing"}
+        ]
+      },
+      "sim_ctrl": {
+        "type": 127, "len": 1, "from": "m1 test tools", "to": "m1 (simulated-blower builds only)", "rate": "on demand",
+        "scope": "M1-local: never sent by M3 and never sent on the rig link; type 0x7F is reserved for it",
+        "fields": [
+          {"name": "flags", "wire": "u8", "bits": {"estop": 1, "no_signal": 2, "stall": 4, "freeze": 8}}
         ]
       }
     }
   },
   "enums": {
     "m1_state":   ["off", "armed", "run", "fault", "estop"],
-    "m1_fault":   ["none", "link_lost", "no_speed_at_start", "speed_signal_lost", "estop", "power_up", "internal"],
+    "m1_fault":   ["none", "link_lost", "no_speed_at_start", "speed_signal_lost", "estop", "power_up", "internal", "new_session"],
     "m3_state":   ["idle", "launch", "run", "fault"],
     "m3_fault":   ["none", "power_up", "no_height", "fan_state_lost", "m1_fault", "estop", "launch_failed"],
     "m3_mode":    ["hold", "wave", "game"],
@@ -222,8 +230,8 @@
      "help": {"what": "Lowest blower speed the controller may command (M3).", "up": "The ball can no longer fall fast; it may float above low targets.", "down": "Allows faster falls; 0 lets the blower stop."}},
     {"name": "n_max_rpm", "owner": "m3", "min": 1000, "max": 6000, "step": 10, "default": 6000, "unit": "rpm", "label": "Max speed",
      "help": {"what": "Highest blower speed the controller may command (M3), below the fixed safety maximum.", "up": "Faster climbs are possible.", "down": "Limits climbs; the ball may not reach high targets."}},
-    {"name": "obstacle_speed", "owner": "m3", "min": 1, "max": 10, "step": 1, "default": 3, "unit": "", "label": "Obstacle speed",
-     "help": {"what": "Game: how fast obstacles move toward the tube (steps every 2 s).", "up": "Harder game: less time to dodge.", "down": "Easier game."}},
+    {"name": "obstacle_speed", "owner": "m3", "min": 1, "max": 10, "step": 1, "default": 3, "unit": "", "label": "Obstacle speed (unused)",
+     "help": {"what": "Obstacle speed of the old obstacle game. Unused since contract 1.1.0 (zone game): the game board ignores it.", "up": "No effect in the zone game.", "down": "No effect in the zone game."}},
     {"name": "centre_mm", "owner": "m4", "min": 100, "max": 900, "step": 5, "default": 500, "unit": "mm", "label": "Centre", "display": {"unit": "cm", "scale": 0.1},
      "help": {"what": "Centre height of the hold and wave targets (M4).", "up": "Ball held / waving higher.", "down": "Ball held / waving lower. Settings that leave the tube are refused."}},
     {"name": "amp_up_mm", "owner": "m4", "min": 0, "max": 400, "step": 5, "default": 150, "unit": "mm", "label": "Upper amplitude", "display": {"unit": "cm", "scale": 0.1},
@@ -238,7 +246,7 @@
      "help": {"what": "How much the top blower helps fast rises (M4). 0 = bottom blower only.", "up": "Faster rises (only useful if the top blower showed a benefit on the rig).", "down": "Less help; 0 switches the top blower assist off."}},
     {"name": "ff_enable", "owner": "m4", "min": 0, "max": 1, "step": 1, "default": 1, "unit": "", "label": "Feed-forward on",
      "help": {"what": "Feed-forward (M4): 1 = M4 adds the extra blower speed its model predicts for the coming motion.", "up": "On: the controller only corrects what the model misses, so tracking error is lower.", "down": "Off: the controller alone follows the target, with more lag."}},
-    {"name": "threshold", "owner": "m2", "min": 0, "max": 255, "step": 1, "default": 200, "unit": "", "label": "Detection threshold",
+    {"name": "threshold", "owner": "m2", "min": 30, "max": 250, "step": 1, "default": 200, "unit": "", "label": "Detection threshold",
      "help": {"what": "Ball detection brightness threshold (M2): pixels brighter than this count as ball.", "up": "Fewer false detections from glare, but the ball can be missed in weak light.", "down": "The ball is found in weak light, but reflections may be taken for it."}},
     {"name": "filter_strength", "owner": "m2", "min": 0, "max": 1, "step": 0.05, "default": 0.5, "unit": "", "label": "Filter strength",
      "help": {"what": "Height filter strength (M2), 0 to 1: trades smoothing against speed.", "up": "Smoother height, slightly more lag.", "down": "Faster height, more noise."}}

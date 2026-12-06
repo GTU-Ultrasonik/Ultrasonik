@@ -29,12 +29,14 @@ def _make_source(spec: str, cfg: dict, realtime: bool, loop: bool, duration: flo
                             config.load_camera_profile(cam.get("profile", "auto")))
     kind, _, arg = spec.partition(":")
     if kind == "synth":
-        name, *opts = (arg or "wave").split(",")
-        kw = {o: True for o in opts if o in ("glare", "flicker")}
-        return SyntheticSource(synth.make(name, duration_s=duration, **kw), realtime=realtime, loop=loop)
+        try:
+            sc = synth.from_spec(arg, duration_s=duration)
+        except ValueError as e:
+            raise SystemExit(f"{e}\n{synth.from_spec.__doc__}")
+        return SyntheticSource(sc, realtime=realtime, loop=loop)
     if kind == "video":
         return VideoFileSource(config.resolve(arg), realtime=realtime, loop=loop)
-    raise SystemExit(f"unknown source {spec!r} (camera | synth:<hold|wave|step|slow>[,glare][,flicker] | video:<path>)")
+    raise SystemExit(f"unknown source {spec!r} (camera | synth:<hold|wave|step|slow>[,options] | video:<path>)")
 
 
 def cmd_run(a: argparse.Namespace) -> int:
@@ -112,7 +114,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="run the vision program")
     r.add_argument("--config", help="settings file (default: config/m2_config.json, else the example)")
-    r.add_argument("--source", default="camera", help="camera | synth:<scenario>[,glare][,flicker] | video:<path>")
+    r.add_argument("--source", default="camera", help="camera | synth:<scenario>[,glare][,flicker][,h=..][,amp=..][,drop=t:s]... "
+                   "(see synth.from_spec) | video:<path>")
     r.add_argument("--duration", type=float, default=60.0, help="synthetic video length, s")
     r.add_argument("--loop", action="store_true", help="repeat a video or synthetic source")
     r.add_argument("--fast", action="store_true", help="do not pace videos in real time")
@@ -132,4 +135,3 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

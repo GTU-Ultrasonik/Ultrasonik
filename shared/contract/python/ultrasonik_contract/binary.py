@@ -51,12 +51,15 @@ FAN_CONFIG = MESSAGES["fan_config"].type
 FAN_STATE = MESSAGES["fan_state"].type
 GAME_IN = MESSAGES["game_in"].type
 GAME_OUT = MESSAGES["game_out"].type
+SIM_CTRL = MESSAGES["sim_ctrl"].type  # M1-local test frame (simulated-blower builds only)
 
 HFLAG_RAW_VALID = 0x01
 HFLAG_FILT_VALID = 0x02
 HFLAG_BRIDGED = 0x04
 FCMD_ENABLE = 0x01
 FCMD_REARM = 0x02
+FCMD_BENCH = 0x04  # M1-local: characterization tool only, bottom_rpm carries power in per mille
+SIM_ESTOP, SIM_NO_SIGNAL, SIM_STALL, SIM_FREEZE = 0x01, 0x02, 0x04, 0x08
 BALL_INVALID = -32768
 
 

@@ -46,12 +46,19 @@ def frames() -> list[dict]:
         frame_vec("fan_config", 77, 4, dict(kp_x1000=65535, ki_x1000=0, rate_rpm_s=65535, power_limit_pm=0)),
         frame_vec("fan_state", 9, 1000, dict(bottom_rpm=65535, bottom_power_pm=1000, top_power_pm=700, state=4,
                                              fault_code=4, echo_seq=4294967295)),
+        # 1.2.0: M1-local items and the new fault code
+        frame_vec("fan_cmd", 6, 1, dict(bottom_rpm=450, top_level=0, flags=0x05)),  # enable + BENCH: 45.0 % power
+        frame_vec("fan_state", 9, 1001, dict(bottom_rpm=0, bottom_power_pm=0, top_power_pm=0, state=3,
+                                             fault_code=7, echo_seq=12)),  # fault, new_session
+        frame_vec("sim_ctrl", 0x51A, 0, dict(flags=0x01)),
+        frame_vec("sim_ctrl", 0x51A, 1, dict(flags=0x0F)),
         frame_vec("game_in", 0x12345678, 10, dict(ball_mm=450, range_lo_mm=100, range_hi_mm=850, game_enabled=1,
                                                   obstacle_speed=3)),
         frame_vec("game_in", 0x12345678, 11, dict(ball_mm=-32768, range_lo_mm=-5, range_hi_mm=32767, game_enabled=0,
                                                   obstacle_speed=10)),
-        frame_vec("game_out", 0xCAFEBABE, 20, dict(target_level=7, hit=1, phase=4, score=65535)),
-        frame_vec("game_out", 0xCAFEBABE, 21, dict(target_level=0, hit=0, phase=0, score=0)),
+        frame_vec("game_out", 0xCAFEBABE, 20, dict(zone=5, in_zone=1, phase=2, score=65535, knob_pm=1000)),
+        frame_vec("game_out", 0xCAFEBABE, 21, dict(zone=0, in_zone=0, phase=0, score=0, knob_pm=0)),
+        frame_vec("game_out", 0xCAFEBABE, 22, dict(zone=3, in_zone=0, phase=3, score=12, knob_pm=487)),
     ]
     return v
 
