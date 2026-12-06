@@ -31,13 +31,14 @@ export const DIMENSION_IDS = [
   'column.width',
   'column.depth',
   'column.height',
-  'column.distance_behind_axis',
-  'led.columns',
-  'led.levels',
+  'column.distance_beside_axis',
+  'led.strips',
+  'led.strip_leds',
   'led.pitch',
   'led.size',
-  'led.first_column_distance',
-  'led.bottom_height',
+  'led.first_distance',
+  'led.lowest_strip_height',
+  'led.highest_strip_height',
 ] as const;
 
 export type DimensionId = (typeof DIMENSION_IDS)[number];
@@ -57,6 +58,9 @@ export interface DimensionSheet {
 
 export const SHEET_FORMAT = 'ultrasonik-dimension-sheet';
 export const SHEET_VERSION = 1;
+
+/** Heights that may be 0: they are measured from the bottom of the tube. */
+const MAY_BE_ZERO = new Set(['led.lowest_strip_height']);
 
 export class DimensionError extends Error {}
 
@@ -81,7 +85,8 @@ export class Dimensions {
         typeof entry?.id !== 'string' ||
         typeof entry.value !== 'number' ||
         !Number.isFinite(entry.value) ||
-        entry.value <= 0
+        entry.value < 0 ||
+        (entry.value === 0 && !MAY_BE_ZERO.has(entry.id))
       ) {
         throw new DimensionError(`the dimension sheet has an invalid entry: ${String(entry?.id)}`);
       }
@@ -100,7 +105,13 @@ export class Dimensions {
     if (this.get('ball.diameter') >= this.get('tube.inner_diameter')) {
       throw new DimensionError('the ball must be smaller than the tube inner diameter');
     }
-    for (const id of ['marks.count', 'led.columns', 'led.levels'] as const) {
+    if (this.get('led.highest_strip_height') <= this.get('led.lowest_strip_height')) {
+      throw new DimensionError("'led.highest_strip_height' must be above 'led.lowest_strip_height'");
+    }
+    if (this.get('led.strips') < 2) {
+      throw new DimensionError("'led.strips' must be at least 2 (two strips enclose a zone)");
+    }
+    for (const id of ['marks.count', 'led.strips', 'led.strip_leds'] as const) {
       if (!Number.isInteger(this.get(id))) {
         throw new DimensionError(`'${id}' must be a whole number`);
       }

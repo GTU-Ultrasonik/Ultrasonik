@@ -7,10 +7,8 @@ import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_CONFIG } from '../../src/config';
 import { SessionError, parseSession } from '../../src/session';
-import { RigStore, levelOf } from '../../src/store';
+import { RigStore } from '../../src/store';
 import { parseMessage } from '../../src/wire';
-
-const LEVELS = 8;
 
 function height(rx: number, value: number, valid = true): Record<string, unknown> {
   return {
@@ -52,7 +50,7 @@ function ghost(rx: number, value: number): Record<string, unknown> {
 }
 
 function store(): RigStore {
-  return new RigStore(DEFAULT_CONFIG, LEVELS);
+  return new RigStore(DEFAULT_CONFIG);
 }
 
 describe('parseMessage', () => {
@@ -77,13 +75,97 @@ describe('parseMessage', () => {
   });
 
   it('keeps other messages as "other" and rejects what is not a message', () => {
-    expect(parseMessage({ type: 'ack', rx: 5, req: 1 })).toEqual({ kind: 'other', rx: 5, type: 'ack' });
+    expect(parseMessage({ type: 'heartbeat', rx: 5 })).toEqual({
+      kind: 'other',
+      rx: 5,
+      type: 'heartbeat',
+    });
+    expect(parseMessage({ type: 'ack', rx: 5 })).toBeNull();
     for (const bad of [null, 7, 'text', [], {}, { type: 'status' }, { rx: 1 }, { type: '', rx: 1 }]) {
       expect(parseMessage(bad)).toBeNull();
     }
     expect(parseMessage({ type: 'status', rx: 1, state: 'run' })).toBeNull();
     expect(parseMessage({ type: 'model_height', rx: 1, height: 'high' })).toBeNull();
     expect(parseMessage({ type: 'height', rx: Number.NaN })).toBeNull();
+  });
+});
+
+function sent(rx: number, req: number, param: string, value: unknown): Record<string, unknown> {
+  return { type: 'command', src: 'm5_gateway', session: 1, t: rx, rx, param, value, req };
+}
+
+function answer(rx: number, req: number, fields: Record<string, unknown>): Record<string, unknown> {
+  return { type: 'ack', src: 'm4_trajectory', session: 2, t: rx, rx, req, ...fields };
+}
+
+describe('commands and their answers', () => {
+  it('reads a command and both kinds of answer', () => {
+    expect(parseMessage(sent(10, 3, 'frequency', 0.3))).toEqual({
+      kind: 'cmd',
+      rx: 10,
+      req: 3,
+      param: 'frequency',
+      value: '0.3',
+    });
+    expect(parseMessage(answer(11, 3, { result: 'ok', applied: 0.3 }))).toEqual({
+      kind: 'ack',
+      rx: 11,
+      req: 3,
+      accepted: true,
+      detail: '0.3',
+    });
+    expect(parseMessage(answer(11, 4, { result: 'refused', reason: 'too fast' }))).toMatchObject({
+      accepted: false,
+      detail: 'too fast',
+    });
+    expect(parseMessage({ type: 'command', rx: 1, param: 'mode' })).toBeNull();
+  });
+
+  it('lists the latest commands and the next ones, oldest first, with their answers', () => {
+    const rig = store();
+    rig.ingest(status(0));
+    rig.ingest(sent(1000, 1, 'mode', 'sine'));
+    rig.ingest(answer(1001, 1, { result: 'ok', applied: 'sine' }));
+    rig.ingest(sent(2000, 2, 'centre', 900));
+    rig.ingest(answer(2001, 2, { result: 'refused', reason: 'peak above 950 mm' }));
+    const summary = (t: number) =>
+      rig
+        .viewAt(t, 'replay')
+        .commands.map((line) => [line.param, line.upcoming, line.accepted, line.detail, line.atS]);
+    expect(summary(500)).toEqual([
+      ['mode', true, null, '', 1],
+      ['centre', true, null, '', 2],
+    ]);
+    expect(summary(1000)).toEqual([
+      ['mode', false, null, '', 1],
+      ['centre', true, null, '', 2],
+    ]);
+    expect(summary(2500)).toEqual([
+      ['mode', false, true, 'sine', 1],
+      ['centre', false, false, 'peak above 950 mm', 2],
+    ]);
+    expect(rig.viewAt(2500, 'replay').commands.map((line) => line.ageMs)).toEqual([1500, 500]);
+    expect(rig.counts.cmd).toBe(2);
+    expect(rig.counts.ack).toBe(2);
+  });
+
+  it('shows at most four earlier and three later commands, and forgets them with the samples', () => {
+    const rig = store();
+    for (let req = 1; req <= 12; req += 1) {
+      rig.ingest(sent(req * 100, req, 'centre', 400 + req));
+    }
+    const lines = rig.viewAt(650, 'replay').commands;
+    expect(lines.map((line) => [line.req, line.upcoming])).toEqual([
+      [3, false],
+      [4, false],
+      [5, false],
+      [6, false],
+      [7, true],
+      [8, true],
+      [9, true],
+    ]);
+    rig.clear();
+    expect(rig.viewAt(650, 'replay').commands).toEqual([]);
   });
 });
 
@@ -173,27 +255,34 @@ describe('RigStore.viewAt', () => {
     expect(rig.viewAt(9001, 'live').noData).toBe(false);
   });
 
-  it('lights the ball level only in game mode', () => {
+  it('shows the zone game only in game mode', () => {
     const rig = store();
     rig.ingest(height(1000, 500));
-    rig.ingest(status(1000));
-    expect(rig.viewAt(1001, 'live')).toMatchObject({ gameActive: false, ballLevel: null });
-    rig.ingest(status(1033, { mode: 'game', game_phase: 'playing', game_score: 4 }));
+    rig.ingest(status(1000, { game_zone: 2, game_in_zone: true }));
+    expect(rig.viewAt(1001, 'live')).toMatchObject({
+      gameActive: false,
+      gameZone: null,
+      gameInZone: null,
+    });
+    rig.ingest(
+      status(1033, {
+        mode: 'game',
+        game_phase: 'playing',
+        game_score: 4,
+        game_zone: 3,
+        game_in_zone: true,
+      }),
+    );
     expect(rig.viewAt(1034, 'live')).toMatchObject({
       gameActive: true,
       gamePhase: 'playing',
       gameScore: 4,
-      ballLevel: 5,
+      gameZone: 3,
+      gameInZone: true,
     });
-  });
-
-  it('splits the usable range into equal levels', () => {
-    expect(levelOf(50, 50, 950, 8)).toBe(1);
-    expect(levelOf(162.4, 50, 950, 8)).toBe(1);
-    expect(levelOf(162.6, 50, 950, 8)).toBe(2);
-    expect(levelOf(949, 50, 950, 8)).toBe(8);
-    expect(levelOf(2000, 50, 950, 8)).toBe(8);
-    expect(levelOf(-10, 50, 950, 8)).toBe(1);
+    // A control board that does not send the zone yet: shown as not known.
+    rig.ingest(status(1066, { mode: 'game', game_phase: 'playing', game_score: 4 }));
+    expect(rig.viewAt(1067, 'live')).toMatchObject({ gameZone: null, gameInZone: null });
   });
 
   it('starts again when the gateway restarts (receive time jumps back)', () => {

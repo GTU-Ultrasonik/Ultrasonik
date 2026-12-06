@@ -117,3 +117,109 @@ module layout, names) is unchanged; no other module and no message is affected.
   raises is skipped (M3 keeps its targets); a `status` that makes the ghost ball raise is
   skipped. Each is logged with its traceback and counted (`internal_errors`).
 - Tests: `tests/test_programs.py`, the three error cases.
+
+# Changes: the twin shows commands and their answers (December 2026)
+
+*Why:* in the demo a command changed the ball, but nothing on the twin said so. The
+gateway logs every `command` and the trajectory program's `ack`; the twin now shows them.
+It still sends nothing (R4.12).
+
+- **`twin/src/wire.ts`**: reads `command` (param, value, req) and `ack` (result, applied
+  value or reason). `TYPE_COMMAND` is the only place in the twin that names the command type.
+- **`twin/src/store.ts`**: keeps the commands in order of arrival and joins each answer by
+  its request number; `RigView.commands` lists the latest five up to the moment shown.
+- **`twin/src/hud.ts`**: a *Commands* list at the bottom right (green: applied, red: refused
+  with the reason) and, for 3 s after a command, a note in the middle of the view.
+- **Tests**: `readonly.test.ts` no longer forbids the word `command` everywhere; it now
+  checks that it appears only once, as the constant in `wire.ts`, and that `wire.ts` builds
+  no message. Every other "cannot send" rule is unchanged. New unit tests for reading and
+  listing commands, and a browser test with a small session of two commands (one applied,
+  one refused).
+
+# Changes: a brighter twin and a close-up view (December 2026)
+
+*Why:* on a projector the rig looked small and dark: the tube is 1 m tall and 4 cm wide, so
+in the whole-rig view the ball is a few pixels. Only colours, text sizes and the camera
+change; every size of the rig is still the dimension sheet's (R4.10).
+
+- **Close-up** (`twin/src/twin.ts`, `setCloseUp`): the camera moves near the tube and follows
+  the ball up and down (the target when there is no ball). The stand-alone page opens in the
+  close-up; the new button in the bar switches to the whole rig and back, and `?view=rig`
+  opens the whole rig. `setCloseUp` only moves the camera; `readonly.test.ts` lists it among
+  the twin's methods.
+- **Colours** (`scene.ts`, `twin.ts`, `page.css`): navy background instead of near-black,
+  brighter light, a more visible tube, a glowing ball and ghost ball, a thicker target ring.
+- **Text** (`hud.ts`, `page.css`): larger values, chips, commands list and note.
+
+# Changes: a timeline of commands and a height gauge (December 2026)
+
+- **Commands as a timeline** (`store.ts`, `hud.ts`): the list now runs oldest first, with
+  the time of each command, a line marking the moment shown, and below it the next three
+  commands of a recorded session (dimmed, *upcoming*). Live data has no upcoming commands.
+  The note about a new command moved to the top of the view so it covers nothing.
+- **Height gauge** (`hud.ts`): a strip on the left with the whole tube (0–100 cm, the usable
+  part shaded) and the ball, the ghost ball and the target on it. The close-up shows the
+  detail; the gauge shows where in the tube it is. The tube itself is not shortened: the rig
+  is drawn to scale (R4.10).
+- **Small windows** (`hud.ts`): the commands list never grows over the note at the top (the
+  oldest rows are cut first), a refusal reason takes at most two lines in the list (the
+  note shows all of it), times past 100 s stay on one line, and in a small panel (the twin
+  inside the dashboard) the list and the gauge are left out.
+- **Speed of the close-up** (`scene.ts`): close up, the rig covers most of the window, and
+  without a graphics card the detailed (PBR) shading doubled the frame time (R4.11: 95th
+  percentile 33 ms against 17 ms for the whole rig). The rig now uses simple Lambert shading
+  and draws the tube as two transparent layers instead of four: 16.8 ms in the close-up.
+
+# Changes: the zone game of contract 1.1.0 (December 2026)
+
+*Why:* M5 replaced the obstacle game with the zone game (PR #57, contract 1.1.0). Seven LED
+strips beside the tube mark six zones; the game board lights the two around a target zone,
+and the player holds the ball there with a potentiometer that sets the bottom blower
+directly. The trajectory program needs no change: in game mode it already stops its wave,
+and M3 now ignores its targets while the game is played.
+
+- **Status fields** (`wire.py`, `twin/src/wire.ts`): `game_zone` (0 = lowest) and
+  `game_in_zone`, read and written when present. **Provisional names:** the contract's
+  status message does not carry them yet; M3 and M5 have to agree on them. Without them the
+  twin shows the phase and score only.
+- **Demo flights** (`zone_game.py`, `simulation.py`, `scenario.py`): with `play_game`
+  (on for scenario files), game mode plays the zone game: the game board's rules (countdown
+  3 s, 3 s in the zone scores, 60 s game, 5 mm hysteresis) and a simulated player on the
+  potentiometer (sees the ball 0.3 s late, turns the knob at a limited speed, shaky hand).
+  Outside `playing` the knob is 0 and the ball rests on the grille. The status has no
+  target in game mode. Tracking errors leave out game mode and the climb back after it.
+  Off by default: the tests and sample sessions are unchanged.
+- **Twin** (`scene.ts`, `store.ts`, `hud.ts`): the 7 x 8 LED display of the obstacle game is
+  replaced by seven strips of eight LEDs on a wooden board beside the tube (right side), at
+  the zone boundaries; the lowest and highest are level with the ends of the tube, so the
+  six zones split the whole tube. Colours as on the game board: dimmed outside the game,
+  orange in the countdown, the two target strips green (blue while the ball is in the zone),
+  red when the game is over. The height gauge shows the target zone as a band; the values
+  show phase, score and zone.
+- **Dimension sheet** (R4.10): the board now stands beside the tube
+  (`column.distance_beside_axis` instead of `column.distance_behind_axis`, 160 x 18 mm); the
+  LED entries describe the strips. Design values until the rig is measured.
+- **Tests**: `tests/test_zone_game.py` (rules, a flight with the game, status fields); the
+  scene and store tests for the strips and the zone.
+
+# Changes: demo tour and command guide (December 2026)
+
+- **`demo/1_waves.toml` … `4_fault.toml`**: four short scenarios, each showing one thing:
+  every mode with smooth changes; five refusals with their reasons and the top blower making
+  a refused command possible; the zone game; a fault. The older `scenario_*.toml` files stay.
+- **`demo/COMMANDS.md`**: how to write a command, every setting with its range and start
+  value, when a change takes effect, every reason for a refusal, and the mistakes that stop a
+  file from being flown, with the messages the terminal prints.
+- **`scenario_blank.toml`**: `top_assist` is 0 to 1000 (it said 0 to 3).
+- **Tests**: the new files are loaded, and `2_refusals.toml` refuses exactly what its
+  comments and COMMANDS.md say.
+
+- **Strip heights** (`dimension_sheet.json`, `zone_game.py`): the strips mark M5's game
+  range, 10 cm inside each end of the tube (100 and 900 mm); the six zones are 13.3 cm each.
+
+- **Live twin test under load** (`twin/tests/browser/twin.spec.ts`, `tests/support/mock-gateway.ts`):
+  the R4.12 live test compared the drawn ball with the ideal wave. On a busy computer the
+  stand-in gateway's own timer runs late, the samples arrive more than 100 ms apart, and the
+  twin rightly holds the last one instead of drawing motion it has not received; the test then
+  failed by a few millimetres. It now checks the ball against the samples the stand-in really
+  sent: on the line between them, or held at the last one while the next is late.

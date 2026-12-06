@@ -37,12 +37,44 @@ def _write(tmp_path: Path, text: str) -> Path:
 
 @pytest.mark.parametrize(
     "name",
-    ["scenario_easy.toml", "scenario_hard.toml", "scenario_game.toml", "scenario_blank.toml"],
+    [
+        "1_waves.toml",
+        "2_refusals.toml",
+        "3_game.toml",
+        "4_fault.toml",
+        "scenario_easy.toml",
+        "scenario_hard.toml",
+        "scenario_game.toml",
+        "scenario_blank.toml",
+    ],
 )
 def test_the_shipped_scenario_files_are_valid(name: str) -> None:
     scenario = load_scenario(M4_ROOT / "demo" / name, M4_ROOT)
     assert bool(scenario.changes) == (name != "scenario_blank.toml")
     assert all(0.0 <= change.time_s < scenario.duration_s for change in scenario.changes)
+
+
+def test_the_demo_tour_does_what_its_comments_and_commands_md_say() -> None:
+    config = load_config(None)
+    demo = M4_ROOT / "demo"
+    waves = fly(config, load_scenario(demo / "1_waves.toml", M4_ROOT), SYNTHETIC_RIG)
+    assert all(decision.accepted for _, decision in waves.decisions)
+
+    refusals = fly(config, load_scenario(demo / "2_refusals.toml", M4_ROOT), SYNTHETIC_RIG)
+    answers = [(c.time_s, c.parameter, d.accepted) for c, d in refusals.decisions]
+    assert [(t, p) for t, p, accepted in answers if not accepted] == [
+        (10.0, "frequency"),
+        (17.0, "centre"),
+        (24.0, "upper_amplitude"),
+        (31.0, "mode"),
+        (38.0, "rise_fall_ratio"),
+    ]
+    # The command refused at 24 s is accepted once the top blower may help.
+    assert (45.0, "top_assist", True) in answers
+    assert (52.0, "upper_amplitude", True) in answers
+
+    fault = load_scenario(demo / "4_fault.toml", M4_ROOT)
+    assert fault.fault_at_s == 20.0
 
 
 def test_the_hard_scenario_refuses_what_its_comments_say() -> None:

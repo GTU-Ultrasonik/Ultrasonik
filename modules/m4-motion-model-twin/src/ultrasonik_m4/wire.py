@@ -83,7 +83,16 @@ KEY_BOTTOM_POWER = "bottom_power"
 KEY_TOP_POWER = "top_power"
 KEY_GAME_PHASE = "game_phase"
 KEY_GAME_SCORE = "game_score"
+# Zone game (contract 1.1.0, game_out): the target zone and whether the ball is in it. Not yet
+# in the status message of the contract; provisional names, written only when known.
+KEY_GAME_ZONE = "game_zone"
+KEY_GAME_IN_ZONE = "game_in_zone"
 KEY_FAULT = "fault"
+
+GAME_WAITING = "waiting"
+GAME_COUNTDOWN = "countdown"
+GAME_PLAYING = "playing"
+GAME_OVER = "over"
 
 STATE_IDLE = "idle"
 STATE_LAUNCH = "launch"
@@ -168,6 +177,8 @@ class Status:
     game_phase: str | None
     game_score: int | None
     fault: int
+    game_zone: int | None = None
+    game_in_zone: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -282,6 +293,8 @@ def status_dict(
     game_score: int | None = None,
     fault: int = 0,
     src: str = "m3_control",
+    game_zone: int | None = None,
+    game_in_zone: bool | None = None,
 ) -> dict[str, Any]:
     """Builds a ``status`` (used by the stand-ins that play the control board)."""
     message = _header_dict(TYPE_STATUS, src, session, t_ms)
@@ -295,6 +308,10 @@ def status_dict(
     message[KEY_GAME_PHASE] = game_phase
     message[KEY_GAME_SCORE] = game_score
     message[KEY_FAULT] = int(fault)
+    if game_zone is not None:
+        message[KEY_GAME_ZONE] = int(game_zone)
+    if game_in_zone is not None:
+        message[KEY_GAME_IN_ZONE] = bool(game_in_zone)
     return message
 
 
@@ -442,6 +459,12 @@ def status_from(message: dict[str, Any]) -> Status:
     fault = message.get(KEY_FAULT, 0)
     if isinstance(fault, bool) or not isinstance(fault, int):
         raise WireError(f"field '{KEY_FAULT}' must be an integer")
+    game_zone = message.get(KEY_GAME_ZONE)
+    if game_zone is not None and (isinstance(game_zone, bool) or not isinstance(game_zone, int)):
+        raise WireError(f"field '{KEY_GAME_ZONE}' must be an integer or null")
+    game_in_zone = message.get(KEY_GAME_IN_ZONE)
+    if game_in_zone is not None and not isinstance(game_in_zone, bool):
+        raise WireError(f"field '{KEY_GAME_IN_ZONE}' must be true, false or null")
     return Status(
         header=header,
         state=_need_str(message, KEY_STATE),
@@ -454,6 +477,8 @@ def status_from(message: dict[str, Any]) -> Status:
         game_phase=game_phase,
         game_score=game_score,
         fault=fault,
+        game_zone=game_zone,
+        game_in_zone=game_in_zone,
     )
 
 

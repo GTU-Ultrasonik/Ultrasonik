@@ -14,6 +14,37 @@ import {
 
 export type SourceKind = 'live' | 'replay';
 
+/** One command as it looks at a moment: sent (and maybe answered), or still to come. */
+export interface CommandLine {
+  req: number;
+  /** Seconds from the first message of the data, as on the player. */
+  atS: number;
+  /** True for a command later than the moment shown (a recorded session only). */
+  upcoming: boolean;
+  param: string;
+  value: string;
+  /** Time since the command arrived, in ms. */
+  ageMs: number;
+  /** `null` while no answer has arrived by the moment shown. */
+  accepted: boolean | null;
+  /** The applied value, or the reason of a refusal. */
+  detail: string;
+}
+
+interface CommandRecord {
+  rx: number;
+  req: number;
+  param: string;
+  value: string;
+  ackRx: number | null;
+  accepted: boolean | null;
+  detail: string;
+}
+
+/** How many commands the view lists before and after the moment shown. */
+export const COMMANDS_PAST = 4;
+export const COMMANDS_UPCOMING = 3;
+
 /** The picture of the rig at one moment: everything the scene and the labels show. */
 export interface RigView {
   source: SourceKind;
@@ -38,12 +69,16 @@ export interface RigView {
   bottomRpm: number | null;
   /** Applied power of the top blower in per mille. */
   topPower: number | null;
-  /** True in game mode; the LED display is dimmed otherwise. */
+  /** True in game mode; the LED strips are dimmed otherwise. */
   gameActive: boolean;
   gamePhase: string | null;
   gameScore: number | null;
-  /** Game level of the ball, 1 (lowest) to the number of levels, or `null`. */
-  ballLevel: number | null;
+  /** Target zone of the zone game (0 = lowest), or `null` when not known. */
+  gameZone: number | null;
+  /** The ball is inside the target zone, or `null` when not known. */
+  gameInZone: boolean | null;
+  /** The latest commands up to this moment and the next ones after it, oldest first. */
+  commands: CommandLine[];
 }
 
 export const EMPTY_VIEW: RigView = {
@@ -64,32 +99,35 @@ export const EMPTY_VIEW: RigView = {
   gameActive: false,
   gamePhase: null,
   gameScore: null,
-  ballLevel: null,
+  gameZone: null,
+  gameInZone: null,
+  commands: [],
 };
-
-/** Game level (1 = lowest) of a height when the usable range is split into equal levels. */
-export function levelOf(heightMm: number, minMm: number, maxMm: number, levels: number): number {
-  const share = (heightMm - minMm) / (maxMm - minMm);
-  return Math.min(levels, Math.max(1, Math.floor(share * levels) + 1));
-}
 
 export class RigStore {
   private readonly heights = new NumberTimeline();
   private readonly statusHeights = new NumberTimeline();
   private readonly ghosts = new NumberTimeline();
   private readonly statuses = new RecordTimeline<StatusSample>();
+  /** Commands ordered by arrival; answers are joined to them by request number. */
+  private commandLog: CommandRecord[] = [];
   private newestRx: number | null = null;
   private oldestRx: number | null = null;
 
   /** Messages taken in, by kind. */
-  readonly counts = { height: 0, status: 0, model_height: 0, other: 0, unusable: 0 };
+  readonly counts = {
+    height: 0,
+    status: 0,
+    model_height: 0,
+    cmd: 0,
+    ack: 0,
+    other: 0,
+    unusable: 0,
+  };
   /** How often the gateway's receive time jumped back (the gateway restarted). */
   gatewayRestarts = 0;
 
-  constructor(
-    private readonly config: TwinConfig,
-    private readonly levels: number,
-  ) {}
+  constructor(private readonly config: TwinConfig) {}
 
   get firstTime(): number | null {
     return this.oldestRx;
@@ -141,6 +179,36 @@ export class RigStore {
       case 'model_height':
         this.ghosts.add(event.rx, event.heightMm);
         break;
+      case 'cmd': {
+        const record: CommandRecord = {
+          rx: event.rx,
+          req: event.req,
+          param: event.param,
+          value: event.value,
+          ackRx: null,
+          accepted: null,
+          detail: '',
+        };
+        const index = this.commandLog.findIndex((entry) => entry.rx > event.rx);
+        if (index === -1) {
+          this.commandLog.push(record);
+        } else {
+          this.commandLog.splice(index, 0, record);
+        }
+        break;
+      }
+      case 'ack': {
+        for (let index = this.commandLog.length - 1; index >= 0; index -= 1) {
+          const entry = this.commandLog[index];
+          if (entry.req === event.req && entry.ackRx === null) {
+            entry.ackRx = event.rx;
+            entry.accepted = event.accepted;
+            entry.detail = event.detail;
+            break;
+          }
+        }
+        break;
+      }
       case 'other':
         break;
     }
@@ -154,6 +222,7 @@ export class RigStore {
     this.statusHeights.dropBefore(before);
     this.ghosts.dropBefore(before);
     this.statuses.dropBefore(before);
+    this.commandLog = this.commandLog.filter((entry) => entry.rx >= before);
   }
 
   clear(): void {
@@ -161,6 +230,8 @@ export class RigStore {
     this.counts.height = 0;
     this.counts.status = 0;
     this.counts.model_height = 0;
+    this.counts.cmd = 0;
+    this.counts.ack = 0;
     this.counts.other = 0;
     this.counts.unusable = 0;
     this.gatewayRestarts = 0;
@@ -171,6 +242,7 @@ export class RigStore {
     this.statusHeights.clear();
     this.ghosts.clear();
     this.statuses.clear();
+    this.commandLog = [];
     this.newestRx = null;
     this.oldestRx = null;
   }
@@ -221,10 +293,37 @@ export class RigStore {
       gameActive,
       gamePhase: gameActive ? (status?.gamePhase ?? null) : null,
       gameScore: gameActive ? (status?.gameScore ?? null) : null,
-      ballLevel:
-        gameActive && ballMm !== null
-          ? levelOf(ballMm, config.usableMinMm, config.usableMaxMm, this.levels)
-          : null,
+      gameZone: gameActive ? (status?.gameZone ?? null) : null,
+      gameInZone: gameActive ? (status?.gameInZone ?? null) : null,
+      commands: this.commandsAt(t),
     };
+  }
+
+  /** The commands around time `t`, oldest first: the latest ones and the next ones. */
+  private commandsAt(t: number): CommandLine[] {
+    const origin = this.oldestRx ?? 0;
+    let split = 0;
+    while (split < this.commandLog.length && this.commandLog[split].rx <= t) {
+      split += 1;
+    }
+    const past = this.commandLog.slice(Math.max(0, split - COMMANDS_PAST), split);
+    const upcoming = this.commandLog.slice(split, split + COMMANDS_UPCOMING);
+    const line = (entry: CommandRecord, later: boolean): CommandLine => {
+      const answered = !later && entry.ackRx !== null && entry.ackRx <= t;
+      return {
+        req: entry.req,
+        atS: (entry.rx - origin) / 1000,
+        upcoming: later,
+        param: entry.param,
+        value: entry.value,
+        ageMs: t - entry.rx,
+        accepted: answered ? entry.accepted : null,
+        detail: answered ? entry.detail : '',
+      };
+    };
+    return [
+      ...past.map((entry) => line(entry, false)),
+      ...upcoming.map((entry) => line(entry, true)),
+    ];
   }
 }

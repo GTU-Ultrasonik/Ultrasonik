@@ -14,13 +14,14 @@
         <label class="button" for="session-file">Open session file</label>
         <input id="session-file" type="file" accept=".jsonl,.json,.log,.txt" />
         <button id="scenario" type="button" title="The flight of the scenario file (scripts/run_scenario.py)">Scenario</button>
+        <button id="view" type="button" title="Switch between a close-up that follows the ball and the whole rig">Whole rig</button>
       </div>
       <div class="group player" id="player" hidden>
         <button id="play" type="button" aria-label="Play or pause">Pause</button>
         <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Position" />
         <output id="time">0.0 s</output>
         <label class="inline" for="speed">Speed</label>
-        <select id="speed">
+        <select id="speed" autocomplete="off">
           <option value="0.25">0.25x</option>
           <option value="0.5">0.5x</option>
           <option value="1" selected>1x</option>

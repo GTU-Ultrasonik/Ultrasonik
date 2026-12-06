@@ -1,0 +1,15 @@
+# 4. Fault: the control board reports a fault; the ball falls and the twin says so.
+#
+# Watch on the twin: a red FAULT band at the top, the ball on the grille, the ghost ball
+# hidden. Nothing in M4 stops: it keeps answering and waits for the control board.
+
+duration_s = 30
+model_file = "demo/model_parameters.json"    # what M4 believes about the rig
+noise_mm = 1.0                               # camera noise (mm)
+fault_at_s = 20                              # the moment of the fault (above the commands)
+
+[[command]]
+at_s = 3
+mode = "sine"
+upper_amplitude = 150
+frequency = 0.2

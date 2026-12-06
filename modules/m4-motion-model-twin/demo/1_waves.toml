@@ -1,0 +1,36 @@
+# 1. Waves: every mode, every change accepted and joined without a jump (R4.1, R4.2).
+#
+# Watch on the twin: the ball (orange) follows the white target ring; the ghost ball (blue)
+# is the model's prediction. Each command appears at the top and in the list at the bottom
+# right. How to write commands: demo/COMMANDS.md.
+
+duration_s = 62
+model_file = "demo/model_parameters.json"    # what M4 believes about the rig
+noise_mm = 1.0                               # camera noise (mm)
+
+[[command]]
+at_s = 4
+mode = "sine"                                # wave around 500 mm, 0.1 Hz, 100 mm up and down
+
+[[command]]
+at_s = 14
+upper_amplitude = 200                        # a bigger wave, joined smoothly
+
+[[command]]
+at_s = 24
+frequency = 0.2                              # faster
+
+[[command]]
+at_s = 32
+centre = 600                                 # the whole wave moves up
+
+[[command]]
+at_s = 40
+mode = "asymmetric"                          # slow rise, fast fall
+rise_fall_ratio = 3
+lower_amplitude = 150
+
+[[command]]
+at_s = 54
+mode = "hold"                                # stop the wave and hold 400 mm
+centre = 400

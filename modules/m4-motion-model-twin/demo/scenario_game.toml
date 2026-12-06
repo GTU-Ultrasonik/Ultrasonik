@@ -1,10 +1,11 @@
-# Game-mode scenario: what M4 does when the game is switched on and off.
+# Game-mode scenario: the zone game (contract 1.1.0) switched on and off.
 #
-# In game mode the game board (through the control board, M3) sets the target; M4 only stops
-# its wave and keeps sending the centre as a steady target. The game itself is not simulated
-# here: during the game the simulated ball holds the centre. What this scenario shows is
-# M4's side: the wave stops smoothly, settings sent during the game are kept for later, and
-# the wave starts again when the game ends.
+# Seven LED strips beside the tube split it into six equal zones. The game board lights the two
+# strips around a target zone; the player holds the ball there with a potentiometer that sets
+# the bottom blower directly. Three seconds in the zone scores a point and a new zone is
+# chosen. A simulated player plays here (late, with a shaky hand). During the game M4 only
+# stops its wave: it keeps the settings sent meanwhile, and the wave starts again with them
+# when the game ends.
 
 duration_s = 70
 model_file = "demo/model_parameters.json"
@@ -18,7 +19,7 @@ upper_amplitude = 150                        # a wave before the game
 
 [[command]]
 at_s = 15
-mode = "game"                                # game on: the wave goes smoothly to zero
+mode = "game"                                # game on: 3 s countdown (ball on the grille), then play
 
 [[command]]
 at_s = 22

@@ -9,7 +9,12 @@ import { fileURLToPath } from 'node:url';
 
 import { expect, test, type Page } from '@playwright/test';
 
-import { MockGateway, gatewayNow, waveHeight, waveSessionText } from '../support/mock-gateway';
+import {
+  MockGateway,
+  gatewayNow,
+  heightsFromSamples,
+  waveSessionText,
+} from '../support/mock-gateway';
 import { PROFILE, record } from '../support/results';
 
 const SAMPLE = fileURLToPath(new URL('../../public/sample_session.jsonl', import.meta.url));
@@ -222,6 +227,65 @@ test('R4.12: replay, fault and idle are shown for a session file', async ({ page
   expect(errors).toEqual([]);
 });
 
+test('commands and their answers in a session are shown as they come', async ({ page }) => {
+  // The gateway logs every command and the trajectory program's answer. The twin lists the
+  // latest ones and shows a new one in the middle of the view for 3 s; it sends nothing.
+  const errors = watchErrors(page);
+  const name = 'command_test_session.jsonl';
+  const file = fileURLToPath(new URL(`../../public/${name}`, import.meta.url));
+  const lines: string[] = [];
+  for (let rx = 0; rx <= 9000; rx += 100) {
+    lines.push(
+      `{"type":"status","src":"m3_control","session":1,"t":${rx},"state":"run","mode":"hold",` +
+        `"target":500,"height":500,"bottom_rpm":2840,"bottom_power":500,"top_power":0,` +
+        `"game_phase":null,"game_score":null,"fault":0,"rx":${rx}}`,
+    );
+  }
+  lines.push(
+    '{"type":"command","src":"m5_gateway","session":2,"t":2000,"param":"mode","value":"sine","req":1,"rx":2000}',
+    '{"type":"ack","src":"m4_trajectory","session":3,"t":2001,"req":1,"result":"ok","applied":"sine","rx":2001}',
+    '{"type":"command","src":"m5_gateway","session":2,"t":4000,"param":"centre","value":900,"req":2,"rx":4000}',
+    '{"type":"ack","src":"m4_trajectory","session":3,"t":4001,"req":2,"result":"refused","reason":"peak above 950 mm","rx":4001}',
+  );
+  const toast = page.locator('[data-twin="toast"]');
+  const past = page.locator('[data-twin="commands"] [data-when="past"]');
+  const upcoming = page.locator('[data-twin="commands"] [data-when="upcoming"]');
+  const ball = page.locator('[data-twin="gauge"] [data-mark="ball"]');
+  try {
+    writeFileSync(file, lines.join('\n') + '\n');
+    await page.goto(`/?session=${name}&t=1&paused=1`);
+    await expect(source(page)).toHaveText(/replay/i);
+    await expect(toast).toBeHidden();
+    await expect(past).toHaveCount(0);
+    await expect(upcoming).toHaveCount(2);
+    await expect(ball).toBeVisible();
+
+    await page.evaluate(() => window.twin?.seek(2500));
+    await expect(toast).toBeVisible();
+    await expect(toast).toContainText('mode = sine');
+    await expect(toast).toContainText('applied');
+    await expect(past).toHaveCount(1);
+    await expect(upcoming).toHaveCount(1);
+    await expect(upcoming.first()).toContainText('centre = 900');
+
+    await page.evaluate(() => window.twin?.seek(4500));
+    await expect(toast).toContainText('centre = 900');
+    await expect(toast).toContainText('refused');
+    await expect(toast).toContainText('peak above 950 mm');
+    await expect(past).toHaveCount(2);
+    await expect(upcoming).toHaveCount(0);
+    await expect(past.first()).toHaveAttribute('data-tone', 'ok');
+    await expect(past.nth(1)).toHaveAttribute('data-tone', 'bad');
+
+    await page.evaluate(() => window.twin?.seek(8500));
+    await expect(toast).toBeHidden();
+    await expect(past).toHaveCount(2);
+  } finally {
+    rmSync(file, { force: true });
+  }
+  expect(errors).toEqual([]);
+});
+
 test('R4.12: live data is shown 100 ms late and nothing is ever sent', async ({ page }) => {
   const errors = watchErrors(page);
   const gateway = new MockGateway();
@@ -264,6 +328,7 @@ test('R4.12: live data is shown 100 ms late and nothing is ever sent', async ({ 
     const freshest: number[] = [];
     const oldest: number[] = [];
     let worstHeight = 0;
+    const readings: Array<[number, number]> = [];
     for (let sample = 0; sample < 40; sample += 1) {
       const before = gatewayNow();
       const shown = await view(page);
@@ -272,9 +337,15 @@ test('R4.12: live data is shown 100 ms late and nothing is ever sent', async ({ 
       expect(shown?.ballMm ?? null).not.toBeNull();
       freshest.push(after - shown!.timeMs!);
       oldest.push(before - shown!.timeMs!);
-      // The ball is on the line between the samples around that moment.
-      worstHeight = Math.max(worstHeight, Math.abs(shown!.ballMm! - waveHeight(shown!.timeMs!)));
+      readings.push([shown!.timeMs!, shown!.ballMm!]);
       await page.waitForTimeout(50);
+    }
+    // The ball is on the line between the samples around that moment, or held at the last
+    // sample when the next one is late (checked against the samples the gateway really sent).
+    for (const [timeMs, ballMm] of readings) {
+      const allowed = heightsFromSamples(gateway.sentHeights, timeMs, DISPLAY_DELAY_MS);
+      const deviation = Math.min(...allowed.map((height) => Math.abs(ballMm - height)));
+      worstHeight = Math.max(worstHeight, deviation);
     }
     const stats = await page.evaluate(() => window.twin?.stats() ?? null);
     const statsSeconds = (Date.now() - statsFrom) / 1000;
@@ -312,7 +383,7 @@ test('R4.12: live data is shown 100 ms late and nothing is ever sent', async ({ 
       condition:
         `moment shown at least ${lowest} ms old even at the end of a reading; at the start of ` +
         `a reading at most ${DISPLAY_DELAY_MS} ms + 95th-percentile frame time + ` +
-        `${DELIVERY_MARGIN_MS} ms old (median); ball within 1 mm of the line between the samples`,
+        `${DELIVERY_MARGIN_MS} ms old (median); ball within 1 mm of the line between the samples sent, or of the last one while the next is late`,
       measured:
         `youngest ${youngest.toFixed(0)} ms; median at the start ${medianOldest.toFixed(0)} ms ` +
         `(limit ${highest.toFixed(0)} ms with a ${frameP95.toFixed(1)} ms frame time); largest ` +
