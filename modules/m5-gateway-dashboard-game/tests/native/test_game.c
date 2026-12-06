@@ -305,8 +305,34 @@ static void test_render(void)
     CHECK(game_led_index(7, 0, false, false) == -1, "outside");
 }
 
+static void test_led_power_budget(void)
+{
+    uint8_t rgb[GAME_STRIPS * GAME_STRIP_LEDS][3];
+    unsigned n = GAME_STRIPS * GAME_STRIP_LEDS;
+    /* playing: two green strips (16 LEDs) at 25 %: well inside 300 mA, unchanged */
+    memset(rgb, 0, sizeof rgb);
+    for (unsigned i = 0; i < 16; i++) rgb[i][1] = 170;
+    uint32_t play = game_led_current_ma((const uint8_t(*)[3])rgb, n, 64);
+    CHECK(game_led_brightness((const uint8_t(*)[3])rgb, n, 64, 300) == 64, "two strips keep 25 %% (%u mA)", (unsigned)play);
+    /* countdown / game over: all 56 LEDs amber at 25 % would exceed 300 mA: dimmed to fit */
+    for (unsigned i = 0; i < n; i++) { rgb[i][0] = 255; rgb[i][1] = 120; rgb[i][2] = 0; }
+    uint32_t full = game_led_current_ma((const uint8_t(*)[3])rgb, n, 64);
+    uint8_t b = game_led_brightness((const uint8_t(*)[3])rgb, n, 64, 300);
+    uint32_t after = game_led_current_ma((const uint8_t(*)[3])rgb, n, b);
+    CHECK(full > 300 && b < 64 && after <= 300 && game_led_current_ma((const uint8_t(*)[3])rgb, n, (uint8_t)(b + 1)) > 300,
+          "56 amber: %u mA at 25 %% -> brightness %u, %u mA", (unsigned)full, b, (unsigned)after);
+    /* worst case, all white at full brightness: about 3.4 A as the M1 team computed */
+    for (unsigned i = 0; i < n; i++) rgb[i][0] = rgb[i][1] = rgb[i][2] = 255;
+    uint32_t white = game_led_current_ma((const uint8_t(*)[3])rgb, n, 255);
+    CHECK(white >= 3300 && white <= 3500, "56 white at full brightness %u mA", (unsigned)white);
+    RESULT("CR-M1-04", "game board on USB: LED current within 300 mA", after <= 300,
+           "playing %u mA at 25 %%; 56 LEDs amber %u mA at 25 %% -> dimmed to brightness %u, %u mA",
+           (unsigned)play, (unsigned)full, b, (unsigned)after);
+}
+
 int main(void)
 {
+    test_led_power_budget();
     test_strips_and_zones();
     test_R5_10_each_press_counted_once();
     test_start_and_knob_only_while_playing();

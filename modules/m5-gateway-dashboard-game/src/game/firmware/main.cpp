@@ -135,11 +135,25 @@ static void draw(uint32_t now)
                 px[z + 1][GAME_STRIP_LEDS - 1] = 0xFF;
             }
 #endif
+    /* colours of every LED, then the brightness that keeps the LEDs within the USB budget
+     * (CR-M1-04: the game board runs from the laptop's USB) */
+    static uint8_t rgb[GAME_STRIPS * GAME_STRIP_LEDS][3];
+    for (unsigned s = 0; s < GAME_STRIPS; s++)
+        for (unsigned l = 0; l < GAME_STRIP_LEDS; l++) {
+            uint32_t c = px[s][l] == 0xFF ? Adafruit_NeoPixel::Color(GAME_RGB_BALL) : colour(px[s][l]);
+            uint8_t *p = rgb[s * GAME_STRIP_LEDS + l];
+            p[0] = (uint8_t)(c >> 16);
+            p[1] = (uint8_t)(c >> 8);
+            p[2] = (uint8_t)c;
+        }
+    /* setBrightness before setting the pixels: every pixel is written again each frame */
+    strip.setBrightness(game_led_brightness((const uint8_t(*)[3])rgb, GAME_STRIPS * GAME_STRIP_LEDS,
+                                            GAME_LED_BRIGHTNESS, GAME_LED_BUDGET_MA));
     for (unsigned s = 0; s < GAME_STRIPS; s++)
         for (unsigned l = 0; l < GAME_STRIP_LEDS; l++) {
             int i = game_led_index(s, l, GAME_LED_TOP_FIRST != 0, GAME_LED_SERPENTINE != 0);
-            uint32_t c = px[s][l] == 0xFF ? Adafruit_NeoPixel::Color(GAME_RGB_BALL) : colour(px[s][l]);
-            if (i >= 0) strip.setPixelColor((uint16_t)i, c);
+            const uint8_t *p = rgb[s * GAME_STRIP_LEDS + l];
+            if (i >= 0) strip.setPixelColor((uint16_t)i, p[0], p[1], p[2]);
         }
     strip.show(); /* about 1.7 ms; UART bytes wait in the hardware FIFO meanwhile */
 }

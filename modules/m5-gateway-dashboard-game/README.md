@@ -119,7 +119,9 @@ and the player holds the ball in the lit zone with a potentiometer that sets the
 
 Parts: ESP32 DevKit (30 pins), 7 × WS2812 strips of 8 LEDs (one strip per boundary, mounted
 at increasing heights beside the tube), 2 push buttons, 10 kΩ potentiometer, TMB12A05 active
-buzzer with a BC337, 470 µF capacitor, 5 V from the LM2596 regulator (or USB on the bench).
+buzzer with a BC337, 470 µF capacitor. **Power: the laptop's USB**, like M3's board (CR-M1-04;
+the blower supply's 5 V converter is not used). The LEDs run at about 25 % brightness and the
+firmware lowers it whenever the lit LEDs would draw more than 300 mA (`GAME_LED_BUDGET_MA`).
 Pins are set in `src/game/firmware/game_config.h`.
 
 | ESP32 pin | Connected to |
@@ -130,7 +132,7 @@ Pins are set in `src/game/firmware/game_config.h`.
 | GPIO13 | 220 Ω → DIN of the first LED strip (the lowest strip; LED 0 nearest the tube) |
 | GPIO32 / GPIO33 | buttons to GND (internal pull-ups); either starts a game |
 | GPIO25 | 220 Ω → BC337 base; emitter GND; collector → buzzer (−); buzzer (+) → 5 V |
-| 5 V, GND | LED strips (470 µF across 5 V/GND at the first strip), buzzer; all grounds common |
+| 5 V (USB), GND | LED strips (470 µF across 5 V/GND at the first strip), buzzer; all grounds common |
 
 The strips are chained DOUT → DIN from the lowest to the highest. If the chain starts at the top,
 or every second strip runs the other way, set `GAME_LED_TOP_FIRST` / `GAME_LED_SERPENTINE`. At

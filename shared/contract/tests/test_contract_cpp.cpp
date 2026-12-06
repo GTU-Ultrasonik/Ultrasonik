@@ -134,6 +134,10 @@ static uint8_t pack(const std::string &name, const J &f, uint8_t *p)
                        (uint8_t)f["game_enabled"].u64(), (uint8_t)f["obstacle_speed"].u64()};
         return uc_pack_game_in(p, &m);
     }
+    if (name == "sim_ctrl") {
+        uc_sim_ctrl_t m{(uint8_t)f["flags"].u64()};
+        return uc_pack_sim_ctrl(p, &m);
+    }
     if (name == "game_out") {
         uc_game_out_t m{(uint8_t)f["zone"].u64(), (uint8_t)f["in_zone"].u64(), (uint8_t)f["phase"].u64(),
                         (uint16_t)f["score"].u64(), (uint16_t)f["knob_pm"].u64()};
@@ -175,6 +179,10 @@ static bool unpack_equal(const std::string &name, const uc_frame_t &fr, const J 
         return uc_unpack_game_in(fr.payload, fr.len, &m) && m.ball_mm == f["ball_mm"].i64() &&
                m.range_lo_mm == f["range_lo_mm"].i64() && m.range_hi_mm == f["range_hi_mm"].i64() &&
                m.game_enabled == f["game_enabled"].u64() && m.obstacle_speed == f["obstacle_speed"].u64();
+    }
+    if (name == "sim_ctrl") {
+        uc_sim_ctrl_t m;
+        return uc_unpack_sim_ctrl(fr.payload, fr.len, &m) && m.flags == f["flags"].u64();
     }
     if (name == "game_out") {
         uc_game_out_t m;

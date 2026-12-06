@@ -1,7 +1,8 @@
 /*
  * Ultrasonik shared message contract - serial frames (C99 / C++11, header only).
  *
- * Contract version 1.1.0 (1.1.0: game_out for the zone game, 7 bytes). Written by hand from schemas/contract.json and checked
+ * Contract version 1.2.0 (1.1.0: game_out for the zone game, 7 bytes; 1.2.0: M1 fault code 7
+ * new_session, and the M1-local fan_cmd BENCH flag and SIM_CTRL frame recorded). Written by hand from schemas/contract.json and checked
  * against test_vectors/vectors.json, the same vectors the Python module passes,
  * so both implementations produce and accept exactly the same bytes (R5.1).
  *
@@ -28,7 +29,7 @@
 extern "C" {
 #endif
 
-#define UC_CONTRACT_VERSION "1.1.0"
+#define UC_CONTRACT_VERSION "1.2.0"
 
 #define UC_START0 0xA5u
 #define UC_START1 0x5Au
@@ -44,7 +45,8 @@ enum {
     UC_FAN_CONFIG = 0x11, /* M3 -> M1 */
     UC_FAN_STATE = 0x12,  /* M1 -> M3 */
     UC_GAME_IN = 0x20,    /* M3 -> game board */
-    UC_GAME_OUT = 0x21    /* game board -> M3 */
+    UC_GAME_OUT = 0x21,   /* game board -> M3 */
+    UC_SIM_CTRL = 0x7F    /* M1-local: test tool -> simulated-blower builds only; never from M3 */
 };
 
 /* ---- timeouts (ms), fixed safety values: never changed by a message ---- */
@@ -57,7 +59,8 @@ enum {
 enum { UC_M1_OFF = 0, UC_M1_ARMED, UC_M1_RUN, UC_M1_FAULT, UC_M1_ESTOP };
 enum {
     UC_M1F_NONE = 0, UC_M1F_LINK_LOST, UC_M1F_NO_SPEED_AT_START, UC_M1F_SPEED_SIGNAL_LOST,
-    UC_M1F_ESTOP, UC_M1F_POWER_UP, UC_M1F_INTERNAL
+    UC_M1F_ESTOP, UC_M1F_POWER_UP, UC_M1F_INTERNAL,
+    UC_M1F_NEW_SESSION /* 1.2.0: M3 restarted (new session) while M1 was armed or running */
 };
 enum { UC_GAME_WAITING = 0, UC_GAME_COUNTDOWN, UC_GAME_PLAYING, UC_GAME_PAUSED, UC_GAME_OVER };
 
@@ -79,6 +82,7 @@ typedef struct {
 
 #define UC_FCMD_ENABLE 0x01u
 #define UC_FCMD_REARM 0x02u
+#define UC_FCMD_BENCH 0x04u /* M1-local (characterization tool only): bottom_rpm carries power, per mille */
 
 typedef struct {
     uint16_t bottom_rpm;
@@ -125,6 +129,16 @@ typedef struct {
     uint16_t knob_pm; /* player's blower setting 0..1000; 0 outside "playing" */
 } uc_game_out_t;
 #define UC_GAME_OUT_LEN 7u
+
+/* M1-local test frame for the simulated-blower firmware (1.2.0); M3 never sends it */
+#define UC_SIM_ESTOP 0x01u     /* E-stop pressed */
+#define UC_SIM_NO_SIGNAL 0x02u /* speed wire cut: no pulses */
+#define UC_SIM_STALL 0x04u     /* rotor blocked: no speed */
+#define UC_SIM_FREEZE 0x08u    /* firmware hangs (watchdog test) */
+typedef struct {
+    uint8_t flags; /* UC_SIM_* */
+} uc_sim_ctrl_t;
+#define UC_SIM_CTRL_LEN 1u
 
 /* ---- little-endian helpers ---- */
 static inline void uc_put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
@@ -397,6 +411,18 @@ static inline bool uc_unpack_game_out(const uint8_t *p, uint8_t len, uc_game_out
     m->phase = p[2];
     m->score = uc_get16(&p[3]);
     m->knob_pm = uc_get16(&p[5]);
+    return true;
+}
+
+static inline uint8_t uc_pack_sim_ctrl(uint8_t *p, const uc_sim_ctrl_t *m)
+{
+    p[0] = m->flags;
+    return UC_SIM_CTRL_LEN;
+}
+static inline bool uc_unpack_sim_ctrl(const uint8_t *p, uint8_t len, uc_sim_ctrl_t *m)
+{
+    if (len != UC_SIM_CTRL_LEN) return false;
+    m->flags = p[0];
     return true;
 }
 

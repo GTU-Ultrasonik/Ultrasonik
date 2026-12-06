@@ -26,12 +26,16 @@
  * emitter to GND, collector to buzzer (-), buzzer (+) to 5 V. HIGH = sound. */
 #define GAME_PIN_BUZZER 25
 
-/* 7 WS2812 strips of 8 beside the tube, one strip per boundary, chained.
+/* Power (CR-M1-04): the game board and its LEDs run from the laptop's USB, like M3's board;
+ * the blower supply's 5 V converter is not used. USB gives 500 mA: about 150 mA for the
+ * ESP32 and at most 300 mA for the LEDs (GAME_LED_BUDGET_MA).
+ * 7 WS2812 strips of 8 beside the tube, one strip per boundary, chained.
  * GPIO -> 220R -> DIN of the first strip; 470 uF across 5 V / GND at the first strip. */
 #define GAME_PIN_LED 13
 #define GAME_LED_TOP_FIRST 0   /* 1 if the chain starts at the top strip */
 #define GAME_LED_SERPENTINE 0  /* 1 if every second strip in the chain runs the other way */
-#define GAME_LED_BRIGHTNESS 50 /* 0-255; a whole strip is lit, so keep the current low */
+#define GAME_LED_BRIGHTNESS 64 /* 0-255: about 25 % (CR-M1-04, the board runs from the laptop's USB) */
+#define GAME_LED_BUDGET_MA 300 /* LED current limit: brightness drops when more LEDs are lit (countdown, end) */
 
 /* Strip heights. 0: the usable range in game_in is split into 6 equal zones.
  * 1: the measured heights of the strips (ball centre, mm, lowest first) below. */
