@@ -216,3 +216,10 @@ and M3 now ignores its targets while the game is played.
 
 - **Strip heights** (`dimension_sheet.json`, `zone_game.py`): the strips mark M5's game
   range, 10 cm inside each end of the tube (100 and 900 mm); the six zones are 13.3 cm each.
+
+- **Live twin test under load** (`twin/tests/browser/twin.spec.ts`, `tests/support/mock-gateway.ts`):
+  the R4.12 live test compared the drawn ball with the ideal wave. On a busy computer the
+  stand-in gateway's own timer runs late, the samples arrive more than 100 ms apart, and the
+  twin rightly holds the last one instead of drawing motion it has not received; the test then
+  failed by a few millimetres. It now checks the ball against the samples the stand-in really
+  sent: on the line between them, or held at the last one while the next is late.

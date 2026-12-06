@@ -91,6 +91,9 @@ function openSession(text: string, name: string): void {
   }
   try {
     const summary = twin.loadSession(text);
+    // A new flight plays at 1x, so the player shows 1x too (a followed scenario file is
+    // opened again on every save).
+    speed.value = '1';
     player.hidden = false;
     const skipped = summary.skippedLines > 0 ? `, ${summary.skippedLines} lines skipped` : '';
     say(`${name}: ${summary.messages} messages, ${seconds(summary.durationMs)}${skipped}`);

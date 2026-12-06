@@ -86,6 +86,37 @@ export function waveSessionText(durationS: number): string {
 /** Live data forwarded to browsers: at most this many messages a second per type. */
 export const FORWARD_RATE_HZ = 30;
 
+/**
+ * Heights a page may show at gateway time `t`, from the samples that were really sent: the
+ * last sample before `t` (held while the next one has not arrived, or when the two are more
+ * than `maxGapMs` apart: the twin never draws motion it has not received), and the point on
+ * the line between the two samples around `t` when they are at most `maxGapMs` apart.
+ * Under load the gateway's own timer runs late, so samples are not always 33 ms apart.
+ */
+export function heightsFromSamples(
+  samples: ReadonlyArray<[number, number]>,
+  t: number,
+  maxGapMs: number,
+): number[] {
+  let index = -1;
+  for (let i = 0; i < samples.length && samples[i][0] <= t; i += 1) {
+    index = i;
+  }
+  if (index < 0) {
+    return [];
+  }
+  const [before, value] = samples[index];
+  const heights = [value];
+  if (index + 1 < samples.length) {
+    const [after, next] = samples[index + 1];
+    const gap = after - before;
+    if (gap > 0 && gap <= maxGapMs) {
+      heights.push(value + ((next - value) * (t - before)) / gap);
+    }
+  }
+  return heights;
+}
+
 export class MockGateway {
   private server: WebSocketServer | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -98,6 +129,8 @@ export class MockGateway {
   forwarded = 0;
   /** False while the gateway is connected but silent. */
   streaming = true;
+  /** Every height forwarded, as [receive time, height]: what the page could draw from. */
+  readonly sentHeights: Array<[number, number]> = [];
 
   /** Starts listening (on the same port as before, after a stop). */
   async start(): Promise<void> {
@@ -132,6 +165,7 @@ export class MockGateway {
     }
     const rx = Math.round(gatewayNow() * 10) / 10;
     const height = waveHeight(rx);
+    this.sentHeights.push([rx, height]);
     const messages = [
       heightMessage(rx, height),
       statusMessage(rx, height),
