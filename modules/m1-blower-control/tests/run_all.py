@@ -212,7 +212,7 @@ def main() -> int:
         if name:
             plots.append(name)
         ds = GEN / f"dataset_test_{osname}"
-        for png in ("speed_curve.png", "steps.png", "spinup.png"):
+        for png in ("speed_curve.png", "steps.png", "spinup.png", "ball_runs.png"):
             if (ds / png).exists():
                 dst = GEN / "plots" / f"{Path(png).stem}_{osname}.png"
                 shutil.copyfile(ds / png, dst)
@@ -221,7 +221,8 @@ def main() -> int:
         lines += ["", f"Plots skipped: {e}"]
     if plots:
         lines += ["", "## Plots", ""] + [f"![{p}](plots/{p})" for p in plots]
-        lines += ["", f"Characterization dataset of this run: dataset_test_{osname}/ (validated, 3 repetitions)."]
+        lines += ["", f"Characterization dataset of this run: dataset_test_{osname}/ (validated, 3 repetitions; "
+                      "dataset.csv in the shared contract format; the ball plan ran on a simulated ball)."]
 
     lines += ["", "## All test cases", "", "| Suite | Test | Result | Message |", "|---|---|---|---|"]
     for suite, name, status, msg in results:
