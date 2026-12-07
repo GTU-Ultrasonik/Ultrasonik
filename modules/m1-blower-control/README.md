@@ -76,13 +76,32 @@ tests and result, the measured values against their limits, the demo timeline an
 
 ### Characterization tool (R1.11)
 ```
-python tools/characterize.py                          # virtual board: full plan, 3 repetitions, ~1 s
+python tools/characterize.py                          # virtual board: blower plan, 3 repetitions, ~1 s
 python tools/characterize.py --port COM7              # real board (or the esp32_simblower build), real time
-python tools/characterize.py --port COM7 --heights 5011   # on the rig with M2's heights: + hover speeds
+python tools/characterize.py --port COM7 --heights 5011 --plan ball --out <blower dataset folder>
+                                                      # on the rig with M2's heights: ball tests, added to it
 python tools/characterize.py --validate reports/generated/dataset_<time>
 ```
-Dataset (format provisional): `speed_curve.csv` (bench mode, direct power), `spinup.csv` (30/60/100 %),
-`steps.csv` + `step_traces.csv`, `top_levels.csv`, `hover.csv` (rig only), `meta.json`, plots.
+`--plan blower` (default) needs no ball. `--plan ball` needs the ball, M2's heights and the folder of a blower
+run; it adds its runs to that folder. `--plan all` runs both in one go.
+
+**Main output: `dataset.csv`** in the format of contract 1.2.0 (`shared/contract/protocol.md`), the file M4 fits
+its model from. One row per 10 ms sample, one test per run. Test names match the names M4 uses:
+
+| Plan | Test | What it shows |
+|---|---|---|
+| blower | `speed_curve` | speed at each direct power (bench mode, `direct_pwm_pm` set, `cmd_rpm` empty) |
+| blower | `speed_sweep` | 8 wanted speeds, 1.5 s each: M4's speed limits |
+| blower | `spin_up` | start from rest at 30/60/100 % |
+| blower | `speed_step` | wanted-speed steps: M4's bottom-blower lag |
+| blower | `top_levels` | the top blower's levels |
+| ball | `hover` | the speed that holds the ball at 250/500/750 mm; recorded from lift-off (a ball on the grille does not follow M4's model) |
+| ball | `ball_step` | the ball moved ±100 mm around 500 mm by small speed steps: M4's hover speed and terminal velocity |
+| ball | `top_assist` | the top blower switched on under a near-hover bottom speed: M4's top-blower terms |
+
+The summary files (`speed_curve.csv`, `spinup.csv`, `steps.csv` + `step_traces.csv`, `top_levels.csv`,
+`hover.csv`), `meta.json` and the plots stay as before, for the report. The validator checks `dataset.csv`
+with the shared contract validator (`shared/contract/python`) and the summaries with the M1 checks.
 
 ### Demo (December 4)
 ```

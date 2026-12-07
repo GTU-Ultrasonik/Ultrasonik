@@ -23,7 +23,7 @@ B or R test has been done. Pins are provisional.
 | change the simulated blower | `src/core/m1_core/m1_blower_sim.c` (also used inside `esp32_simblower`) |
 | write a new native test | copy a folder in `tests/native/`, use `m1_bench` (`bench_rearm`, `bench_run_cmd`, `bench_step_ms`) and `bench_metric(...)` for the report |
 | talk to a board from Python | `tools/m1link.py`: `SerialBoard("COM7")` or `VirtualBoard()`, then `M3Player` |
-| change the dataset | `tools/characterize.py` — `DATASET`, the plan methods, `validate()` |
+| change the dataset | `tools/characterize.py` — `CONTRACT_COLUMNS`, `DATASET`, the plan methods, `validate()` |
 
 Rule kept everywhere: `src/core` never calls hardware and never reads a clock; time is passed in (µs, wrapping
 32-bit counter, compared with signed differences). That is why every rule can be tested in milliseconds.
@@ -93,9 +93,16 @@ E-stop → tick → outputs → fan_state). The tach ISR only stores pulse times
 debounced with two equal reads. PWM 25 kHz, 10 bit. In `esp32_simblower` the M3 link is the USB serial so the
 demo needs only a cable; on the real build the USB serial prints one status line per second.
 
-**Dataset format** (provisional, M5 owns the contract): CSV files listed in `DATASET` in `characterize.py`,
-`meta.json` with a format string, 3 repetitions. A speed the blower cannot reach is recorded with a reason, not
-treated as an invalid dataset. Hover speeds need the ball and M2's heights (`--heights PORT`), rig only.
+**Dataset format.** The main output is `dataset.csv` in the contract 1.2.0 format (M5 owns the contract),
+the file M4 fits from; test names are M4's (`speed_curve`, `speed_sweep`, `spin_up`, `speed_step`,
+`top_levels`, and on the rig `hover`, `ball_step`, `top_assist`). Summary CSVs listed in `DATASET` and
+`meta.json` stay for the report. A speed the blower cannot reach is recorded with a reason, not treated as an
+invalid dataset. The ball plan (`--plan ball --heights PORT --out <blower folder>`) is rig only; it holds the
+ball with a slow PI loop on height and records a hover run from lift-off. `tests/python/simball.py` is a
+simulated ball (M4's model) so the ball plan can be tested without the rig; the hover speed it finds is within
+1 % of the simulated one, and M4's fit on the result gives back the simulated hover speed and terminal velocity.
+M4's reader (`ultrasonik_m4/dataset.py`) needs a small change to read this format; it is proposed to the M4
+team separately.
 
 ## 4. Open work, in order
 
