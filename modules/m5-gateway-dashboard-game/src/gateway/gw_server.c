@@ -213,6 +213,8 @@ static double io_clock(void *ctx) { return gw_server_clock((gw_server *)ctx); }
 
 /* ---------------------------------------------------------------- HTTP */
 
+static int g_head_only; /* the request being answered is HEAD: headers only */
+
 static void http_reply(gw_server *s, gw_conn *c, const char *status, const char *ctype, const void *body,
                        size_t n)
 {
@@ -221,7 +223,7 @@ static void http_reply(gw_server *s, gw_conn *c, const char *status, const char 
                       "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %lu\r\nCache-Control: no-cache\r\n"
                       "Connection: close\r\n\r\n",
                       status, ctype, (unsigned long)n);
-    if (!conn_put(c, hdr, (size_t)hl, body, n, 64u * 1024 * 1024)) {
+    if (!conn_put(c, hdr, (size_t)hl, body, g_head_only ? 0 : n, 64u * 1024 * 1024)) {
         conn_close(s, c);
         return;
     }
@@ -317,7 +319,8 @@ static void handle_request(gw_server *s, gw_conn *c)
     sscanf(req, "%7s %1023s", method, target);
     char *q = strchr(target, '?');
     if (q) *q = '\0';
-    if (strcmp(method, "GET") != 0) {
+    g_head_only = strcmp(method, "HEAD") == 0;
+    if (strcmp(method, "GET") != 0 && !g_head_only) {
         http_reply(s, c, "405 Method Not Allowed", "text/plain", "GET only\n", 9);
         return;
     }
@@ -358,6 +361,10 @@ static void handle_request(gw_server *s, gw_conn *c)
     }
     if (!strcmp(target, "/")) {
         http_file(s, c, "index.html");
+        return;
+    }
+    if (!strcmp(target, "/favicon.ico")) {
+        http_reply(s, c, "204 No Content", "image/x-icon", "", 0);
         return;
     }
     http_file(s, c, target + 1);
