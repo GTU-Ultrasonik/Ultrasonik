@@ -1609,6 +1609,32 @@ void dash_export(int png)
 
 /* ================================================================== init, tests */
 
+int dash_enabled(const char *id)
+{
+    const hit_t *t = hit_find(id);
+    return t ? t->enabled : -1;
+}
+
+int dash_help(const char *id, char *out, size_t cap)
+{
+    char tb[96], wb[900], ub[260], db[260];
+    sb t, w, u, d, o;
+    sb_init(&t, tb, sizeof tb);
+    sb_init(&w, wb, sizeof wb);
+    sb_init(&u, ub, sizeof ub);
+    sb_init(&d, db, sizeof db);
+    if (!help_for(id, &t, &w, &u, &d)) return 0;
+    sb_init(&o, out, cap);
+    sb_put(&o, tb);
+    sb_put(&o, " | ");
+    sb_put(&o, wb);
+    sb_put(&o, " | ");
+    sb_put(&o, ub);
+    sb_put(&o, " | ");
+    sb_put(&o, db);
+    return 1;
+}
+
 void dash_init(void)
 {
     zero(&S, sizeof S);

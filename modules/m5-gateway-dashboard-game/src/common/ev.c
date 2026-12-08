@@ -15,8 +15,10 @@
 #include <io.h>
 #include <windows.h>
 #include <mmsystem.h>
+#ifdef _MSC_VER
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "winmm.lib")
+#endif
 typedef WSAPOLLFD ev_pollfd;
 #define ev_poll WSAPoll
 #define EV_WOULDBLOCK (WSAGetLastError() == WSAEWOULDBLOCK)

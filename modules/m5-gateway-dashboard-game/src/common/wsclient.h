@@ -22,6 +22,11 @@ typedef struct {
     uint32_t mask_state;
 } wsc;
 
+/* Called repeatedly while the client waits (connect, receive), when set. The tests use it to
+ * run the gateway's event loop in the same thread while a test browser waits for it. */
+extern void (*wsc_idle_hook)(void *ud);
+extern void *wsc_idle_ud;
+
 /* url: ws://host:port/path. Returns 0 when the handshake succeeded. */
 int wsc_connect(wsc *c, const char *url, int timeout_ms);
 /* Sends one text message (masked, as a client must). */

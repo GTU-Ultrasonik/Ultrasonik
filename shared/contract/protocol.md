@@ -11,10 +11,11 @@ Source of truth for code: [`schemas/contract.json`](schemas/contract.json). This
 | Part | File |
 |---|---|
 | Machine-readable contract | `schemas/contract.json` |
-| Python implementation and validator | `python/ultrasonik_contract/` |
-| C/C++ implementation (header only, C99 and C++11) | `cpp/ultrasonik_contract.h` |
-| Test vectors (known bytes) | `test_vectors/vectors.json`, `test_vectors/json_vectors.json` |
-| Tests (T5.1) | `tests/run_tests.py` |
+| C tables generated from it at build time | `c/tools/uc_gen.c` → `uc_tables.h`, `uc_tables.c` |
+| Serial frames (header only, C99 and C++11) | `cpp/ultrasonik_contract.h` |
+| JSON messages, file formats, validator (C) | `c/uc_json.*`, `c/uc_msg.*`, `c/uc_files.*`, `c/tools/uc_validate.c` |
+| Test vectors (known bytes) | `test_vectors/vectors.json`, `test_vectors/json_vectors.json` (`c/tools/uc_make_vectors.c`) |
+| Tests (T5.1) | `tests/test_contract.c`, `tests/test_contract_cpp.cpp`, `tests/test_contract_c.c` |
 
 ## 1. Units and reference
 
@@ -215,7 +216,7 @@ within one `(test, run)`.
 Validate any of these, or a single JSON message, with:
 
 ```
-python -m ultrasonik_contract FILE [FILE ...]      (from shared/contract/python)
+build/shared/contract/uc_validate FILE [FILE ...]      (after cmake --workflow --preset default)
 ```
 
 ## 7. Timeouts and fixed safety values
@@ -259,7 +260,7 @@ blower directly. Three seconds in the zone scores a point and a new zone is chos
 - [x] CRC byte order (little-endian) and parser resynchronisation
 - [x] JSON fields, request id and repeated-command handling, timestamps, sessions
 - [x] Characterization CSV, model file and session log formats
-- [x] Python and C/C++ implementations, validator
+- [x] C/C++ implementation, generated tables, validator
 - [x] Golden vectors for every message, plus malformed, duplicate and restarted-session cases
 - [x] T5.1 passes locally (Linux); Windows run in CI (`.github/workflows/m5-gateway-dashboard-game.yml`)
 - [ ] Agreement of M1, M2, M3, M4 recorded (name and date) — then status becomes **frozen**

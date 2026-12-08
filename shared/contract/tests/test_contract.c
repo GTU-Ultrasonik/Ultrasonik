@@ -17,6 +17,7 @@
 #include "uc_files.h"
 #include "uc_json.h"
 #include "uc_msg.h"
+#include "uc_results.h"
 #include "uc_tables.h"
 #include "uc_test.h"
 #include "ultrasonik_contract.h"
@@ -221,7 +222,10 @@ static void serial_tests(const char *dir)
             rejected += got == 0;
         }
         UT_CHECKF(rejected == total, "%d of %d rejected", rejected, total);
-        ut_metric("R5.1", "corrupted_rejected", rejected, "==", total, "frames");
+        char v[96];
+        snprintf(v, sizeof v, "%d of %d corrupted frames rejected", rejected, total);
+        res_record("R5.1", "corrupted_frames_rejected", "every corrupted frame rejected", v, rejected == total,
+                   "1000 single-bit flips of a fan_cmd frame plus the vector file's corrupted frames");
     }
 
     UT_CASE("contract: generated serial table matches the header's lengths") {
@@ -465,5 +469,10 @@ int main(int argc, char **argv)
     json_tests(dir);
     json_unit_tests();
     table_and_file_tests(root);
-    return ut_summary("contract");
+    int r = ut_summary("contract");
+    char v[96];
+    snprintf(v, sizeof v, "%d of %d cases, %d checks; CRC 0x29B1", ut_cases - ut_cases_failed, ut_cases, ut_checks);
+    res_record("R5.1", "contract_c_vectors", "C encodes and decodes every vector message identically", v, r == 0,
+               "frames, streams, sequence rules, JSON messages, parameter table, M3's range table, file formats");
+    return r;
 }

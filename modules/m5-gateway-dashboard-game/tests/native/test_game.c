@@ -1,12 +1,10 @@
 /* Native tests of the zone game logic (R5.10, R5.11, R5.12 for the zone game, and the rules
- * in game_core.h).
- * Build: gcc -std=c99 -Wall -Wextra -Werror -I../../src/game/core -I../../../../shared/contract/cpp
- *        test_game.c ../../src/game/core/game_core.c -o test_game
- * Prints one "RESULT req|limit|value|pass" line per measured requirement for the report. */
+ * in game_core.h). Built and run by CTest; every measured requirement goes to the report. */
 #include <stdio.h>
 #include <string.h>
 
 #include "game_core.h"
+#include "uc_results.h"
 
 static int fails = 0, checks = 0;
 #define CHECK(c, ...)                                                       \
@@ -21,9 +19,9 @@ static int fails = 0, checks = 0;
     } while (0)
 #define RESULT(req, limit, pass, ...)                                       \
     do {                                                                    \
-        printf("RESULT %s|%s|", req, limit);                                \
-        printf(__VA_ARGS__);                                                \
-        printf("|%s\n", (pass) ? "pass" : "fail");                          \
+        char v_[256];                                                       \
+        snprintf(v_, sizeof v_, __VA_ARGS__);                               \
+        res_record(req, "game_core_native", limit, v_, (pass), "native, game core"); \
     } while (0)
 
 /* range 100..700 mm: strips every 100 mm, zone z = (100 + 100 z) .. (200 + 100 z) */

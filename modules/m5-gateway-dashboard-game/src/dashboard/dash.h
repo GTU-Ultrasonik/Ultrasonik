@@ -58,6 +58,10 @@ int dash_param(const char *name, double *confirmed, double *slider, const char *
 void dash_send_set(const char *name, double value);
 /* Centre of a UI element in the last frame ("b-start", "param-kp", "mode-sine", ...); 0 if absent. */
 int dash_find(const char *id, int *x, int *y);
+/* 1 when the element was enabled in the last frame, 0 when disabled, -1 when absent */
+int dash_enabled(const char *id);
+/* The info box text of an element (title, what, higher, lower); 0 when it has none. */
+int dash_help(const char *id, char *out, size_t cap);
 /* mean error and oscillation of the visible window, mm (NaN when no samples) */
 void dash_stats(double *mean, double *osc);
 /* the markers' x (s) and labels, for the marker tests */

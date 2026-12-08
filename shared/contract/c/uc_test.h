@@ -4,9 +4,8 @@
  *   UT_CASE("R5.1 frames encode to the vector bytes") { ...; UT_CHECK(cond); ... }
  *   return ut_summary("contract");
  *
- * Each failed check prints file:line and the condition; every case prints PASS/FAIL so
- * the report generator can read the output. ut_metric() records a measured value with its
- * limit, which the M5 report shows next to the requirement.
+ * Each failed check prints file:line and the condition; every case prints PASS/FAIL.
+ * Measured requirements go to the report through uc_results.h.
  */
 #ifndef UC_TEST_H
 #define UC_TEST_H
@@ -59,13 +58,6 @@ static int ut_begin_case(const char *name)
             printf("\n");                                                                                  \
         }                                                                                                  \
     } while (0)
-
-/* METRIC <req> <name> <value> <op> <limit> <unit>   (read by the report generator) */
-static void ut_metric(const char *req, const char *name, double value, const char *op, double limit,
-                      const char *unit)
-{
-    printf("METRIC %s %s %.6g %s %.6g %s\n", req, name, value, op, limit, unit);
-}
 
 static int ut_summary(const char *suite)
 {

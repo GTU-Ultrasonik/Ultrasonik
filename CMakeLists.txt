@@ -16,5 +16,9 @@ else()
   add_compile_options(-Wall -Wextra -Wno-format-truncation)
 endif()
 
+# every test records its measured requirements here; the M5 report reads them
+set(M5_RESULTS ${CMAKE_BINARY_DIR}/m5_results.jsonl)
+set(M5_TMP ${CMAKE_BINARY_DIR}/m5_test_tmp)
+
 add_subdirectory(shared/contract)
 add_subdirectory(modules/m5-gateway-dashboard-game)

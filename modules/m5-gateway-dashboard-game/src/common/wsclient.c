@@ -11,7 +11,25 @@
 
 #include "wsproto.h"
 
+void (*wsc_idle_hook)(void *ud);
+void *wsc_idle_ud;
+
+static int poll_once(ev_sock s, int timeout_ms);
+
 static int wait_readable(ev_sock s, int timeout_ms)
+{
+    if (wsc_idle_hook) {
+        double end = ev_now_ms() + timeout_ms;
+        for (;;) {
+            if (poll_once(s, 0)) return 1;
+            if (ev_now_ms() >= end) return 0;
+            wsc_idle_hook(wsc_idle_ud);
+        }
+    }
+    return poll_once(s, timeout_ms);
+}
+
+static int poll_once(ev_sock s, int timeout_ms)
 {
 #ifdef _WIN32
     WSAPOLLFD p;
@@ -37,7 +55,8 @@ static int send_all(ev_sock s, const void *data, size_t n)
         if (r < 0) return -1;
         if (r == 0) {
             if (ev_now_ms() > end) return -1;
-            ev_sleep_ms(1);
+            if (wsc_idle_hook) wsc_idle_hook(wsc_idle_ud);
+            else ev_sleep_ms(1);
             continue;
         }
         p += r;
@@ -151,7 +170,7 @@ int wsc_recv(wsc *c, int timeout_ms, const char **msg, size_t *n)
             continue;
         }
         double left = end - ev_now_ms();
-        if (left <= 0) return 0;
+        if (left < 0) left = 0; /* still look once: a zero timeout means "only what is there" */
         if (!wait_readable(c->sock, (int)(left + 0.999))) return 0;
         if (c->len >= c->cap - 16) return -1;
         long r = ev_recv(c->sock, c->buf + c->len, c->cap - c->len - 16);
