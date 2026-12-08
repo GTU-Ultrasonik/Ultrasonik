@@ -85,7 +85,7 @@ Receivers ignore unknown extra fields, so a sender may add diagnostics.
 | Message | From → to | Rate | Fields (✱ required) |
 |---|---|---|---|
 | `height` | M2 → M5, M1 tool | every frame | `raw_mm` (null if invalid), `raw_valid`✱, `filt_mm`, `vel_mm_s`, `filt_valid`✱, `bridged`✱, `frame`✱, `capture_us`✱, `fps`✱ |
-| `status` | M3 → M5, M4 | 30 Hz | `state`✱ (idle, launch, run, fault), `fault`✱ (none, power_up, no_height, fan_state_lost, m1_fault, estop, launch_failed), `mode`✱ (hold, wave, game), `target_valid`, `target_mm`, `h_used_mm`, `n_wanted_rpm`, `rpm`✱, `bottom_power_pm`✱, `top_power_pm`✱, `top_level`, `m1_state`, `game_phase`, `game_score`, `ball_stuck`, `diag` |
+| `status` | M3 → M5, M4 | 30 Hz | `state`✱ (idle, launch, run, fault), `fault`✱ (none, power_up, no_height, fan_state_lost, m1_fault, estop, launch_failed), `mode`✱ (hold, wave, game), `target_valid`, `target_mm`, `h_used_mm`, `n_wanted_rpm`, `rpm`✱, `bottom_power_pm`✱, `top_power_pm`✱, `top_level`, `m1_state`, `m1_fault_code` (0–7, M1's fan_state.fault_code), `game_phase`, `game_score`, `game_zone` (0–5) and `game_in_zone` (game mode only, from game_out), `ball_stuck`, `diag` |
 | `target_points` | M4 → M3 (and M5) | 30 Hz | `points`✱: 1–16 × `{t✱ (ms, M4 clock), h✱ (mm), ff (extra rpm above hover), top (0–3)}`, up to 200 ms ahead |
 | `model_height` | M4 → M5 | 30 Hz | `h_mm` (null if none), `valid`✱, `reset` (true on the sample where it was reset to the measured height) |
 | `command` | M5 → M2, M3, M4 | on change | `request_id`✱ (u32), `cmd`✱ (`start`, `stop`, `reset`, `mode`, `set`, `recalibrate`), `mode` (for `mode`), `param` and `value` (for `set`) |
@@ -264,4 +264,4 @@ blower directly. Three seconds in the zone scores a point and a new zone is chos
 - [x] T5.1 passes locally (Linux); Windows run in CI (`.github/workflows/m5-gateway-dashboard-game.yml`)
 - [ ] Agreement of M1, M2, M3, M4 recorded (name and date) — then status becomes **frozen**
 - [ ] M3 agrees to the 1.1.0 `game_out` and the knob-driven game mode (Section 8)
-- [x] 1.2.0: M1's change requests CR-M1-01 (fault code 7) and CR-M1-02 (BENCH, SIM_CTRL as M1-local), and the Ubuntu rig network (CR-M2-02)
+- [x] 1.2.0: M1's change requests CR-M1-01 (fault code 7) and CR-M1-02 (BENCH, SIM_CTRL as M1-local), and the Ubuntu rig network (CR-M2-02); M3's and M4's status fields m1_fault_code (CR-M3-01), game_zone and game_in_zone (CR-M4-01)

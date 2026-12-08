@@ -151,6 +151,9 @@
           "m1_state":        {"type": "int"},
           "game_phase":      {"type": "int"},
           "game_score":      {"type": "int"},
+          "m1_fault_code":   {"type": "int", "min": 0, "max": 7, "unit": "fan_state.fault_code passed through (CR-M3-01)"},
+          "game_zone":       {"type": "int", "min": 0, "max": 5, "unit": "game_out.zone, 0 = lowest; game mode only (CR-M4-01)"},
+          "game_in_zone":    {"type": "bool", "unit": "game_out.in_zone; game mode only (CR-M4-01)"},
           "ball_stuck":      {"type": "bool"},
           "diag":            {"type": "object"}
         }
