@@ -1,0 +1,17 @@
+# M5: gateway, stand-ins, tools, dashboard (WebAssembly) and the game board's native parts.
+set(M5_DIR ${CMAKE_CURRENT_SOURCE_DIR})
+set(M5_WEB_DIR ${CMAKE_BINARY_DIR}/web)
+
+add_library(m5_common STATIC src/common/ev.c src/common/wsproto.c)
+target_include_directories(m5_common PUBLIC src/common)
+if(WIN32)
+  target_link_libraries(m5_common PUBLIC ws2_32 winmm)
+endif()
+
+add_library(m5_gateway STATIC src/gateway/gw_core.c src/gateway/gw_log.c src/gateway/gw_server.c)
+target_include_directories(m5_gateway PUBLIC src/gateway)
+target_link_libraries(m5_gateway PUBLIC m5_common ultrasonik_contract)
+target_compile_definitions(m5_gateway PRIVATE GW_MODULE_DIR="${M5_DIR}" GW_DEFAULT_WEB_DIR="${M5_WEB_DIR}")
+
+add_executable(gateway src/gateway/gateway_main.c)
+target_link_libraries(gateway PRIVATE m5_gateway)
