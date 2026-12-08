@@ -15,3 +15,12 @@ target_compile_definitions(m5_gateway PRIVATE GW_MODULE_DIR="${M5_DIR}" GW_DEFAU
 
 add_executable(gateway src/gateway/gateway_main.c)
 target_link_libraries(gateway PRIVATE m5_gateway)
+
+add_library(m5_mock STATIC standins/mock.c)
+target_include_directories(m5_mock PUBLIC standins)
+target_link_libraries(m5_mock PUBLIC m5_common ultrasonik_contract)
+
+add_executable(mock_modules standins/mock_modules_main.c)
+target_link_libraries(mock_modules PRIVATE m5_mock)
+add_executable(dev_stack standins/dev_stack.c)
+target_link_libraries(dev_stack PRIVATE m5_mock m5_gateway)
