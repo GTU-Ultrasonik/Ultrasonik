@@ -2,7 +2,7 @@
 set(M5_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(M5_WEB_DIR ${CMAKE_BINARY_DIR}/web)
 
-add_library(m5_common STATIC src/common/ev.c src/common/wsproto.c)
+add_library(m5_common STATIC src/common/ev.c src/common/wsproto.c src/common/serial.c)
 target_include_directories(m5_common PUBLIC src/common)
 if(WIN32)
   target_link_libraries(m5_common PUBLIC ws2_32 winmm)
@@ -24,3 +24,12 @@ add_executable(mock_modules standins/mock_modules_main.c)
 target_link_libraries(mock_modules PRIVATE m5_mock)
 add_executable(dev_stack standins/dev_stack.c)
 target_link_libraries(dev_stack PRIVATE m5_mock m5_gateway)
+
+# zone game: the board's logic (also built for the ESP32 by PlatformIO) and the virtual board
+add_library(game_core STATIC src/game/core/game_core.c standins/vgame/vgame.c)
+target_include_directories(game_core PUBLIC src/game/core standins/vgame ${CMAKE_SOURCE_DIR}/shared/contract/cpp)
+add_executable(board_script standins/board_script.c)
+target_link_libraries(board_script PRIVATE game_core m5_common)
+if(NOT MSVC)
+  target_link_libraries(board_script PRIVATE m)
+endif()
