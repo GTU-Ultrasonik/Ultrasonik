@@ -40,3 +40,7 @@ target_link_libraries(watch PRIVATE m5_common ultrasonik_contract)
 
 add_executable(trace src/gateway/trace.c)
 target_link_libraries(trace PRIVATE m5_gateway)
+
+add_executable(record_demo_session standins/record_demo_session.c)
+target_link_libraries(record_demo_session PRIVATE m5_mock m5_gateway)
+target_compile_definitions(record_demo_session PRIVATE GW_MODULE_DIR="${M5_DIR}")
