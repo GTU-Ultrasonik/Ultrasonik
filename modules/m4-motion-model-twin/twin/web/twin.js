@@ -14,22 +14,26 @@ export async function mount(element, { subscribe }) {
     return canvas;
   };
   const scene = layer(), words = layer();
-  scene.style.background = "radial-gradient(circle at 40% 50%, #26344a, #0f151f 75%)";
-  const gl = scene.getContext("webgl", { antialias: true });
+  scene.style.background = "#1c1c1c";
+  const gl = scene.getContext("webgl", { antialias: false });
   const ink = words.getContext("2d");
   if (!gl) throw new Error("this browser has no WebGL");
 
   // One corner of a triangle, as in shapes.hpp.
   const VERTEX_BYTES = 32;
-  const FIELDS = [["a_place", 3, gl.FLOAT, 0], ["a_normal", 3, gl.FLOAT, 12],
-    ["a_paint", 4, gl.UNSIGNED_BYTE, 24], ["a_surface", 4, gl.UNSIGNED_BYTE, 28]];
-  const program = gl.createProgram(), sources = ["", ""], buffers = [];
-  let memory, scale = 1;
+  const FIELDS = [["a_place", 3, gl.FLOAT, 0], ["a_normal", 3, gl.SHORT, 12],
+    ["a_paint", 4, gl.UNSIGNED_BYTE, 20], ["a_surface", 4, gl.UNSIGNED_BYTE, 24],
+    ["a_light", 4, gl.UNSIGNED_BYTE, 28]];
+  const programs = [], buffers = [];
+  let memory, scale = 1, view;
   const decoder = new TextDecoder(), encoder = new TextEncoder();
+  const colour = (rgb) => "#" + rgb.toString(16).padStart(6, "0");
   const string = (first, length) => decoder.decode(new Uint8Array(memory.buffer, first, length));
+  const numbers = (first, count) => new Float32Array(memory.buffer, first, count);
   const env = {
-    shader(fragment, text, length) {
-      sources[fragment] += string(text, length);
+    shader(program, fragment, text, length) {
+      programs[program] ??= { sources: ["", ""] };
+      programs[program].sources[fragment] += string(text, length);
     },
     fill(buffer, vertices, count) {
       buffers[buffer] ??= gl.createBuffer();
@@ -37,44 +41,69 @@ export async function mount(element, { subscribe }) {
       const bytes = new Uint8Array(memory.buffer, vertices, count * VERTEX_BYTES);
       gl.bufferData(gl.ARRAY_BUFFER, bytes, buffer ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
     },
-    look(x, y, w, h, toScreen, eye) {
-      gl.viewport(x * scale, y * scale, w * scale, h * scale);
-      const numbers = (first, count) => new Float32Array(memory.buffer, first, count);
-      gl.uniformMatrix4fv(gl.getUniformLocation(program, "to_screen"), false, numbers(toScreen, 16));
-      gl.uniform3fv(gl.getUniformLocation(program, "eye"), numbers(eye, 3));
+    picture(rgba, size) {
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      const bytes = new Uint8Array(memory.buffer, rgba, size * size * 4);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     },
-    draw(buffer, first, end, faces) {  // faces: 0 solid; seen through: 1 the far ones, 2 the near ones
+    look(toScreen, eye, ball) {
+      view = { toScreen: numbers(toScreen, 16).slice(), eye: numbers(eye, 3).slice(),
+        ball: numbers(ball, 4).slice() };
+    },
+    draw(number, buffer, first, end, faces) {  // faces: 0 solid; seen through: 1 the far ones, 2 the near ones
       if (first === end) return;
+      const { program } = programs[number];
+      gl.useProgram(program);
+      gl.uniformMatrix4fv(gl.getUniformLocation(program, "to_screen"), false, view.toScreen);
+      gl.uniform3fv(gl.getUniformLocation(program, "eye"), view.eye);
+      gl.uniform4fv(gl.getUniformLocation(program, "ball"), view.ball);
       gl.bindBuffer(gl.ARRAY_BUFFER, buffers[buffer]);
-      for (const [name, size, type, offset] of FIELDS) {
-        const place = gl.getAttribLocation(program, name);
+      FIELDS.forEach(([, size, type, offset], place) => {
         gl.enableVertexAttribArray(place);
-        gl.vertexAttribPointer(place, size, type, type === gl.UNSIGNED_BYTE, VERTEX_BYTES, offset);
-      }
+        gl.vertexAttribPointer(place, size, type, type !== gl.FLOAT, VERTEX_BYTES, offset);
+      });
       gl.cullFace(faces === 1 ? gl.FRONT : gl.BACK);
       gl.depthMask(faces === 0);
       gl.drawArrays(gl.TRIANGLES, first, end - first);
       gl.depthMask(true);
     },
-    text(text, length, x, y, size, rgb, bold) {
-      ink.font = `${bold ? 600 : 400} ${size}px system-ui, sans-serif`;
-      ink.fillStyle = "#" + rgb.toString(16).padStart(6, "0");
-      ink.fillText(string(text, length), x, y);
+    text(text, length, x, y, size, rgb) {
+      const words = string(text, length);
+      ink.font = `${size > 30 ? 700 : 400} ${size}px "TeX Gyre Heros", Helvetica, Arial, sans-serif`;
+      ink.fillStyle = colour(rgb);
+      ink.fillText(words, x, y);
+      return x + ink.measureText(words).width;
+    },
+    bar(x, y, w, h, rgb) {
+      ink.fillStyle = colour(rgb);
+      ink.fillRect(x, y, w, h);
     },
   };
+  for (const [name, weight] of [["regular", 400], ["bold", 700]]) {
+    const file = new URL(`texgyreheros-${name}.otf`, import.meta.url);
+    const font = new FontFace("TeX Gyre Heros", `url(${file})`, { weight });
+    document.fonts.add(font);
+    font.load().catch(() => {});  // without it the page's own sans-serif is used
+  }
   const bytes = await (await fetch(new URL("twin.wasm", import.meta.url))).arrayBuffer();
   const twin = (await WebAssembly.instantiate(bytes, { env })).instance.exports;
   memory = twin.memory;
   twin.twin_start();
-  sources.forEach((source, fragment) => {
-    const shader = gl.createShader(fragment ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER);
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    gl.attachShader(program, shader);
-  });
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error("the 3D shaders do not work here");
-  gl.useProgram(program);
+  for (const entry of programs) {
+    const program = entry.program = gl.createProgram();
+    entry.sources.forEach((source, fragment) => {
+      const shader = gl.createShader(fragment ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+    });
+    FIELDS.forEach(([name], place) => gl.bindAttribLocation(program, place, name));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error("the 3D shaders do not work here");
+  }
   gl.enable(gl.DEPTH_TEST);
   gl.enable(gl.CULL_FACE);
   gl.enable(gl.BLEND);
@@ -99,12 +128,13 @@ export async function mount(element, { subscribe }) {
     const w = element.clientWidth, h = element.clientHeight;
     if (w < 1 || h < 1) return;
     scale = window.devicePixelRatio || 1;
-    const width = Math.round(w * scale), height = Math.round(h * scale);
-    for (const canvas of [scene, words]) {
+    for (const [canvas, finer] of [[scene, 2], [words, 1]]) {  // twice as fine: smooth edges
+      const width = Math.round(w * scale * finer), height = Math.round(h * scale * finer);
       if (canvas.width === width && canvas.height === height) continue;
       canvas.width = width;
       canvas.height = height;
     }
+    gl.viewport(0, 0, scene.width, scene.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     ink.setTransform(scale, 0, 0, scale, 0, 0);
     ink.clearRect(0, 0, w, h);

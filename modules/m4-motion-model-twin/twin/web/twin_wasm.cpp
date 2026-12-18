@@ -1,6 +1,6 @@
 // The digital twin for a browser page: the same rig and the same messages as the window (twin.cpp),
-// drawn small enough for a box of the dashboard. On the left the whole rig, in the middle the ball
-// from near, on the right the numbers.
+// drawn for a wide, low box of the dashboard: the numbers on the left, then the flight of the last
+// seconds, the ball in its tube and the board.
 //
 // Compiled by clang straight to WebAssembly, like M5's dashboard: no Emscripten, no C or C++
 // library. Everything is decided here; twin.js only passes messages in and puts triangles and texts
@@ -8,24 +8,33 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "bake.hpp"
+#include "colours.hpp"
 #include "shading.hpp"
 #include "shapes.hpp"
 #include "uc_json.h"
 
 #define EXPORT extern "C" __attribute__((visibility("default")))
+// For everything that is kept between two calls. If clang had to run code to set it up, that code
+// would run again at every call from the page; with this it refuses to compile instead.
+#define KEPT [[clang::require_constant_initialization]]
 #define IMPORT(name) extern "C" __attribute__((import_module("env"), import_name(name)))
 
 using namespace m4;
 
 // What twin.js does for this program.
+enum Program { PAPER_PROGRAM, THIN, CLEAR, OPAQUE, PROGRAMS };  // as in shading.hpp
 enum Buffer { STILL, CHANGING };                    // triangles that stay, and those of one picture
 enum Faces { SOLID_FACES, FAR_FACES, NEAR_FACES };  // the last two are seen through
-IMPORT("shader") void js_shader(int fragment, const char* text, int length);  // adds text
+IMPORT("shader") void js_shader(Program program, int fragment, const char* text, int length);
 IMPORT("fill") void js_fill(Buffer buffer, const Vertex* vertices, int count);
-IMPORT("look") void js_look(int x, int y, int w, int h, const float* to_screen, const Vec* eye);
-IMPORT("draw") void js_draw(Buffer buffer, int first, int end, Faces faces);
+IMPORT("picture") void js_picture(const uint8_t* rgba, int size);
+IMPORT("look") void js_look(const float* to_screen, const Vec* eye, const float* ball);
+IMPORT("draw") void js_draw(Program program, Buffer buffer, int first, int end, Faces faces);
+// Returns where the text ends.
 IMPORT("text")
-void js_text(const char* text, int length, float x, float y, int size, uint32_t rgb, int bold);
+float js_text(const char* text, int length, float x, float y, int size, uint32_t rgb);
+IMPORT("bar") void js_bar(float x, float y, float w, float h, uint32_t rgb);
 
 // clang calls these two on its own
 extern "C" __attribute__((no_builtin)) void* memcpy(void* to, const void* from, size_t n) {
@@ -64,10 +73,10 @@ constexpr double GHOST_HIDE_AFTER_MS = 500;
 constexpr double RESTART_BACKSTEP_MS = 1000;
 
 struct Heights {  // the last samples, oldest first
-    static constexpr int SIZE = 64;
+    static constexpr int SIZE = 480;
     struct {
         double time, mm;
-    } sample[SIZE];
+    } sample[SIZE]{};
     int count = 0;
 
     void add(double time, double mm) {
@@ -105,13 +114,13 @@ struct State {  // the newest status
     bool has_target = false;
     bool game = false;
     bool in_zone = false;
-    char state[16] = "", reason[24] = "";
+    char state[16] = "", mode[16] = "", reason[24] = "";
     float target = 0, rpm = 0, top_power = 0;
     int phase = -1, zone = 0, score = 0;
 };
 
-Heights camera_heights, ghost_heights;
-State status;
+KEPT Heights camera_heights{}, ghost_heights{};
+KEPT State status;
 double last_rx = -1, last_arrival = -1e9;
 // Local time minus the gateway's time: the least of the last 5 to 10 s, from the message with the
 // least delay.
@@ -169,6 +178,8 @@ void take(const uj_doc* d, double rx, int m, double now) {
         s.flying = uj_str_eq(d, state, "run") || uj_str_eq(d, state, "launch");
         if (uj_str(d, field("fault"), s.reason, sizeof s.reason) < 0)
             s.reason[0] = 0;
+        if (uj_str(d, field("mode"), s.mode, sizeof s.mode) < 0)
+            s.mode[0] = 0;
         s.has_target = yes("target_valid") && number("target_mm", s.target);
         number("rpm", s.rpm);
         number("top_power_pm", s.top_power);
@@ -189,56 +200,98 @@ void take(const uj_doc* d, double rx, int m, double now) {
 
 constexpr const char* VERTEX = R"(
 attribute vec3 a_place; attribute vec3 a_normal; attribute vec4 a_paint; attribute vec4 a_surface;
+attribute vec4 a_light;
 uniform mat4 to_screen;
-varying vec3 place; varying vec3 normal; varying vec4 paint; varying vec4 surface;
+varying vec3 place; varying vec3 normal; varying vec4 paint; varying vec4 surface; varying vec4 light;
 void main() {
-    place = a_place; normal = a_normal; paint = a_paint; surface = a_surface;
+    place = a_place; normal = a_normal; paint = a_paint; surface = a_surface; light = a_light;
     gl_Position = to_screen * vec4(a_place, 1.0);
 })";
-// The picture is small: the main lamp throws no shadows here.
 constexpr const char* FRAGMENT = R"(precision highp float;
-varying vec3 place; varying vec3 normal; varying vec4 paint; varying vec4 surface;
-uniform vec3 eye;
-float lit(vec3 place, vec3 normal) { return 1.0; }
+varying vec3 place; varying vec3 normal; varying vec4 paint; varying vec4 surface; varying vec4 light;
+uniform vec3 eye; uniform sampler2D paper;
+vec3 wood(vec3 p);
+vec2 paper_light(vec2 at) { vec2 c = texture2D(paper, at).rg; return c * c; }
+vec3 board(vec3 p) { return wood(vec3(p.x + 9.0 - p.z, p.y, 9.0)); }
 )";
-constexpr const char* FRAGMENT_END = "void main() { gl_FragColor = shade(eye); }";
+constexpr const char* COLOURS[PROGRAMS] = {
+    "void main() { gl_FragColor = shade_paper(); }",
+    "void main() { gl_FragColor = shade_thin(eye); }",
+    "void main() { gl_FragColor = shade_glass(eye); }",
+    "void main() { gl_FragColor = shade_solid(eye); }",
+};
 
-Vertex still[60000], changing[14000];
-int rig_end = 0, glass_end = 0;
-Ranges ends;
+KEPT Vertex still[110000]{}, changing[60000]{};
+int rig_end = 0, marks_end = 0, paper_end = 0, glass_end = 0;
 
-// Looks at `target` from `distance` away.
-void look(Vec target, float distance, float turn, float tilt, int x, int w, int h) {
-    constexpr float NEAR = 50, FAR = 10000;
-    constexpr float ZOOM = 3.4874f;  // 32 degrees from top to bottom
+float depth[256 * 256];
+constexpr int PICTURE = 96;  // the light on the paper
+KEPT LitPoint points[110000 + PICTURE * PICTURE]{};
+uint8_t picture_of_light[PICTURE * PICTURE * 4];
+
+// The soft light, coarser than in the window: the picture is small.
+void bake(Vec centre, float reach) {
+    constexpr int DIRECTIONS = 64;
+    int count = 0;
+    for (int i = 0; i < rig_end; ++i)
+        points[count++] = {still[i].place, normal_of(still[i]), 0, 0, 0};
+    const Paper paper = paper_under(PARTS, PART_COUNT);
+    for (int i = 0; i < PICTURE * PICTURE; ++i) {
+        LitPoint& point = points[count++];
+        point = {};
+        point.place =
+            paper.at((i % PICTURE + 0.5f) / PICTURE, (i / PICTURE + 0.5f) / PICTURE, point.normal);
+    }
+    Bake one(depth, 256, centre, reach);
+    for (int i = 0; i < DIRECTIONS; ++i)
+        one.light(i, DIRECTIONS, still, rig_end, points, count);
+    Bake::finish(points, count);
+    auto byte = [](float share) {
+        return uint8_t(larger(0.0f, smaller(1.0f, share)) * 255);
+    };
+    for (int i = 0; i < rig_end; ++i) {
+        still[i].light[0] = byte(points[i].lamp);
+        still[i].light[1] = byte(points[i].around);
+    }
+    for (int i = 0; i < PICTURE * PICTURE; ++i) {
+        const LitPoint& point = points[rig_end + i];
+        const float facing = larger(0.0f, dot(point.normal, LAMP));
+        picture_of_light[4 * i] = byte(__builtin_sqrtf(point.lamp * facing));
+        picture_of_light[4 * i + 1] = byte(__builtin_sqrtf(point.around));
+        picture_of_light[4 * i + 3] = 255;
+    }
+    js_picture(picture_of_light, PICTURE);
+}
+
+float turn = 0.42f, tilt = 0.08f;
+
+// The camera looks at `target` and shows `seen` mm from top to bottom. It stands far away: from
+// near, so wide a picture would stretch the balls at its ends.
+void look(Vec target, float seen, int w, int h, const float* ball) {
+    constexpr float NEAR = 100, FAR = 12000;
+    constexpr float DISTANCE = 3000;
+    const float zoom = 2 * DISTANCE / seen;
     const Vec back{cosine(tilt) * sine(turn), sine(tilt), cosine(tilt) * cosine(turn)};
-    const Vec eye = target + back * distance;
+    const Vec eye = target + back * DISTANCE;
     const Vec right = unit(cross(UP, back)), up = cross(back, right);
-    const float wide = ZOOM * h / w, deep = (FAR + NEAR) / (NEAR - FAR);
+    const float wide = zoom * h / w, deep = (FAR + NEAR) / (NEAR - FAR);
     const float to_screen[16] = {right.x * wide,
-                                 up.x * ZOOM,
+                                 up.x * zoom,
                                  back.x * deep,
                                  -back.x,  //
                                  right.y * wide,
-                                 up.y * ZOOM,
+                                 up.y * zoom,
                                  back.y * deep,
                                  -back.y,  //
                                  right.z * wide,
-                                 up.z * ZOOM,
+                                 up.z * zoom,
                                  back.z * deep,
                                  -back.z,  //
                                  -dot(right, eye) * wide,
-                                 -dot(up, eye) * ZOOM,
+                                 -dot(up, eye) * zoom,
                                  -dot(back, eye) * deep + 2 * FAR * NEAR / (NEAR - FAR),
                                  dot(back, eye)};
-    js_look(x, 0, w, h, to_screen, &eye);
-    js_draw(STILL, 0, rig_end, SOLID_FACES);
-    js_draw(CHANGING, 0, ends.solid, SOLID_FACES);
-    // From back to front: the far wall of the tube, the ghost ball, the near wall, the LEDs' light.
-    js_draw(STILL, rig_end, glass_end, FAR_FACES);
-    js_draw(CHANGING, ends.solid, ends.ghost, NEAR_FACES);
-    js_draw(STILL, rig_end, glass_end, NEAR_FACES);
-    js_draw(CHANGING, ends.ghost, ends.halo, NEAR_FACES);
+    js_look(to_screen, &eye, ball);
 }
 
 // --- The picture ---------------------------------------------------------------------------------
@@ -248,7 +301,38 @@ struct Picture {
     float ball, ghost;
 };
 
-float bottom_angle = 0, top_angle = 0, turn = 0.42f, tilt = 0.15f, followed = 500;
+constexpr float SPEED = 150;  // how far the earlier pictures of the ball move away (mm/s)
+constexpr float TUBE = 27;
+float bottom_angle = 0, top_angle = 0, followed = 500;
+
+// The flight of the last seconds: the way of the model as a line, and every 250 ms a picture of the
+// ball.
+int draw_flight(Shapes& shapes, double now, float length, float thinnest) {
+    for (int mm = 0; mm <= 1000; mm += 100)
+        shapes.line({-length, float(mm), 0}, {-TUBE, float(mm), 0}, thinnest, 0xffffff, 0, 0.14f);
+    auto x = [&](double t) {
+        return -float((now - t) / 1000) * SPEED;
+    };
+    auto cover = [&](double t) {
+        return larger(0.0f, 1 + x(t) / length);
+    };
+    constexpr double STEP = 40, EVERY = 250;
+    const double oldest = now - double(length / SPEED) * 1000;
+    for (double t = now - STEP; t > oldest; t -= STEP) {
+        float a = 0, b = 0;
+        if (x(t + STEP) < -TUBE && ghost_heights.at(t, 100, a) &&
+            ghost_heights.at(t + STEP, 100, b))
+            shapes.line({x(t), a, 0}, {x(t + STEP), b, 0}, thinnest, SKY, cover(t),
+                        cover(t + STEP));
+    }
+    const int lines_end = shapes.count;
+    for (double t = __builtin_floor(oldest / EVERY + 1) * EVERY; t < now; t += EVERY) {
+        float mm = 0;
+        if (x(t) < -TUBE - 20 && camera_heights.at(t, 200, mm))
+            shapes.sphere({x(t), mm, 0}, 20, {0xe9e8e3, 0, 0.36f, cover(t), FLASH}, 12);
+    }
+    return lines_end;
+}
 
 struct Text {
     char characters[64];
@@ -276,56 +360,60 @@ struct Text {
         const int tenths = int(mm < 0 ? mm - 0.5f : mm + 0.5f);
         if (tenths < 0)
             *this + "-";
-        return *this + __builtin_abs(tenths) / 10 + "." + __builtin_abs(tenths) % 10 + " cm";
+        return *this + __builtin_abs(tenths) / 10 + "." + __builtin_abs(tenths) % 10;
     }
 };
 
-void write(const Text& text, float x, float y, int size, uint32_t rgb, bool bold = false) {
-    js_text(text.characters, text.length, x, y, size, rgb, bold);
+// Writes on the base line y and returns where the text ends.
+float write(const Text& text, float x, float y, int size, uint32_t rgb) {
+    return js_text(text.characters, text.length, x, y, size, rgb);
 }
 
-void draw_numbers(const Picture& picture, int x, int w, int h) {
-    constexpr uint32_t GREY = 0x93a0b1, WHITE = 0xeef2f6, RED = 0xff6b6b, YELLOW = 0xffc857;
-    Text head;
+Text title(const Picture& picture) {
     if (!picture.data)
-        head + "NO DATA";
-    else if (status.fault)
-        head + "FAULT: " + status.reason;
-    else if (status.game && status.phase == 2)
-        head + "game, score " + status.score;
-    else
-        head + status.state;
-    write(head, x, 20, 15, !picture.data ? YELLOW : status.fault ? RED : WHITE, true);
+        return Text{} + "No data";
+    if (status.fault)
+        return Text{} + "Fault: " + status.reason;
+    if (!status.known)
+        return {};
+    Text text = Text{} + status.mode;
+    if (text.length && text.characters[0] >= 'a' && text.characters[0] <= 'z')
+        text.characters[0] -= 'a' - 'A';
+    if (status.game && status.phase == 2)
+        return text + ", " + status.score + " points";
+    const bool runs = status.state[0] == 'r', launches = status.state[0] == 'l';
+    return text + ", " + (runs ? "running" : launches ? "launching" : status.state);
+}
 
-    struct Row {
-        const char* name;
-        Text value;
-        uint32_t colour;
-    } rows[6] = {{"Ball", {}, WHITE},      {"Ghost ball", {}, 0x4fb3ff}, {"Model gap", {}, WHITE},
-                 {"Target", {}, 0xff8a3d}, {"Bottom blower", {}, WHITE}, {"Top blower", {}, WHITE}};
-    if (picture.has_ball)
-        rows[0].value.centimetres(picture.ball);
-    if (picture.has_ghost)
-        rows[1].value.centimetres(picture.ghost);
-    if (picture.has_ball && picture.has_ghost)
-        rows[2].value + int(__builtin_fabsf(picture.ghost - picture.ball) + 0.5f) + " mm";
-    if (picture.data && status.has_target)
-        rows[3].value.centimetres(status.target);
-    if (picture.data && status.known) {
-        rows[4].value + int(status.rpm) + " rpm";
-        rows[5].value + int(status.top_power / 10) + " %";
+// The numbers need 118 units of height; in a higher box they stay at the top.
+void draw_numbers(const Picture& picture) {
+    constexpr float LEFT = 20, NAMES = 196, VALUES = 310;
+    const uint32_t tone = !picture.data ? ORANGE_BALL : status.fault ? ALARM : CHALK;
+    write(title(picture), LEFT, 30, 16, tone);
+    if (picture.has_ball) {
+        Text number;
+        write(number.centimetres(picture.ball) + " cm", LEFT - 1, 74, 36, CHALK);
     }
-    // As many lines as the box is high; the rest goes into a second column.
-    const int lines = larger(1, smaller(6, (h - 34) / 20));
-    for (int i = 0; i < 6; ++i) {
-        const int column = i / lines;
-        if (column * 210 + 200 > w && column)
-            break;
-        const float left = float(x + column * 210), y = float(44 + 20 * (i % lines));
-        write(Text{} + rows[i].name, left, y, 13, GREY);
-        write(rows[i].value.length ? rows[i].value : Text{} + "-", left + 104, y, 13,
-              rows[i].colour, true);
+    float y = 30;
+    auto row = [&](const char* name, const Text& value, uint32_t line) {
+        if (line)
+            js_bar(NAMES - 24, y - 6, 14, 2, line);
+        write(Text{} + name, NAMES, y, 14, CHALK);
+        write(value, VALUES, y, 14, CHALK);
+        y += 22;
+    };
+    if (picture.data && status.has_target) {
+        Text text;
+        row("Target", text.centimetres(status.target) + " cm", ORANGE_BALL);
     }
+    if (picture.has_ghost) {
+        Text text;
+        row("Model", text.centimetres(picture.ghost) + " cm", SKY);
+    }
+    if (!picture.data || !status.known)
+        return;
+    row("Bottom blower", Text{} + int(status.rpm) + " rpm", 0);
+    row("Top blower", Text{} + int(status.top_power / 10) + " %", 0);
 }
 
 uj_tok tokens[16384];
@@ -336,20 +424,33 @@ char inbox[70000];  // the gateway's largest frame is 64 KB
 // --- Called by twin.js ---------------------------------------------------------------------------
 
 EXPORT void twin_start() {
-    auto send = [](int fragment, const char* text) {
+    auto send = [](int program, int fragment, const char* text) {
         int length = 0;
         while (text[length])
             ++length;
-        js_shader(fragment, text, length);
+        js_shader(Program(program), fragment, text, length);
     };
-    send(0, VERTEX);
-    send(1, FRAGMENT);
-    send(1, SHADING);
-    send(1, FRAGMENT_END);
+    for (int program = 0; program < PROGRAMS; ++program) {
+        send(program, 0, VERTEX);
+        send(program, 1, FRAGMENT);
+        send(program, 1, WOOD_TEXT);
+        send(program, 1, SHADING);
+        send(program, 1, COLOURS[program]);
+    }
+    float low = 1e9f, high = -1e9f;
+    for (const Solid& part : PARTS) {
+        low = smaller(low, part.centre.y - part.size.y / 2);
+        high = larger(high, part.centre.y + part.size.y / 2);
+    }
     Shapes shapes(still, sizeof still / sizeof *still);
-    add_marks(shapes, PARTS, PART_COUNT);
     add_rig(shapes, PARTS, PART_COUNT);
     rig_end = shapes.count;
+    bake({60, (low + high) / 2, 0}, (high - low) * 0.56f);
+    shapes.piece = 1e9f;
+    add_marks(shapes, PARTS, PART_COUNT);
+    marks_end = shapes.count;
+    add_paper(shapes, paper_under(PARTS, PART_COUNT));
+    paper_end = shapes.count;
     add_glass(shapes, PARTS, PART_COUNT);
     glass_end = shapes.count;
     js_fill(STILL, still, glass_end);
@@ -407,12 +508,6 @@ EXPORT void twin_draw(int w, int h, double now) {
     const float wanted = picture.has_ball ? picture.ball : 500;
     followed += (wanted - followed) * smaller(1.0f, dt * 4);
 
-    float low = 1e9f, high = -1e9f;
-    for (const Solid& part : PARTS) {
-        low = smaller(low, part.centre.y - part.size.y / 2);
-        high = larger(high, part.centre.y + part.size.y / 2);
-    }
-
     Moving now_shown{};
     now_shown.has_ball = picture.has_ball;
     now_shown.has_ghost = picture.has_ghost;
@@ -425,15 +520,28 @@ EXPORT void twin_draw(int w, int h, double now) {
     now_shown.phase = status.phase;
     now_shown.zone = status.zone;
     now_shown.in_zone = status.in_zone;
+    const float seen = larger(300.0f, smaller(620.0f, h * 1.6f));  // height of the picture (mm)
+    const float pixel = seen / h;
     Shapes shapes(changing, sizeof changing / sizeof *changing);
-    ends = add_moving(shapes, PARTS, PART_COUNT, now_shown);
+    const Ranges ends = add_moving(shapes, PARTS, PART_COUNT, now_shown);
+    int lines_end = shapes.count;
+    if (picture.data)  // before the first message there is no time to go back from
+        lines_end = draw_flight(shapes, t, smaller(900.0f, pixel * w * 0.42f), pixel * 1.3f);
     js_fill(CHANGING, changing, shapes.count);
 
-    const int whole = smaller(h * 4 / 5, w / 3);
-    const int near = larger(0, smaller(h * 5 / 2, w - whole - 320));
-    look({80, (low + high) / 2, 0}, (high - low) * 2.0f, turn, tilt, 0, whole, h);
-    if (near > 60)
-        look({40, followed, 0}, 400, turn, tilt, whole, near, h);
-    const int x = whole + (near > 60 ? near : 0) + 16;
-    draw_numbers(picture, x, w - x, h);
+    // The tube stands right of the middle: the flight and the numbers need the space on its left.
+    const float ball[4] = {0, picture.ball, 0, picture.has_ball ? 20.0f : 0.0f};
+    look({-pixel * w * 0.24f, followed, 0}, seen, w, h, ball);
+    js_draw(OPAQUE, STILL, 0, marks_end, SOLID_FACES);
+    js_draw(OPAQUE, CHANGING, 0, ends.solid, SOLID_FACES);
+    js_draw(PAPER_PROGRAM, STILL, marks_end, paper_end, SOLID_FACES);
+    // From back to front: the earlier flight, the far wall of the tube, the model's ball, the near
+    // wall, the LEDs' light.
+    js_draw(THIN, CHANGING, ends.halo, lines_end, NEAR_FACES);
+    js_draw(OPAQUE, CHANGING, lines_end, shapes.count, NEAR_FACES);
+    js_draw(CLEAR, STILL, paper_end, glass_end, FAR_FACES);
+    js_draw(THIN, CHANGING, ends.solid, ends.ghost, NEAR_FACES);
+    js_draw(CLEAR, STILL, paper_end, glass_end, NEAR_FACES);
+    js_draw(THIN, CHANGING, ends.ghost, ends.halo, NEAR_FACES);
+    draw_numbers(picture);
 }

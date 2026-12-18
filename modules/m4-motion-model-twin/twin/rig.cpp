@@ -102,14 +102,14 @@ std::vector<Part> build_rig(const Sheet& sheet) {
 
     // What moves: both balls and the target ring. They are drawn at the heights of the messages.
     const float ball = d("ball.diameter");
-    add("target", Shape::RING, {}, {outer + 14, 4.4f, outer + 14}, 0xff7a1f);
-    add("ball", Shape::SPHERE, {}, {ball, ball, ball}, 0xf4f5f2);
-    add("ghost", Shape::SPHERE, {}, {ball, ball, ball}, 0x4fb3ff);
+    add("target", Shape::RING, {}, {outer + 14, 4.4f, outer + 14}, 0xff8a1e);
+    add("ball", Shape::SPHERE, {}, {ball, ball, ball}, 0xe9e8e3);
+    add("ghost", Shape::SPHERE, {}, {ball, ball, ball}, 0x7fc4ff);
 
     // The glass comes last, because one sees through it.
     for (int mark = 1; mark <= static_cast<int>(d("marks.count")); ++mark) {
         add("mark", Shape::RING, {0, mark * d("marks.spacing"), 0},
-            {outer + 2, d("marks.band_height"), outer + 2}, 0xd9c05a);
+            {outer + 1, d("marks.band_height"), outer + 1}, 0x9a9b9c);
     }
     add("tube-inner", Shape::CYLINDER, {0, tube / 2, 0}, {inner, tube, inner}, 0xd6efff);
     add("tube-outer", Shape::CYLINDER, {0, tube / 2, 0}, {outer, tube, outer}, 0xd6efff);
@@ -231,6 +231,21 @@ std::optional<double> RigData::height_at(const Timeline<double>& samples, double
     return before->value;
 }
 
+Heights RigData::heights_at(double t) const {
+    Heights heights;
+    heights.ball = height_at(heights_, t, NO_DATA_AFTER_MS);
+    auto [status, next] = statuses_.around(t);
+    if (!status || t - status->start > NO_DATA_AFTER_MS)
+        return heights;
+    heights.target = status->value.target;
+    if (heights.target && next && next->value.target && next->start - status->start < 200)
+        heights.target = *heights.target + (*next->value.target - *heights.target) *
+                                               (t - status->start) / (next->start - status->start);
+    if (status->value.state == "run" || status->value.state == "launch")
+        heights.ghost = height_at(ghosts_, t, GHOST_HIDE_AFTER_MS);
+    return heights;
+}
+
 View RigData::at(double t, bool replay) const {
     View view;
     view.replay = replay;
@@ -238,19 +253,14 @@ View RigData::at(double t, bool replay) const {
         return view;
     if (auto [status, next] = statuses_.around(t); status && t - status->start <= NO_DATA_AFTER_MS)
         view.status = status->value;
-    view.ball = height_at(heights_, t, NO_DATA_AFTER_MS);
-    if (view.status && (view.status->state == "run" || view.status->state == "launch"))
-        view.ghost = height_at(ghosts_, t, GHOST_HIDE_AFTER_MS);
+    const Heights heights = heights_at(t);
+    view.ball = heights.ball;
+    view.ghost = heights.ghost;
     view.no_data = !view.status && !view.ball;
 
-    auto next = std::find_if(commands_.begin(), commands_.end(),
-                             [t](const SentCommand& c) { return c.time > t; }) -
-                commands_.begin();
-    for (auto i = std::max<std::ptrdiff_t>(0, next - 4);
-         i < std::min<std::ptrdiff_t>(commands_.size(), next + 3); ++i) {
-        const SentCommand& c = commands_[i];
+    for (const SentCommand& c : commands_) {
         const bool answered = c.answered_at >= 0 && c.answered_at <= t;
-        auto state = i >= next    ? CommandLine::UPCOMING
+        auto state = c.time > t   ? CommandLine::UPCOMING
                      : !answered  ? CommandLine::SENT
                      : c.accepted ? CommandLine::ACCEPTED
                                   : CommandLine::REFUSED;
@@ -280,35 +290,41 @@ void GatewayClock::arrived(double gateway_ms, double local_ms) {
 
 // --- Texts and colours ---------------------------------------------------------------------------
 
-std::vector<std::pair<std::string, std::string>> View::rows() const {
-    auto cm = [](const std::optional<double>& mm) {
-        return mm ? format("%.1f cm", *mm / 10) : std::string("-");
-    };
-    std::string played = "off";
-    if (game()) {
-        played = status->game_phase.value_or("on");
-        if (status->game_score)
-            played += format(", score %lld", *status->game_score);
-        if (status->game_zone && played.rfind("playing", 0) == 0) {
-            played += format(", zone %lld%s", *status->game_zone + 1,
-                             status->game_in_zone.value_or(false) ? " (in)" : "");
-        }
+std::string View::title() const {
+    if (!status)
+        return "";
+    std::string mode = status->mode;
+    if (!mode.empty())
+        mode[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(mode[0])));
+    const bool moves = status->state == "run" || status->state == "launch";
+    return mode + ", " + (moves ? status->state == "run" ? "running" : "launching" : status->state);
+}
+
+std::string View::task() const {
+    switch (game_phase()) {
+        case 0:
+            return "Waiting for a player";
+        case 1:
+            return "Get ready";
+        case 2:
+            if (!status->game_zone)
+                return "Playing";
+            return format(status->game_in_zone.value_or(false) ? "Stay in zone %lld"
+                                                               : "Move the ball to zone %lld",
+                          *status->game_zone + 1);
+        case 3:
+            return "Paused";
+        case 4:
+            return "Game over";
+        default:
+            return "";
     }
-    return {{"Ball height", cm(ball)},
-            {"Ghost ball", cm(ghost)},
-            {"Model gap", ball && ghost ? format("%.0f mm", std::fabs(*ghost - *ball)) : "-"},
-            {"Target", cm(status ? status->target : std::nullopt)},
-            {"Bottom blower", status ? format("%.0f rpm", status->bottom_rpm) : "-"},
-            {"Top blower", status ? format("%.0f %%", status->top_power / 10) : "-"},
-            {"Game", played}};
 }
 
 std::string View::banner() const {
     if (no_data)
-        return "NO DATA";
-    if (!fault())
-        return "";
-    return "FAULT: " + status->fault;
+        return "No data";
+    return fault() ? "Fault: " + status->fault : "";
 }
 
 int View::game_phase() const {

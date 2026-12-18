@@ -62,7 +62,7 @@ struct SentCommand {
     std::string reason;
 };
 
-// One line of the command list at the moment shown.
+// A command as it stands at the moment shown.
 struct CommandLine {
     enum State { UPCOMING, SENT, ACCEPTED, REFUSED } state;
     double at_s, age_s;  // when it was sent, counted from the first message; how long ago
@@ -74,15 +74,20 @@ struct View {
     bool replay = false, no_data = true;
     std::optional<Status> status;
     std::optional<double> ball, ghost;  // heights (mm)
-    std::vector<CommandLine> commands;  // the last four and the next three
+    std::vector<CommandLine> commands;  // all that are known, oldest first
 
     bool fault() const { return status && status->state == "fault"; }
     bool game() const { return status && status->mode == "game"; }
-    // Texts of the panel and of the red or yellow banner ("" for none).
-    std::vector<std::pair<std::string, std::string>> rows() const;
-    std::string banner() const;
+    std::string title() const;               // what the rig is doing: "Wave, running"
+    std::string task() const;                // what the player has to do; "" without a game
+    std::string banner() const;              // "" when all is well
     int game_phase() const;                  // the contract's number; -1 without a game
     unsigned strip_colour(int strip) const;  // LED strips as the game board lights them
+};
+
+// Heights (mm) at one moment.
+struct Heights {
+    std::optional<double> ball, ghost, target;
 };
 
 class RigData {
@@ -97,6 +102,7 @@ public:
     // One frame of the gateway's WebSocket: "data" holds several messages, "event" one.
     bool add_frame(const std::string& frame);
     View at(double t, bool replay) const;
+    Heights heights_at(double t) const;
     void forget_before(double t);
 
     double first = 0;

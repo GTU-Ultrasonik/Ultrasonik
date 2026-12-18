@@ -1132,7 +1132,7 @@ void test_twin_data() {
         auto height = [](double mm) {
             return write_height(1, 0, mm, 0, 0, 60);
         };
-        UT_CHECK(data.at(0, true).banner() == "NO DATA");
+        UT_CHECK(data.at(0, true).banner() == "No data");
         add(1000, height(400));
         add(1040, height(440));
         add(1300, height(500));
@@ -1140,7 +1140,7 @@ void test_twin_data() {
         UT_CHECK(std::fabs(*data.at(1010, true).ball - 405) <
                  1e-9);                               // on the line between two samples
         UT_CHECK(data.at(1200, true).ball == 440.0);  // a long gap: the last one is held
-        UT_CHECK(data.at(4200, true).ball == 500.0 && data.at(4301, true).banner() == "NO DATA" &&
+        UT_CHECK(data.at(4200, true).ball == 500.0 && data.at(4301, true).banner() == "No data" &&
                  !data.at(999, true).ball);
 
         Status status;
@@ -1151,13 +1151,13 @@ void test_twin_data() {
         add(2000, write_status(status));
         add(2000, write_model_height(1, 0, 470, false));
         View view = data.at(2010, false);
-        UT_CHECK(view.ghost == 470.0 && view.banner().empty() &&
-                 view.rows()[3].second == "50.0 cm" && view.rows()[4].second == "2840 rpm");
+        UT_CHECK(view.ghost == 470.0 && view.banner().empty() && view.title() == "Hold, running" &&
+                 view.task().empty());
         UT_CHECK(!data.at(2600, false).ghost);  // an old prediction is not shown
         status.state = "fault";
         status.fault = "no_height";
         add(2100, write_status(status));
-        UT_CHECK(data.at(2110, false).banner() == "FAULT: no_height" &&
+        UT_CHECK(data.at(2110, false).banner() == "Fault: no_height" &&
                  !data.at(2110, false).ghost);
 
         status.state = "run";
@@ -1172,7 +1172,7 @@ void test_twin_data() {
         status.game_in_zone = false;
         add(2200, write_status(status));
         view = data.at(2210, false);
-        UT_CHECK(view.rows()[6].second == "playing, score 2, zone 4");
+        UT_CHECK(view.task() == "Move the ball to zone 4");
         UT_CHECK(view.strip_colour(3) == 0x00d04a && view.strip_colour(4) == 0x00d04a &&
                  view.strip_colour(2) != 0x00d04a);
 
@@ -1181,12 +1181,12 @@ void test_twin_data() {
         add(3405, write_ack(1, 0, read_command(Json(write_command(1, 0, 4, "frequency", 0.4))),
                             {false, 0.1, "too fast"}));
         view = data.at(3410, true);
-        UT_CHECK(view.commands.size() == 7 && view.commands[3].text == "frequency = 0.4" &&
-                 view.commands[3].reason == "too fast");
-        UT_CHECK(view.commands[3].state == CommandLine::REFUSED &&
-                 view.commands[2].state == CommandLine::SENT &&
-                 view.commands[4].state == CommandLine::UPCOMING);
-        UT_CHECK(data.at(3402, true).commands[3].state ==
+        UT_CHECK(view.commands.size() == 9 && view.commands[4].text == "frequency = 0.4" &&
+                 view.commands[4].reason == "too fast");
+        UT_CHECK(view.commands[4].state == CommandLine::REFUSED &&
+                 view.commands[3].state == CommandLine::SENT &&
+                 view.commands[5].state == CommandLine::UPCOMING);
+        UT_CHECK(data.at(3402, true).commands[4].state ==
                  CommandLine::SENT);  // the answer had not arrived yet
 
         // What a browser gets from the gateway: several messages in one frame, and answers without
@@ -1219,7 +1219,7 @@ void test_twin_data() {
             sample.add_log_line(line);
         }
         UT_CHECK(sample.used > 2000 && sample.unusable == 0 &&
-                 sample.at(23000, true).banner() == "FAULT: m1_fault");
+                 sample.at(23000, true).banner() == "Fault: m1_fault");
     }
 }
 

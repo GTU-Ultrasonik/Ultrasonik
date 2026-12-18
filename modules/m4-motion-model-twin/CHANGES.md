@@ -28,7 +28,12 @@ predicts stays the same; the messages and files now follow the shared contract 1
   demo scenarios stay inside its ranges (a rise-to-fall ratio above 1 is refused now).
 - **The twin is a window of its own, and a web version of it** (`m4_twin_web`: `twin.js`, `twin.wasm`)
   fits the box in M5's dashboard. Both draw the rig with reflections, glass, shadows and wood from the
-  same code. The ball is white now, as the real one; the target ring is orange. Section 7 of the documentation (Three.js) has to be changed.
+  same code. The ball is white now, as the real one; the target ring is orange.
+  Section 7 of the documentation (Three.js) has to be changed.
+- **New look for both twins:** a photographer's studio with soft shadows, and the flight of the last
+  seconds hanging behind the ball like a picture taken with a flashing lamp. Few texts, no boxes; the
+  whole flight with its commands is the line at the lower border. One font (Helvetica, as TeX Gyre Heros, kept in
+  `twin/fonts`).
 - **Left out:** the plots of the test report, the JSON copy of the report, and the script that made the
   example session (the file is kept: `demo/sessions/sample_with_fault.jsonl`).
 

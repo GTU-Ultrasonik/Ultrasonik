@@ -76,7 +76,7 @@ if(M4_CAN_DRAW)
       target_compile_options(glfw PRIVATE -w)
     endif()
   endif()
-  add_executable(m4_twin twin/twin.cpp)
+  add_executable(m4_twin twin/twin.cpp twin/scene.cpp twin/panel.cpp)
   target_link_libraries(m4_twin PRIVATE m4_rig raylib)
 endif()
 
@@ -103,8 +103,9 @@ if(M4_CLANG AND M4_WASM_LD)
             -o ${CMAKE_CURRENT_BINARY_DIR}/twin_wasm.o
     COMMAND ${M4_CLANG} --target=wasm32 -nostdlib -Wl,--no-entry -Wl,--export-dynamic -Wl,--strip-all -o ${M4_WEB}/twin.wasm
             ${CMAKE_CURRENT_BINARY_DIR}/twin_wasm.o ${CMAKE_CURRENT_BINARY_DIR}/uc_json.wasm.o
-    COMMAND ${CMAKE_COMMAND} -E copy ${M4_DIR}/twin/web/twin.js ${M4_WEB}
-    DEPENDS m4_write_parts twin/web/twin_wasm.cpp twin/web/twin.js twin/led_colour.hpp twin/shapes.hpp twin/shading.hpp config/dimension_sheet.json
+    COMMAND ${CMAKE_COMMAND} -E copy ${M4_DIR}/twin/web/twin.js ${M4_DIR}/twin/fonts/texgyreheros-regular.otf
+            ${M4_DIR}/twin/fonts/texgyreheros-bold.otf ${M4_DIR}/twin/fonts/GUST-FONT-LICENSE.txt ${M4_WEB}
+    DEPENDS m4_write_parts twin/web/twin_wasm.cpp twin/web/twin.js twin/colours.hpp twin/shapes.hpp twin/shading.hpp twin/bake.hpp config/dimension_sheet.json
             ${M4_CONTRACT}/uc_json.c ${M4_CONTRACT}/uc_json.h
     COMMENT "Building the browser twin (C++ -> WebAssembly)")
   add_custom_target(m4_twin_web ALL DEPENDS ${M4_WEB}/twin.wasm)

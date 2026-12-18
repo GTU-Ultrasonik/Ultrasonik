@@ -4,7 +4,7 @@
 #pragma once
 #include <stdint.h>
 
-#include "led_colour.hpp"
+#include "colours.hpp"
 
 namespace m4 {
 
@@ -28,6 +28,7 @@ inline float cosine(float x) {
 struct Vec {
     float x, y, z;
 };
+constexpr Vec UP{0, 1, 0}, FRONT{0, 0, 1};
 inline Vec operator+(Vec a, Vec b) {
     return {a.x + b.x, a.y + b.y, a.z + b.z};
 }
@@ -50,7 +51,7 @@ inline Vec unit(Vec a) {
 // --- Triangles -----------------------------------------------------------------------------------
 
 // What a surface is; shading.hpp draws each kind differently.
-enum Kind : uint8_t { SOLID, WOOD, GLASS, HALO, GHOST };
+enum Kind : uint8_t { SOLID, WOOD, GLASS, HALO, GHOST, LINE, FLASH, PAPER };
 
 struct Paint {
     unsigned rgb;
@@ -59,18 +60,27 @@ struct Paint {
 };
 
 struct Vertex {
-    Vec place, normal;  // HALO: the normal holds the position inside the halo, -1 to 1
-    uint8_t rgba[4];
-    uint8_t surface[4];  // metal, rough, glow (0 to 255), kind
+    Vec place;
+    int16_t normal[4];   // -32767 to 32767; HALO: the position inside the halo
+    uint8_t rgba[4];     // PAPER: the place on it, 0 to 255 along both ways
+    uint8_t surface[4];  // metal, rough, glow, kind; LINE and FLASH: glow is how much they cover
+    uint8_t light[4];    // how much of the main lamp and of the room's light gets here (bake.hpp)
 };
+static_assert(sizeof(Vertex) == 32, "twin.js and twin.cpp count on this");
 
-constexpr unsigned LACQUER = 0x565d68, STEEL = 0xc9ced6;
-constexpr Paint SATIN{LACQUER, 0.88f, 0.36f}, CHROME{STEEL, 1, 0.16f};
+inline Vec normal_of(const Vertex& v) {
+    return Vec{float(v.normal[0]), float(v.normal[1]), float(v.normal[2])} * (1 / 32767.0f);
+}
+
+constexpr unsigned LACQUER = 0x7b7d80, STEEL = 0xc4c6c8;
+constexpr Paint SATIN{LACQUER, 0.9f, 0.34f}, CHROME{STEEL, 1, 0.2f};
 
 class Shapes {
 public:
     Shapes(Vertex* space, int size) : vertices_(space), size_(size) {}
     int count = 0;
+    // Large faces are cut into pieces of this size (mm), because the light is kept per corner.
+    float piece = 1e9f;
 
     void triangle(Vec a, Vec b, Vec c, Vec na, Vec nb, Vec nc, const Paint& paint) {
         if (count + 3 > size_)
@@ -82,8 +92,27 @@ public:
         put(turned ? b : c, turned ? nb : nc, paint);
     }
     void quad(Vec a, Vec b, Vec c, Vec d, Vec na, Vec nb, Vec nc, Vec nd, const Paint& paint) {
-        triangle(a, b, c, na, nb, nc, paint);
-        triangle(a, c, d, na, nc, nd, paint);
+        auto pieces = [&](Vec from, Vec to) {
+            const Vec way = to - from;
+            return 1 + int(__builtin_sqrtf(dot(way, way)) / piece);
+        };
+        auto between = [](Vec from, Vec to, float share) {
+            return from + (to - from) * share;
+        };
+        const int across = pieces(a, b), along = pieces(b, c);
+        for (int i = 0; i < across; ++i) {
+            for (int j = 0; j < along; ++j) {
+                Vec place[4], normal[4];
+                for (int k = 0; k < 4; ++k) {
+                    const float u = float(i + (k == 1 || k == 2)) / across;
+                    const float v = float(j + (k >= 2)) / along;
+                    place[k] = between(between(a, b, u), between(d, c, u), v);
+                    normal[k] = between(between(na, nb, u), between(nd, nc, u), v);
+                }
+                triangle(place[0], place[1], place[2], normal[0], normal[1], normal[2], paint);
+                triangle(place[0], place[2], place[3], normal[0], normal[2], normal[3], paint);
+            }
+        }
     }
 
     // A box with rounded edges, turned by `angle` around the z axis.
@@ -164,14 +193,14 @@ public:
         lathe(place, axis, profile, CHROME, 10);
     }
 
-    void sphere(Vec centre, float radius, const Paint& paint) {
-        constexpr int RINGS = 20, PIECES = 40;
-        auto at = [](int ring, int i) {
-            const float a = TURN / 2 * ring / RINGS, b = TURN * i / PIECES;
+    void sphere(Vec centre, float radius, const Paint& paint, int rings = 24) {
+        const int pieces = 2 * rings;
+        auto at = [&](int ring, int i) {
+            const float a = TURN / 2 * ring / rings, b = TURN * i / pieces;
             return Vec{sine(a) * cosine(b), -cosine(a), sine(a) * sine(b)};
         };
-        for (int ring = 0; ring < RINGS; ++ring) {
-            for (int i = 0; i < PIECES; ++i) {
+        for (int ring = 0; ring < rings; ++ring) {
+            for (int i = 0; i < pieces; ++i) {
                 const Vec n[4] = {at(ring, i), at(ring, i + 1), at(ring + 1, i + 1),
                                   at(ring + 1, i)};
                 quad(centre + n[0] * radius, centre + n[1] * radius, centre + n[2] * radius,
@@ -183,11 +212,34 @@ public:
     // Light around a lamp: a flat patch facing the z axis that fades towards its border.
     void halo(Vec centre, float radius_x, float radius_y, unsigned rgb) {
         const Paint paint{rgb, 0, 0, 1, HALO};
-        auto corner = [&](float x, float y) {
-            return Vertex{centre + Vec{x * radius_x, y * radius_y, 0}, {x, y, 1}, {}, {}};
+        auto place = [&](float x, float y) {
+            return centre + Vec{x * radius_x, y * radius_y, 0};
         };
-        const Vertex a = corner(-1, -1), b = corner(1, -1), c = corner(1, 1), d = corner(-1, 1);
-        quad(a.place, b.place, c.place, d.place, a.normal, b.normal, c.normal, d.normal, paint);
+        quad(place(-1, -1), place(1, -1), place(1, 1), place(-1, 1), {-1, -1, 1}, {1, -1, 1},
+             {1, 1, 1}, {-1, 1, 1}, paint);
+    }
+
+    void corner(Vec place, Vec normal, const Paint& paint) {
+        if (count < size_)
+            put(place, normal, paint);
+    }
+
+    // A flat line facing the z axis; it covers what is behind it by `from` and `to` at its ends.
+    void line(Vec a, Vec b, float width, unsigned rgb, float from, float to) {
+        const Vec way = b - a;
+        const float length = __builtin_sqrtf(dot(way, way));
+        if (length < 0.01f)
+            return;
+        const Vec side = Vec{-way.y, way.x, 0} * (width / 2 / length);
+        const Paint first{rgb, 0, 0, from, LINE}, last{rgb, 0, 0, to, LINE};
+        if (count + 6 > size_)
+            return;
+        put(a - side, FRONT, first);
+        put(b - side, FRONT, last);
+        put(b + side, FRONT, last);
+        put(a - side, FRONT, first);
+        put(b + side, FRONT, last);
+        put(a + side, FRONT, first);
     }
 
 private:
@@ -195,11 +247,20 @@ private:
         auto byte = [](float share) {
             return static_cast<uint8_t>(share * 255 + 0.5f);
         };
+        auto wide = [](float share) {
+            return static_cast<int16_t>(share * 32767);
+        };
+        // Neighbouring pieces work out a common corner in different ways; without this rounding
+        // light would shine through the cracks between them.
+        auto steps = [](float mm) {
+            return __builtin_floorf(mm * 128 + 0.5f) / 128;
+        };
         vertices_[count++] = {
-            place,
-            normal,
+            {steps(place.x), steps(place.y), steps(place.z)},
+            {wide(normal.x), wide(normal.y), wide(normal.z), 0},
             {uint8_t(paint.rgb >> 16), uint8_t(paint.rgb >> 8), uint8_t(paint.rgb), 255},
-            {byte(paint.metal), byte(paint.rough), byte(paint.glow), paint.kind}};
+            {byte(paint.metal), byte(paint.rough), byte(paint.glow), paint.kind},
+            {255, 255, 0, 0}};
     }
 
     Vertex* vertices_;
@@ -226,8 +287,6 @@ inline bool is(const Solid& part, const char* name) {
     }
     return *a == *name;
 }
-
-constexpr Vec UP{0, 1, 0}, FRONT{0, 0, 1};
 
 // A black ring that holds one end of the tube: two flanges, cooling slots and bolts.
 inline void add_collar(Shapes& shapes, const Solid& part) {
@@ -283,7 +342,7 @@ inline void add_marks(Shapes& shapes, const Solid* parts, int count) {
             continue;
         const float r = part.size.x / 2, h = part.size.y / 2;
         const Shapes::Point band[] = {{r, -h}, {r, h}};
-        shapes.lathe(part.centre, UP, band, {part.colour, 0, 0.5f, 0.35f});
+        shapes.lathe(part.centre, UP, band, {part.colour, 0, 0.5f, 0.5f});
     }
 }
 
@@ -293,6 +352,7 @@ inline void add_rig(Shapes& shapes, const Solid* parts, int count) {
     for (int i = 0; i < count; ++i) {
         const Solid& part = parts[i];
         const Vec half = part.size * 0.5f;
+        shapes.piece = is(part, "rod") ? 90.0f : is(part, "board") ? 20.0f : 30.0f;
         if (is(part, "collar")) {
             add_collar(shapes, part);
         } else if (is(part, "bottom-blower") || is(part, "top-blower")) {
@@ -305,7 +365,7 @@ inline void add_rig(Shapes& shapes, const Solid* parts, int count) {
                         part.centre + Vec{x * (half.x - 9), (y - 0.5f) * part.size.y, half.z},
                         FRONT, 3.2f);
         } else if (is(part, "base")) {
-            shapes.box(part.centre, part.size, {LACQUER, 0.88f, 0.3f}, 4);
+            shapes.box(part.centre, part.size, {LACQUER, 0.9f, 0.36f}, 4);
             for (float x : SIDES) {
                 for (float z : SIDES) {
                     const Vec place = part.centre + Vec{x * (half.x - 16), 0, z * (half.z - 16)};
@@ -321,9 +381,68 @@ inline void add_rig(Shapes& shapes, const Solid* parts, int count) {
         } else if (part.shape == Shape::BOX) {
             shapes.box(part.centre, part.size, SATIN, 2.5f);
         } else {
+            const bool is_rod = is(part, "rod");
             shapes.cylinder(part.centre - UP * half.y, UP, half.x, part.size.y,
-                            is(part, "rod") ? Paint{LACQUER, 0.88f, 0.24f} : SATIN);
+                            is_rod ? Paint{LACQUER, 0.9f, 0.26f} : SATIN, 1, is_rod ? 24 : 48);
         }
+    }
+}
+
+// The paper behind the rig: it lies on the floor, bends upwards and hangs. `u` goes to the right,
+// `v` from the front edge to the top.
+struct Paper {
+    static constexpr float LEFT = -2600, WIDTH = 5200, FRONT_EDGE = 1500, WALL = -430, BEND = 330,
+                           TOP = 2300;
+    float floor;
+
+    Vec at(float u, float v, Vec& normal) const {
+        const float flat = FRONT_EDGE - WALL - BEND, arc = BEND * TURN / 4,
+                    wall = TOP - BEND - floor;
+        const float x = LEFT + WIDTH * u;
+        float way = v * (flat + arc + wall);
+        normal = UP;
+        if (way < flat)
+            return {x, floor, FRONT_EDGE - way};
+        way -= flat;
+        if (way < arc) {
+            const float a = way / BEND;
+            normal = {0, cosine(a), sine(a)};
+            return Vec{x, floor + BEND, WALL + BEND} - normal * BEND;
+        }
+        normal = FRONT;
+        return {x, floor + BEND + way - arc, WALL};
+    }
+};
+inline Paper paper_under(const Solid* parts, int count) {
+    Paper paper{0};
+    for (int i = 0; i < count; ++i)
+        if (is(parts[i], "base"))
+            paper.floor = parts[i].centre.y - parts[i].size.y / 2 - 12;  // under its feet
+    return paper;
+}
+inline void add_paper(Shapes& shapes, const Paper& paper) {
+    constexpr int PIECES = 64;
+    for (int i = 0; i < PIECES; ++i) {
+        const float v = float(i) / PIECES, w = float(i + 1) / PIECES;
+        Vec n, m;
+        const Vec a = paper.at(0, v, n), b = paper.at(1, v, n), c = paper.at(1, w, m),
+                  d = paper.at(0, w, m);
+        // `u` in 0 to 255; beside the part that bake.hpp lights, the paper goes on as at its border
+        auto strip = [&](Vec more_left, Vec more_right, unsigned left, unsigned right) {
+            auto paint = [](unsigned u, float way) {
+                return Paint{u << 16 | unsigned(way * 255 + 0.5f) << 8, 0, 0, 0, PAPER};
+            };
+            shapes.corner(a + more_left, n, paint(left, v));
+            shapes.corner(b + more_right, n, paint(right, v));
+            shapes.corner(c + more_right, m, paint(right, w));
+            shapes.corner(a + more_left, n, paint(left, v));
+            shapes.corner(c + more_right, m, paint(right, w));
+            shapes.corner(d + more_left, m, paint(left, w));
+        };
+        const Vec whole{Paper::WIDTH, 0, 0}, far{9000, 0, 0};
+        strip({0, 0, 0}, {0, 0, 0}, 0, 255);
+        strip(far * -1, whole * -1, 0, 0);
+        strip(whole, far, 255, 255);
     }
 }
 
@@ -361,7 +480,7 @@ inline void add_impeller(Shapes& shapes, const Solid& blower, float angle) {
         const float a = angle + TURN * i / BLADES;
         const Vec out{cosine(a), sine(a), 0};
         shapes.box(centre + out * (r * 0.66f) + FRONT * 4, {r * 0.56f, 2.2f, 8},
-                   {0x8d96a3, 0.8f, 0.3f}, 0, a + 0.45f);
+                   {0x55575a, 0.6f, 0.35f}, 0, a + 0.45f);
     }
     shapes.cylinder(centre, FRONT, r * 0.36f, 10, CHROME, 2, 32);
 }
@@ -377,11 +496,11 @@ inline Ranges add_moving(Shapes& shapes, const Solid* parts, int count, const Mo
         if (is(part, "top-blower"))
             add_impeller(shapes, part, now.top_angle);
         if (is(part, "ball") && now.has_ball)
-            shapes.sphere({0, now.ball, 0}, r, {part.colour, 0, 0.32f});
+            shapes.sphere({0, now.ball, 0}, r, {part.colour, 0, 0.36f});
         if (is(part, "target") && now.has_target) {
             const float h = part.size.y / 2;
             const Shapes::Point ring[] = {{r - 2, -h}, {r, -h}, {r, h}, {r - 2, h}, {r - 2, -h}};
-            shapes.lathe({0, now.target, 0}, UP, ring, {part.colour, 0, 0.4f, 1});
+            shapes.lathe({0, now.target, 0}, UP, ring, {part.colour, 0, 0.4f, 0.45f});
         }
         if (is(part, "led")) {
             const unsigned light = led_colour(now.phase, now.zone, now.in_zone, led++ / 8);

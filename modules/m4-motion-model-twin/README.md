@@ -58,19 +58,28 @@ m4_twin --live ws://HOST:PORT/PATH        live data from a gateway
 ```
 
 A file is opened again when it changes, so `m4 scenario FILE --watch` in one terminal and `m4_twin`
-next to it show every saved scenario at once. Drag to turn the view, use the wheel to zoom, Space to
-pause, the arrow keys to jump 2 s, V for the whole rig. The twin only watches: it has no code that sends
-a command.
+next to it show every saved scenario at once.
+
+The rig stands in a photographer's studio. Behind the ball hangs its flight of the last seconds, as a
+camera with a flashing lamp would take it: a picture of the ball every 250 ms, the target's way in orange
+and the model's in blue, all at their real heights. The streaks in the tube rise at the air speed that
+the model gives for the blowers' speed.
+
+The line below is the whole flight, with a tick for every command (red: refused). Click or drag there to
+go to a moment, and point at a tick to read what became of the command. Drag the picture to turn it, use
+the wheel to zoom, Space to pause, the arrow keys to jump 2 s, V for the whole rig. The twin only
+watches: it has no code that sends a command.
 
 ### Twin for a web page
 
 The same twin, also in C++, compiled to WebAssembly for a box of a page such as the dashboard's. The
-build needs clang (as M5's dashboard does) and writes two files:
+build needs clang (as M5's dashboard does) and writes one folder:
 
 ```
 cmake --build --preset default --target m4_twin_web
 build/web/twin/twin.js      a small script: messages in, picture out
 build/web/twin/twin.wasm    the twin
+build/web/twin/*.otf        its font (Helvetica)
 ```
 
 M4 does not put them anywhere. To show them in M5's dashboard, copy the folder `twin` into the folder the
@@ -100,7 +109,10 @@ style; its first line is the command that applies it.
 | `contract/` | the contract's C library (JSON, checks of messages and files), copied from M5 |
 | `twin/rig` | what the twin shows: parts of the rig, messages over time, texts |
 | `twin/shapes.hpp`, `twin/shading.hpp` | the rig as triangles, and how glass, steel and wood are lit; both twins use them |
-| `twin/twin` | the twin's window |
+| `twin/panel`, `twin/colours.hpp` | the texts, the line of time and the buttons of the window |
+| `twin/scene`, `twin/bake.hpp` | the 3D picture of the window; the soft light, worked out once at the start |
+| `twin/twin` | the twin's window: files, live data, camera |
+| `twin/fonts` | Helvetica as TeX Gyre Heros, unchanged; GUST Font License |
 | `twin/web` | the twin for a web page: `twin_wasm.cpp`, its script `twin.js`, and `write_parts.cpp`, which hands it the rig's parts during the build |
 
 `config/m4.toml` holds every address, port, rate and limit; `config/dimension_sheet.json` every size the
