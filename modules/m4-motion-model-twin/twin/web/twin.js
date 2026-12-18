@@ -14,10 +14,39 @@ export async function mount(element, { subscribe }) {
     return canvas;
   };
   const scene = layer(), words = layer();
-  scene.style.background = "#1c1c1c";
-  const gl = scene.getContext("webgl", { antialias: false });
+  element.style.background = "#1c1c1c";
+  const note = document.createElement("span");  // says why the box is empty, when it is
+  note.style.cssText = "position:absolute; left:20px; top:20px; font:14px sans-serif; color:#9c9b98";
+  element.append(note);
+  // The page does not look at errors of mount(), so what can fail while the browser or the gateway
+  // is busy is tried here until it works.
+  const untilItWorks = async (attempt) => {
+    for (;;) {
+      try {
+        const result = await attempt();
+        note.textContent = "";
+        return result;
+      } catch (error) {
+        note.textContent = `The 3D twin did not start (${error.message}). Trying again...`;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+    }
+  };
+  const gl = await untilItWorks(() => {
+    const context = scene.getContext("webgl", { antialias: false });
+    if (!context) throw new Error("the browser gives no WebGL");
+    return context;
+  });
   const ink = words.getContext("2d");
-  if (!gl) throw new Error("this browser has no WebGL");
+  let twin;
+  scene.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault();  // asks for a new one
+    scene.style.visibility = "hidden";
+  });
+  scene.addEventListener("webglcontextrestored", () => {
+    scene.style.visibility = "visible";
+    if (twin) fillCard();
+  });
 
   // One corner of a triangle, as in shapes.hpp.
   const VERTEX_BYTES = 32;
@@ -54,7 +83,7 @@ export async function mount(element, { subscribe }) {
         ball: numbers(ball, 4).slice() };
     },
     draw(number, buffer, first, end, faces) {  // faces: 0 solid; seen through: 1 the far ones, 2 the near ones
-      if (first === end) return;
+      if (first === end || gl.isContextLost()) return;
       const { program } = programs[number];
       gl.useProgram(program);
       gl.uniformMatrix4fv(gl.getUniformLocation(program, "to_screen"), false, view.toScreen);
@@ -88,26 +117,38 @@ export async function mount(element, { subscribe }) {
     document.fonts.add(font);
     font.load().catch(() => {});  // without it the page's own sans-serif is used
   }
-  const bytes = await (await fetch(new URL("twin.wasm", import.meta.url))).arrayBuffer();
-  const twin = (await WebAssembly.instantiate(bytes, { env })).instance.exports;
+  twin = await untilItWorks(async () => {
+    const answer = await fetch(new URL("twin.wasm", import.meta.url),
+      { signal: AbortSignal.timeout(10000) });
+    if (!answer.ok) throw new Error(`twin.wasm: ${answer.status}`);
+    return (await WebAssembly.instantiate(await answer.arrayBuffer(), { env })).instance.exports;
+  });
   memory = twin.memory;
-  twin.twin_start();
-  for (const entry of programs) {
-    const program = entry.program = gl.createProgram();
-    entry.sources.forEach((source, fragment) => {
-      const shader = gl.createShader(fragment ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER);
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      gl.attachShader(program, shader);
-    });
-    FIELDS.forEach(([name], place) => gl.bindAttribLocation(program, place, name));
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error("the 3D shaders do not work here");
-  }
-  gl.enable(gl.DEPTH_TEST);
-  gl.enable(gl.CULL_FACE);
-  gl.enable(gl.BLEND);
-  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);  // the colours are multiplied by their cover already
+
+  // Gives the graphics card everything that stays. When the card's driver restarts, the browser
+  // takes the 3D context away and gives it back empty; then this runs again.
+  const fillCard = () => {
+    programs.length = buffers.length = 0;
+    twin.twin_start();
+    for (const entry of programs) {
+      const program = entry.program = gl.createProgram();
+      entry.sources.forEach((source, fragment) => {
+        const shader = gl.createShader(fragment ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        gl.attachShader(program, shader);
+      });
+      FIELDS.forEach(([name], place) => gl.bindAttribLocation(program, place, name));
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost())
+        note.textContent = `The 3D twin cannot be drawn here: ${gl.getProgramInfoLog(program)}`;
+    }
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);  // the colours are multiplied by their cover already
+  };
+  fillCard();
 
   subscribe((frame) => {
     if (frame.ws !== "data" && frame.ws !== "event") return;
