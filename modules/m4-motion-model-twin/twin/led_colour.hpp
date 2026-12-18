@@ -3,6 +3,8 @@
 
 namespace m4 {
 
+constexpr unsigned DIM_LED = 0x3a414b;  // a strip that marks nothing at the moment
+
 // phase: the contract's game_phase (0 waiting, 1 countdown, 2 playing, 3 paused, 4 over);
 // -1 without a game
 inline unsigned led_colour(int phase, long long zone, bool in_zone, int strip) {
@@ -14,7 +16,7 @@ inline unsigned led_colour(int phase, long long zone, bool in_zone, int strip) {
         return 0xff2a2a;
     if (phase == 2 && (strip == zone || strip == zone + 1))
         return in_zone ? 0x2f6bff : 0x00d04a;
-    return 0x3a414b;
+    return DIM_LED;
 }
 
 }  // namespace m4

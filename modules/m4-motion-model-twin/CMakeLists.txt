@@ -104,7 +104,7 @@ if(M4_CLANG AND M4_WASM_LD)
     COMMAND ${M4_CLANG} --target=wasm32 -nostdlib -Wl,--no-entry -Wl,--export-dynamic -Wl,--strip-all -o ${M4_WEB}/twin.wasm
             ${CMAKE_CURRENT_BINARY_DIR}/twin_wasm.o ${CMAKE_CURRENT_BINARY_DIR}/uc_json.wasm.o
     COMMAND ${CMAKE_COMMAND} -E copy ${M4_DIR}/twin/web/twin.js ${M4_WEB}
-    DEPENDS m4_write_parts twin/web/twin_wasm.cpp twin/web/twin.js twin/led_colour.hpp config/dimension_sheet.json
+    DEPENDS m4_write_parts twin/web/twin_wasm.cpp twin/web/twin.js twin/led_colour.hpp twin/shapes.hpp twin/shading.hpp config/dimension_sheet.json
             ${M4_CONTRACT}/uc_json.c ${M4_CONTRACT}/uc_json.h
     COMMENT "Building the browser twin (C++ -> WebAssembly)")
   add_custom_target(m4_twin_web ALL DEPENDS ${M4_WEB}/twin.wasm)

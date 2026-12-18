@@ -27,7 +27,8 @@ predicts stays the same; the messages and files now follow the shared contract 1
   only from this computer. The start values are the contract's (150 mm, 0.2 Hz, ratio 0.5), and the
   demo scenarios stay inside its ranges (a rise-to-fall ratio above 1 is refused now).
 - **The twin is a window of its own, and a web version of it** (`m4_twin_web`: `twin.js`, `twin.wasm`)
-  fits the box in M5's dashboard. Section 7 of the documentation (Three.js) has to be changed.
+  fits the box in M5's dashboard. Both draw the rig with reflections, glass, shadows and wood from the
+  same code. The ball is white now, as the real one; the target ring is orange. Section 7 of the documentation (Three.js) has to be changed.
 - **Left out:** the plots of the test report, the JSON copy of the report, and the script that made the
   example session (the file is kept: `demo/sessions/sample_with_fault.jsonl`).
 

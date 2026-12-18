@@ -4,6 +4,7 @@
 #include <map>
 
 #include "messages.hpp"
+#include "shapes.hpp"
 
 namespace m4 {
 
@@ -11,18 +12,7 @@ namespace m4 {
 // Millimetres at real scale. y points up; y = 0 is the top of the bottom grille, as in every
 // message.
 
-enum class Shape { BOX, CYLINDER, WHEEL, SPHERE, RING };  // a wheel is a cylinder lying on its side
-
-struct Point {
-    double x = 0, y = 0, z = 0;
-};
-
-struct Part {
-    std::string name;
-    Shape shape;
-    Point centre, size;   // full width, height and depth
-    unsigned colour = 0;  // 0xRRGGBB
-};
+using Part = Solid;
 
 using Sheet = std::map<std::string, double>;  // sizes by name, e.g. "tube.length"
 
@@ -91,6 +81,7 @@ struct View {
     // Texts of the panel and of the red or yellow banner ("" for none).
     std::vector<std::pair<std::string, std::string>> rows() const;
     std::string banner() const;
+    int game_phase() const;                  // the contract's number; -1 without a game
     unsigned strip_colour(int strip) const;  // LED strips as the game board lights them
 };
 

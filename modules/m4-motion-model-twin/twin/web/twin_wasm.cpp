@@ -8,20 +8,22 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "led_colour.hpp"
+#include "shading.hpp"
+#include "shapes.hpp"
 #include "uc_json.h"
 
 #define EXPORT extern "C" __attribute__((visibility("default")))
 #define IMPORT(name) extern "C" __attribute__((import_module("env"), import_name(name)))
 
-// In clip coordinates; colour bytes R, G, B, A.
-struct Vertex {
-    float x, y, z, w;
-    uint32_t colour;
-};
+using namespace m4;
 
-IMPORT("triangles")
-void js_triangles(const Vertex* first, int count, int solid, int x, int y, int w, int h);
+// What twin.js does for this program.
+enum Buffer { STILL, CHANGING };                    // triangles that stay, and those of one picture
+enum Faces { SOLID_FACES, FAR_FACES, NEAR_FACES };  // the last two are seen through
+IMPORT("shader") void js_shader(int fragment, const char* text, int length);  // adds text
+IMPORT("fill") void js_fill(Buffer buffer, const Vertex* vertices, int count);
+IMPORT("look") void js_look(int x, int y, int w, int h, const float* to_screen, const Vec* eye);
+IMPORT("draw") void js_draw(Buffer buffer, int first, int end, Faces faces);
 IMPORT("text")
 void js_text(const char* text, int length, float x, float y, int size, uint32_t rgb, int bold);
 
@@ -39,38 +41,6 @@ extern "C" __attribute__((no_builtin)) void* memset(void* to, int value, size_t 
 
 namespace {
 
-// --- Small mathematics ---------------------------------------------------------------------------
-
-constexpr float PI = 3.14159265f;
-
-float sine(float x) {
-    x -= 2 * PI * __builtin_floorf(x / (2 * PI) + 0.5f);  // -pi to pi
-    if (x > PI / 2)
-        x = PI - x;
-    if (x < -PI / 2)
-        x = -PI - x;
-    const float s = x * x;
-    return x * (1 + s * (-1 / 6.0f + s * (1 / 120.0f + s * (-1 / 5040.0f + s / 362880))));
-}
-float cosine(float x) {
-    return sine(x + PI / 2);
-}
-// Points on a circle of radius 1, worked out once: every round part is made of them.
-constexpr int AROUND = 40;  // pieces of a full circle
-struct Circle {
-    float x[AROUND + 1], y[AROUND + 1];
-    Circle() {
-        for (int i = 0; i <= AROUND; ++i) {
-            x[i] = cosine(2 * PI * i / AROUND);
-            y[i] = sine(2 * PI * i / AROUND);
-        }
-    }
-};
-const Circle& circle() {
-    static const Circle once;
-    return once;
-}
-
 template <class T>
 T smaller(T a, T b) {
     return a < b ? a : b;
@@ -80,43 +50,11 @@ T larger(T a, T b) {
     return a > b ? a : b;
 }
 
-struct Vec {
-    float x, y, z;
-};
-Vec operator+(Vec a, Vec b) {
-    return {a.x + b.x, a.y + b.y, a.z + b.z};
-}
-Vec operator-(Vec a, Vec b) {
-    return {a.x - b.x, a.y - b.y, a.z - b.z};
-}
-Vec operator*(Vec a, float k) {
-    return {a.x * k, a.y * k, a.z * k};
-}
-float dot(Vec a, Vec b) {
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-Vec unit(Vec a) {
-    return a * (1 / __builtin_sqrtf(dot(a, a)));
-}
-
 // --- Parts of the rig ----------------------------------------------------------------------------
 
-enum { BOX, CYLINDER, WHEEL, SPHERE, RING };  // the order of m4::Shape
-struct WebPart {
-    const char* name;
-    int shape;
-    Vec centre, size;
-    unsigned colour;
-};
 #include "twin_parts.h"
 
-bool is(const char* a, const char* b) {
-    while (*a && *a == *b) {
-        ++a;
-        ++b;
-    }
-    return *a == *b;
-}
+constexpr int PART_COUNT = sizeof PARTS / sizeof *PARTS;
 
 // --- Messages over time --------------------------------------------------------------------------
 
@@ -249,114 +187,58 @@ void take(const uj_doc* d, double rx, int m, double now) {
 
 // --- 3D drawing ----------------------------------------------------------------------------------
 
-Vertex vertices[40000];
-int vertex_count = 0;
-Vec eye, ahead, right, up;  // camera
-float zoom_x, zoom_y;
+constexpr const char* VERTEX = R"(
+attribute vec3 a_place; attribute vec3 a_normal; attribute vec4 a_paint; attribute vec4 a_surface;
+uniform mat4 to_screen;
+varying vec3 place; varying vec3 normal; varying vec4 paint; varying vec4 surface;
+void main() {
+    place = a_place; normal = a_normal; paint = a_paint; surface = a_surface;
+    gl_Position = to_screen * vec4(a_place, 1.0);
+})";
+// The picture is small: the main lamp throws no shadows here.
+constexpr const char* FRAGMENT = R"(precision highp float;
+varying vec3 place; varying vec3 normal; varying vec4 paint; varying vec4 surface;
+uniform vec3 eye;
+float lit(vec3 place, vec3 normal) { return 1.0; }
+)";
+constexpr const char* FRAGMENT_END = "void main() { gl_FragColor = shade(eye); }";
 
-void look(Vec target, float distance, float turn, float tilt, float aspect) {
-    constexpr float TAN_HALF_VIEW = 0.28675f;  // 32 degrees from top to bottom
-    const Vec from{cosine(tilt) * sine(turn), sine(tilt), cosine(tilt) * cosine(turn)};
-    eye = target + from * distance;
-    ahead = from * -1;
-    right = unit({-ahead.z, 0, ahead.x});
-    up = {right.y * ahead.z - right.z * ahead.y, right.z * ahead.x - right.x * ahead.z,
-          right.x * ahead.y - right.y * ahead.x};
-    zoom_y = 1 / TAN_HALF_VIEW;
-    zoom_x = zoom_y / aspect;
-}
+Vertex still[60000], changing[14000];
+int rig_end = 0, glass_end = 0;
+Ranges ends;
 
-struct Paint {
-    unsigned rgb;
-    float glow = 0;
-    int alpha = 255;
-};
-
-void vertex(Vec p, Vec normal, const Paint& paint) {
-    if (vertex_count == int(sizeof vertices / sizeof *vertices))
-        return;
+// Looks at `target` from `distance` away.
+void look(Vec target, float distance, float turn, float tilt, int x, int w, int h) {
     constexpr float NEAR = 50, FAR = 10000;
-    const Vec q = p - eye;
-    const float depth = dot(q, ahead);
-    float light = 0.45f + 0.85f * larger(dot(normal, {0.2873f, 0.7663f, 0.5747f}), 0.0f);
-    light += (1 - light) * paint.glow;
-    uint32_t colour = uint32_t(paint.alpha) << 24;
-    for (int shift = 0; shift <= 16; shift += 8)
-        colour |= uint32_t(smaller(255.0f, (paint.rgb >> (16 - shift) & 255) * light)) << shift;
-    vertices[vertex_count++] = {dot(q, right) * zoom_x, dot(q, up) * zoom_y,
-                                (depth * (FAR + NEAR) - 2 * FAR * NEAR) / (FAR - NEAR), depth,
-                                colour};
-}
-
-enum Side { BOTH, FAR_WALL, NEAR_WALL };
-
-// Corners a and b lie below, d and c above them.
-void quad(Vec a, Vec b, Vec c, Vec d, Vec na, Vec nb, const Paint& paint, Side side = BOTH) {
-    if (side != BOTH && (dot(na + nb, eye - a) > 0) != (side == NEAR_WALL))
-        return;
-    vertex(a, na, paint);
-    vertex(b, nb, paint);
-    vertex(c, nb, paint);
-    vertex(a, na, paint);
-    vertex(c, nb, paint);
-    vertex(d, na, paint);
-}
-
-// A box turned by `angle` around the z axis.
-void box(Vec centre, Vec size, const Paint& paint, float angle = 0) {
-    const Vec x{cosine(angle), sine(angle), 0}, y{-x.y, x.x, 0}, z{0, 0, 1};
-    const Vec axes[3][3] = {{x, y, z}, {y, z, x}, {z, x, y}};
-    const float half[3][3] = {
-        {size.x, size.y, size.z}, {size.y, size.z, size.x}, {size.z, size.x, size.y}};
-    for (int side = 0; side < 6; ++side) {
-        const int i = side / 2;
-        const Vec n = axes[i][0] * (side % 2 ? 1.0f : -1.0f);
-        const Vec middle = centre + n * (half[i][0] / 2);
-        const Vec u = axes[i][1] * (half[i][1] / 2), v = axes[i][2] * (half[i][2] / 2);
-        quad(middle - u - v, middle + u - v, middle + u + v, middle - u + v, n, n, paint);
-    }
-}
-
-// A cylinder along y, or along z for a wheel.
-void cylinder(Vec centre, Vec size, bool wheel, const Paint& paint, bool caps = true,
-              Side side = BOTH) {
-    const Circle& c = circle();
-    const float radius = size.x / 2, half = (wheel ? size.z : size.y) / 2;
-    const Vec axis = wheel ? Vec{0, 0, 1} : Vec{0, 1, 0};
-    auto around = [&](int i) {
-        return wheel ? Vec{c.x[i], c.y[i], 0} : Vec{c.x[i], 0, c.y[i]};
-    };
-    Vec n = around(0);
-    for (int i = 1; i <= AROUND; ++i) {
-        const Vec m = around(i), a = centre + n * radius, b = centre + m * radius, h = axis * half;
-        quad(a - h, b - h, b + h, a + h, n, m, paint, side);
-        for (float end = -1; caps && end <= 1; end += 2) {
-            vertex(centre + h * end, axis * end, paint);
-            vertex(a + h * end, axis * end, paint);
-            vertex(b + h * end, axis * end, paint);
-        }
-        n = m;
-    }
-}
-
-void sphere(Vec centre, float radius, const Paint& paint, Side side = BOTH) {
-    constexpr int STEP = 2;  // every second point of the circle is enough for a ball
-    constexpr int CORNERS[] = {0, 1, 2, 0, 2, 3};
-    const Circle& c = circle();
-    // `ring` goes from the south pole (0) to the north pole (AROUND / 2).
-    auto at = [&](int ring, int i) {
-        return Vec{c.y[ring] * c.x[i], -c.x[ring], c.y[ring] * c.y[i]};
-    };
-    for (int ring = 0; ring < AROUND / 2; ring += STEP) {
-        for (int i = 0; i < AROUND; i += STEP) {
-            const Vec n[4] = {at(ring, i), at(ring, i + STEP), at(ring + STEP, i + STEP),
-                              at(ring + STEP, i)};
-            if (side == NEAR_WALL && dot(n[0] + n[2], eye - centre) <= 0)
-                continue;
-            for (int k : CORNERS)
-                vertex(centre + n[k] * radius, n[k], paint);
-        }
-    }
+    constexpr float ZOOM = 3.4874f;  // 32 degrees from top to bottom
+    const Vec back{cosine(tilt) * sine(turn), sine(tilt), cosine(tilt) * cosine(turn)};
+    const Vec eye = target + back * distance;
+    const Vec right = unit(cross(UP, back)), up = cross(back, right);
+    const float wide = ZOOM * h / w, deep = (FAR + NEAR) / (NEAR - FAR);
+    const float to_screen[16] = {right.x * wide,
+                                 up.x * ZOOM,
+                                 back.x * deep,
+                                 -back.x,  //
+                                 right.y * wide,
+                                 up.y * ZOOM,
+                                 back.y * deep,
+                                 -back.y,  //
+                                 right.z * wide,
+                                 up.z * ZOOM,
+                                 back.z * deep,
+                                 -back.z,  //
+                                 -dot(right, eye) * wide,
+                                 -dot(up, eye) * ZOOM,
+                                 -dot(back, eye) * deep + 2 * FAR * NEAR / (NEAR - FAR),
+                                 dot(back, eye)};
+    js_look(x, 0, w, h, to_screen, &eye);
+    js_draw(STILL, 0, rig_end, SOLID_FACES);
+    js_draw(CHANGING, 0, ends.solid, SOLID_FACES);
+    // From back to front: the far wall of the tube, the ghost ball, the near wall, the LEDs' light.
+    js_draw(STILL, rig_end, glass_end, FAR_FACES);
+    js_draw(CHANGING, ends.solid, ends.ghost, NEAR_FACES);
+    js_draw(STILL, rig_end, glass_end, NEAR_FACES);
+    js_draw(CHANGING, ends.ghost, ends.halo, NEAR_FACES);
 }
 
 // --- The picture ---------------------------------------------------------------------------------
@@ -366,58 +248,7 @@ struct Picture {
     float ball, ghost;
 };
 
-float bottom_angle = 0, top_angle = 0, turn = 0.19f, tilt = 0.1f, followed = 500;
-
-void draw_scene(const Picture& picture, int x, int y, int w, int h) {
-    vertex_count = 0;
-    int led = 0;
-    auto impeller = [](const WebPart& blower, float angle) {
-        const float radius = blower.size.x * 0.36f, front = blower.size.z / 2;
-        cylinder({0, blower.centre.y, front + 1}, {2 * radius, 2 * radius, 2}, true, {0x30363f});
-        for (int blade = 0; blade < 6; ++blade) {
-            const float a = angle + blade * PI / 3, r = radius * 0.62f;
-            box({r * cosine(a), blower.centre.y + r * sine(a), front + 4}, {r, 5, 3}, {0xd8dde3, 1},
-                a);
-        }
-    };
-    const bool calm = picture.data && !status.fault;
-    for (const WebPart& part : PARTS) {
-        Vec centre = part.centre;
-        if (is(part.name, "led")) {
-            box(centre, part.size,
-                {m4::led_colour(status.phase, status.zone, status.in_zone, led++ / 8), 1});
-        } else if (is(part.name, "ball")) {
-            if (picture.has_ball)
-                sphere({0, picture.ball, 0}, part.size.x / 2, {part.colour, 0.5f});
-        } else if (is(part.name, "target")) {
-            if (calm && status.has_target)
-                cylinder({0, status.target, 0}, part.size, false, {part.colour, 1}, false);
-        } else if (is(part.name, "ghost") || is(part.name, "tube-inner") ||
-                   is(part.name, "tube-outer")) {
-            continue;  // seen through: drawn below
-        } else if (part.shape == BOX) {
-            box(centre, part.size, {part.colour});
-        } else if (part.shape == RING) {
-            cylinder(centre, part.size, false, {part.colour, 1}, false);
-        } else {
-            cylinder(centre, part.size, part.shape == WHEEL, {part.colour});
-            if (is(part.name, "bottom-blower"))
-                impeller(part, bottom_angle);
-            if (is(part.name, "top-blower"))
-                impeller(part, top_angle);
-        }
-    }
-    const int solid = vertex_count;
-    for (const WebPart& part : PARTS) {
-        if (is(part.name, "ghost") && picture.has_ghost)
-            sphere({0, picture.ghost, 0}, part.size.x / 2, {part.colour, 0.5f, 125}, NEAR_WALL);
-        if (is(part.name, "tube-inner"))
-            cylinder(part.centre, part.size, false, {part.colour, 0.3f, 60}, false, FAR_WALL);
-        if (is(part.name, "tube-outer"))
-            cylinder(part.centre, part.size, false, {part.colour, 0.3f, 60}, false, NEAR_WALL);
-    }
-    js_triangles(vertices, vertex_count, solid, x, y, w, h);
-}
+float bottom_angle = 0, top_angle = 0, turn = 0.42f, tilt = 0.15f, followed = 500;
 
 struct Text {
     char characters[64];
@@ -470,8 +301,8 @@ void draw_numbers(const Picture& picture, int x, int w, int h) {
         const char* name;
         Text value;
         uint32_t colour;
-    } rows[6] = {{"Ball", {}, 0xff8a1f}, {"Ghost ball", {}, 0x4fb3ff}, {"Model gap", {}, WHITE},
-                 {"Target", {}, WHITE},  {"Bottom blower", {}, WHITE}, {"Top blower", {}, WHITE}};
+    } rows[6] = {{"Ball", {}, WHITE},      {"Ghost ball", {}, 0x4fb3ff}, {"Model gap", {}, WHITE},
+                 {"Target", {}, 0xff8a3d}, {"Bottom blower", {}, WHITE}, {"Top blower", {}, WHITE}};
     if (picture.has_ball)
         rows[0].value.centimetres(picture.ball);
     if (picture.has_ghost)
@@ -503,6 +334,26 @@ char inbox[70000];  // the gateway's largest frame is 64 KB
 }  // namespace
 
 // --- Called by twin.js ---------------------------------------------------------------------------
+
+EXPORT void twin_start() {
+    auto send = [](int fragment, const char* text) {
+        int length = 0;
+        while (text[length])
+            ++length;
+        js_shader(fragment, text, length);
+    };
+    send(0, VERTEX);
+    send(1, FRAGMENT);
+    send(1, SHADING);
+    send(1, FRAGMENT_END);
+    Shapes shapes(still, sizeof still / sizeof *still);
+    add_marks(shapes, PARTS, PART_COUNT);
+    add_rig(shapes, PARTS, PART_COUNT);
+    rig_end = shapes.count;
+    add_glass(shapes, PARTS, PART_COUNT);
+    glass_end = shapes.count;
+    js_fill(STILL, still, glass_end);
+}
 
 EXPORT char* twin_inbox(int length) {
     return length <= int(sizeof inbox) ? inbox : nullptr;
@@ -550,25 +401,39 @@ EXPORT void twin_draw(int w, int h, double now) {
         picture.has_ghost =
             status.flying && ghost_heights.at(t, GHOST_HIDE_AFTER_MS, picture.ghost);
         // slowed down 20 times, as in the window: at 50 turns a second nothing could be seen
-        bottom_angle -= status.rpm / 60 / 20 * dt * 2 * PI;
-        top_angle -= status.top_power / 1000 * 3000 / 60 / 20 * dt * 2 * PI;
+        bottom_angle -= status.rpm / 60 / 20 * dt * TURN;
+        top_angle -= status.top_power / 1000 * 3000 / 60 / 20 * dt * TURN;
     }
     const float wanted = picture.has_ball ? picture.ball : 500;
     followed += (wanted - followed) * smaller(1.0f, dt * 4);
 
     float low = 1e9f, high = -1e9f;
-    for (const WebPart& part : PARTS) {
+    for (const Solid& part : PARTS) {
         low = smaller(low, part.centre.y - part.size.y / 2);
         high = larger(high, part.centre.y + part.size.y / 2);
     }
+
+    Moving now_shown{};
+    now_shown.has_ball = picture.has_ball;
+    now_shown.has_ghost = picture.has_ghost;
+    now_shown.has_target = picture.data && !status.fault && status.has_target;
+    now_shown.ball = picture.ball;
+    now_shown.ghost = picture.ghost;
+    now_shown.target = status.target;
+    now_shown.bottom_angle = bottom_angle;
+    now_shown.top_angle = top_angle;
+    now_shown.phase = status.phase;
+    now_shown.zone = status.zone;
+    now_shown.in_zone = status.in_zone;
+    Shapes shapes(changing, sizeof changing / sizeof *changing);
+    ends = add_moving(shapes, PARTS, PART_COUNT, now_shown);
+    js_fill(CHANGING, changing, shapes.count);
+
     const int whole = smaller(h * 4 / 5, w / 3);
     const int near = larger(0, smaller(h * 5 / 2, w - whole - 320));
-    look({80, (low + high) / 2, 0}, (high - low) * 2.0f, turn, tilt, float(whole) / h);
-    draw_scene(picture, 0, 0, whole, h);
-    if (near > 60) {
-        look({40, followed, 0}, 420, turn, tilt, float(near) / h);
-        draw_scene(picture, whole, 0, near, h);
-    }
+    look({80, (low + high) / 2, 0}, (high - low) * 2.0f, turn, tilt, 0, whole, h);
+    if (near > 60)
+        look({40, followed, 0}, 400, turn, tilt, whole, near, h);
     const int x = whole + (near > 60 ? near : 0) + 16;
     draw_numbers(picture, x, w - x, h);
 }

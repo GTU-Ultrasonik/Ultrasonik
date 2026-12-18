@@ -1,6 +1,5 @@
 #include "rig.hpp"
 
-#include "led_colour.hpp"
 #include "uc_msg.h"
 #include "uc_tables.h"
 
@@ -30,53 +29,71 @@ std::vector<Part> build_rig(const Sheet& sheet) {
         auto found = sheet.find(name);
         if (found == sheet.end())
             throw Error(std::string("dimension sheet: ") + name + " is missing");
-        return found->second;
+        return static_cast<float>(found->second);
     };
-    constexpr unsigned METAL = 0x8a929c, PRINTED = 0x3b4450, HOUSING = 0x20252c, WOOD = 0x6d5a45,
-                       GLASS = 0xd6efff;
     std::vector<Part> parts;
-    auto add = [&](const char* name, Shape shape, Point centre, Point size, unsigned colour) {
+    auto add = [&](const char* name, Shape shape, Vec centre, Vec size, unsigned colour) {
         parts.push_back({name, shape, centre, size, colour});
     };
 
     // From the tube downwards: grille, flow straightener, plenum, bottom blower, base.
-    const double tube = d("tube.length");
-    const double outer = d("tube.outer_diameter");
-    const double inner = d("tube.inner_diameter");
-    double top = 0;  // upper side of the next part
-    auto below = [&](const char* name, Shape shape, Point size, unsigned colour) {
+    const float tube = d("tube.length");
+    const float outer = d("tube.outer_diameter");
+    const float inner = d("tube.inner_diameter");
+    float top = 0;  // upper side of the next part
+    auto below = [&](const char* name, Shape shape, Vec size, unsigned colour) {
         add(name, shape, {0, top - size.y / 2, 0}, size, colour);
         top -= size.y;
     };
-    below("bottom-grille", Shape::CYLINDER, {outer, d("bottom_grille.thickness"), outer}, METAL);
-    below("straightener", Shape::CYLINDER, {outer, d("straightener.length"), outer}, PRINTED);
+    below("bottom-grille", Shape::CYLINDER, {outer, d("bottom_grille.thickness"), outer}, LACQUER);
+    below("straightener", Shape::CYLINDER, {outer, d("straightener.length"), outer}, LACQUER);
     below("plenum", Shape::BOX, {d("plenum.width"), d("plenum.height"), d("plenum.depth")},
-          PRINTED);
-    const double blower = d("bottom_blower.diameter");
-    below("bottom-blower", Shape::WHEEL, {blower, blower, d("bottom_blower.width")}, HOUSING);
-    const double base_top = top;
-    below("base", Shape::BOX, {d("base.width"), d("base.thickness"), d("base.depth")}, WOOD);
+          LACQUER);
+    const float blower = d("bottom_blower.diameter");
+    below("bottom-blower", Shape::WHEEL, {blower, blower, d("bottom_blower.width")}, LACQUER);
+    const float base_top = top;
+    below("base", Shape::BOX, {d("base.width"), d("base.thickness"), d("base.depth")}, LACQUER);
     parts.back().centre.x = d("base.width") / 2 - d("plenum.width");
 
     // Above the tube: grille and top blower.
-    const double grille = d("top_grille.thickness"), top_blower = d("top_blower.diameter");
-    add("top-grille", Shape::CYLINDER, {0, tube + grille / 2, 0}, {outer, grille, outer}, METAL);
+    const float grille = d("top_grille.thickness"), top_blower = d("top_blower.diameter");
+    add("top-grille", Shape::CYLINDER, {0, tube + grille / 2, 0}, {outer, grille, outer}, LACQUER);
     add("top-blower", Shape::WHEEL,
         {0, tube + grille + d("top_blower.gap_above_grille") + top_blower / 2, 0},
-        {top_blower, top_blower, d("top_blower.width")}, HOUSING);
+        {top_blower, top_blower, d("top_blower.width")}, LACQUER);
+
+    // What holds the tube: a ring at each end and two rods, behind the board's edge.
+    const float ring = d("frame.collar_diameter"), ring_height = d("frame.collar_height");
+    const float rod = d("frame.rod_diameter"), side = d("frame.rod_distance");
+    const float rod_top = tube + grille + d("top_blower.gap_above_grille");
+    const float behind = -d("column.depth") / 2 - rod / 2 - 1;
+    const float low_ring = -d("bottom_grille.thickness") - ring_height / 2;
+    const float high_ring = rod_top - ring_height / 2;
+    for (float y : {low_ring, high_ring}) {
+        add("collar", Shape::CYLINDER, {0, y, 0}, {ring, ring_height, ring}, LACQUER);
+        for (float x : {-side, side}) {
+            const float width = side - ring / 2 + rod;
+            add("clamp", Shape::BOX, {x * (1 - (width - rod) / 2 / side), y, behind},
+                {width + 6, ring_height * 0.35f, rod + 5}, LACQUER);
+        }
+    }
+    for (float x : {-side, side}) {
+        add("rod", Shape::CYLINDER, {x, (base_top + rod_top) / 2, behind},
+            {rod, rod_top - base_top, rod}, LACQUER);
+    }
 
     // The board beside the tube with the LED strips of the zone game.
-    const double board_left = d("column.distance_beside_axis"), board_front = d("column.depth") / 2;
+    const float board_left = d("column.distance_beside_axis"), board_front = d("column.depth") / 2;
     add("board", Shape::BOX,
         {board_left + d("column.width") / 2, base_top + d("column.height") / 2, 0},
-        {d("column.width"), d("column.height"), d("column.depth")}, WOOD);
+        {d("column.width"), d("column.height"), d("column.depth")}, 0x84603f);
     const int strips = static_cast<int>(d("led.strips"));
     const int leds = static_cast<int>(d("led.strip_leds"));
-    const double lowest = d("led.lowest_strip_height"), highest = d("led.highest_strip_height");
-    const double size = d("led.size"), pitch = d("led.pitch"), first = d("led.first_distance");
+    const float lowest = d("led.lowest_strip_height"), highest = d("led.highest_strip_height");
+    const float size = d("led.size"), pitch = d("led.pitch"), first = d("led.first_distance");
     for (int strip = 0; strip < strips; ++strip) {
-        const double y = lowest + (highest - lowest) * strip / (strips - 1);
-        const double length = (leds - 1) * pitch;
+        const float y = lowest + (highest - lowest) * strip / (strips - 1);
+        const float length = (leds - 1) * pitch;
         add("strip", Shape::BOX, {first + length / 2, y, board_front + 1},
             {length + size + 4, size + 4, 2}, 0x0c0e11);
         for (int led = 0; led < leds; ++led)
@@ -84,18 +101,18 @@ std::vector<Part> build_rig(const Sheet& sheet) {
     }
 
     // What moves: both balls and the target ring. They are drawn at the heights of the messages.
-    const double ball = d("ball.diameter");
-    add("target", Shape::RING, {}, {outer + 14, 4.4, outer + 14}, 0xffffff);
-    add("ball", Shape::SPHERE, {}, {ball, ball, ball}, 0xff8a1f);
+    const float ball = d("ball.diameter");
+    add("target", Shape::RING, {}, {outer + 14, 4.4f, outer + 14}, 0xff7a1f);
+    add("ball", Shape::SPHERE, {}, {ball, ball, ball}, 0xf4f5f2);
     add("ghost", Shape::SPHERE, {}, {ball, ball, ball}, 0x4fb3ff);
 
     // The glass comes last, because one sees through it.
     for (int mark = 1; mark <= static_cast<int>(d("marks.count")); ++mark) {
         add("mark", Shape::RING, {0, mark * d("marks.spacing"), 0},
-            {outer + 2, d("marks.band_height"), outer + 2}, 0xffd447);
+            {outer + 2, d("marks.band_height"), outer + 2}, 0xd9c05a);
     }
-    add("tube-inner", Shape::CYLINDER, {0, tube / 2, 0}, {inner, tube, inner}, GLASS);
-    add("tube-outer", Shape::CYLINDER, {0, tube / 2, 0}, {outer, tube, outer}, GLASS);
+    add("tube-inner", Shape::CYLINDER, {0, tube / 2, 0}, {inner, tube, inner}, 0xd6efff);
+    add("tube-outer", Shape::CYLINDER, {0, tube / 2, 0}, {outer, tube, outer}, 0xd6efff);
     return parts;
 }
 
@@ -294,12 +311,17 @@ std::string View::banner() const {
     return "FAULT: " + status->fault;
 }
 
-unsigned View::strip_colour(int strip) const {
-    int phase = game() ? 0 : -1;
-    for (int i = 0; game() && i < 5; ++i)
+int View::game_phase() const {
+    if (!game())
+        return -1;
+    for (int i = 0; i < 5; ++i)
         if (status->game_phase == uc_enum_name(UC_ENUM_GAME_PHASE, i))
-            phase = i;
-    return game() ? led_colour(phase, status->game_zone.value_or(-9),
+            return i;
+    return 0;
+}
+
+unsigned View::strip_colour(int strip) const {
+    return game() ? led_colour(game_phase(), status->game_zone.value_or(-9),
                                status->game_in_zone.value_or(false), strip)
                   : led_colour(-1, 0, false, strip);
 }

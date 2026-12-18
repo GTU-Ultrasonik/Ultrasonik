@@ -16,6 +16,7 @@
 
 #include "net.hpp"
 #include "rig.hpp"
+#include "shading.hpp"
 
 using namespace m4;
 
@@ -97,146 +98,193 @@ bool button(Rectangle r, const std::string& label) {
 // --- 3D scene ------------------------------------------------------------------------------------
 
 const char* const VERTEX = R"(#version 330
-in vec3 vertexPosition; in vec3 vertexNormal;
-uniform mat4 mvp; uniform mat4 matNormal;
-out vec3 normal;
-void main() { normal = normalize((matNormal * vec4(vertexNormal, 0.0)).xyz); gl_Position = mvp * vec4(vertexPosition, 1.0); })";
-const char* const FRAGMENT = R"(#version 330
-in vec3 normal;
-uniform vec4 colDiffuse; uniform float glow;
-out vec4 color;
+in vec3 a_place; in vec3 a_normal; in vec4 a_paint; in vec4 a_surface;
+uniform mat4 to_screen;
+out vec3 place; out vec3 normal; out vec4 paint; out vec4 surface;
 void main() {
-    float light = 0.45 + 0.85 * max(dot(normalize(normal), normalize(vec3(0.3, 0.8, 0.6))), 0.0);
-    color = vec4(colDiffuse.rgb * mix(light, 1.0, glow), colDiffuse.a);
+    place = a_place; normal = a_normal; paint = a_paint; surface = a_surface;
+    gl_Position = to_screen * vec4(a_place, 1.0);
 })";
+
+// The main lamp's shadows: a point is dark when the shadow map holds something nearer to the lamp.
+// Five samples around it make the border soft.
+const std::string FRAGMENT = std::string(R"(#version 330
+in vec3 place; in vec3 normal; in vec4 paint; in vec4 surface;
+uniform vec3 eye; uniform mat4 to_lamp; uniform sampler2D shadows;
+out vec4 result;
+float lit(vec3 p, vec3 n) {
+    vec3 at = (to_lamp * vec4(p + n * 2.5, 1.0)).xyz * 0.5 + 0.5;
+    vec2 pixel = 1.2 / vec2(textureSize(shadows, 0));
+    vec2 around[5] = vec2[](vec2(0.0), vec2(1.0, 0.4), vec2(-0.4, 1.0), vec2(-1.0, -0.4),
+                            vec2(0.4, -1.0));
+    float sum = 0.0;
+    for (int i = 0; i < 5; ++i)
+        sum += at.z - 0.0008 < texture(shadows, at.xy + around[i] * pixel).r ? 0.2 : 0.0;
+    return sum;
+}
+)") + SHADING + "void main() { result = shade(eye); }";
+
+// Triangles in the memory of the graphics card.
+class Buffer {
+public:
+    void create(unsigned shader, const Vertex* vertices, int count, bool changes) {
+        array_ = rlLoadVertexArray();
+        rlEnableVertexArray(array_);
+        buffer_ = rlLoadVertexBuffer(vertices, count * int(sizeof(Vertex)), changes);
+        auto field = [&](const char* name, int size, int type, size_t offset) {
+            const int place = rlGetLocationAttrib(shader, name);
+            rlSetVertexAttribute(place, size, type, type == RL_UNSIGNED_BYTE, sizeof(Vertex),
+                                 int(offset));
+            rlEnableVertexAttribute(place);
+        };
+        field("a_place", 3, RL_FLOAT, offsetof(Vertex, place));
+        field("a_normal", 3, RL_FLOAT, offsetof(Vertex, normal));
+        field("a_paint", 4, RL_UNSIGNED_BYTE, offsetof(Vertex, rgba));
+        field("a_surface", 4, RL_UNSIGNED_BYTE, offsetof(Vertex, surface));
+        rlDisableVertexArray();
+    }
+    void change(const Vertex* vertices, int count) {
+        rlUpdateVertexBuffer(buffer_, vertices, count * int(sizeof(Vertex)), 0);
+    }
+    void draw(int first, int end) const {
+        if (end == first)
+            return;
+        rlEnableVertexArray(array_);
+        rlDrawVertexArray(first, end - first);
+        rlDisableVertexArray();
+    }
+
+private:
+    unsigned array_ = 0, buffer_ = 0;
+};
 
 class Scene {
 public:
-    explicit Scene(const Sheet& sheet) : parts_(build_rig(sheet)) {
-        material_ = LoadMaterialDefault();
-        material_.shader = LoadShaderFromMemory(VERTEX, FRAGMENT);
-        glow_ = GetShaderLocation(material_.shader, "glow");
-        // Unit shapes; every part is one of them, stretched to its size.
-        meshes_[Shape::BOX] = GenMeshCube(1, 1, 1);
-        meshes_[Shape::CYLINDER] = meshes_[Shape::WHEEL] = GenMeshCylinder(0.5, 1, 48);
-        meshes_[Shape::SPHERE] = GenMeshSphere(0.5, 24, 32);
+    explicit Scene(const Sheet& sheet) : parts_(build_rig(sheet)), moving_(MOST_MOVING) {
         for (const Part& part : parts_) {
-            low_ = std::min(low_, part.centre.y - part.size.y / 2);
-            high_ = std::max(high_, part.centre.y + part.size.y / 2);
+            low_ = std::min(low_, double(part.centre.y - part.size.y / 2));
+            high_ = std::max(high_, double(part.centre.y + part.size.y / 2));
         }
+        std::vector<Vertex> still(200000);
+        Shapes shapes(still.data(), int(still.size()));
+        add_marks(shapes, parts_.data(), int(parts_.size()));
+        marks_end_ = shapes.count;
+        add_rig(shapes, parts_.data(), int(parts_.size()));
+        rig_end_ = shapes.count;
+        add_glass(shapes, parts_.data(), int(parts_.size()));
+        glass_end_ = shapes.count;
+
+        shader_ = rlLoadShaderCode(VERTEX, FRAGMENT.c_str());
+        rig_.create(shader_, still.data(), shapes.count, false);
+        changing_.create(shader_, moving_.data(), MOST_MOVING, true);
+        draw_shadows();
     }
     double middle() const { return (low_ + high_) / 2; }
     double extent() const { return high_ - low_; }
     int draw_calls = 0;
 
-    void draw(const View& view, double dt) {
-        draw_calls = 0;
+    void draw(const View& view, const Camera3D& camera, double dt) {
         // Slowed down 20 times: at 50 turns a second nothing could be seen.
         if (view.status && !view.no_data) {
-            bottom_angle_ -= view.status->bottom_rpm / 60 / 20 * dt * 360;
-            top_angle_ -= view.status->top_power / 1000 * 3000 / 60 / 20 * dt * 360;
+            bottom_angle_ -= float(view.status->bottom_rpm / 60 / 20 * dt * TURN);
+            top_angle_ -= float(view.status->top_power / 1000 * 3000 / 60 / 20 * dt * TURN);
         }
-        int led = 0;
-        for (const Part& part : parts_) {
-            if (part.name == "led") {  // drawn together in one go
-                DrawCubeV(at(part), vector(part.size), colour(view.strip_colour(led++ / 8)));
-            } else if (part.name == "ball") {
-                if (view.ball)
-                    draw_part(part, *view.ball, 255, 0.5f);
-            } else if (part.name == "target") {
-                if (view.status && view.status->target && view.banner().empty())
-                    draw_part(part, *view.status->target, 255, 1);
-            } else if (part.name == "ghost") {
-                if (view.ghost) {
-                    rlDisableDepthMask();
-                    draw_part(part, *view.ghost, 115, 0.5f);
-                    rlDrawRenderBatchActive();
-                    rlEnableDepthMask();
-                }
-            } else if (part.name == "tube-inner" || part.name == "tube-outer") {
-                // The far wall, then the near wall.
-                rlDisableDepthMask();
-                rlSetCullFace(part.name == "tube-inner" ? RL_CULL_FACE_FRONT : RL_CULL_FACE_BACK);
-                draw_part(part, part.centre.y, 66, 0.3f);
-                rlSetCullFace(RL_CULL_FACE_BACK);
-                rlEnableDepthMask();
-            } else {
-                draw_part(part, part.centre.y, 255, part.name == "mark" ? 1 : 0);
-                if (part.name == "bottom-blower")
-                    draw_impeller(part, bottom_angle_);
-                if (part.name == "top-blower")
-                    draw_impeller(part, top_angle_);
-            }
-        }
-        ++draw_calls;  // the LEDs, rings and blades
+        const bool aims = view.status && view.status->target && view.banner().empty();
+        Moving now{};
+        now.has_ball = view.ball.has_value();
+        now.has_ghost = view.ghost.has_value();
+        now.has_target = aims;
+        now.ball = float(view.ball.value_or(0));
+        now.ghost = float(view.ghost.value_or(0));
+        now.target = aims ? float(*view.status->target) : 0;
+        now.bottom_angle = bottom_angle_;
+        now.top_angle = top_angle_;
+        now.phase = view.game_phase();
+        now.zone = view.status ? view.status->game_zone.value_or(-9) : -9;
+        now.in_zone = view.status && view.status->game_in_zone.value_or(false);
+        Shapes shapes(moving_.data(), MOST_MOVING);
+        const Ranges ends = add_moving(shapes, parts_.data(), int(parts_.size()), now);
+        changing_.change(moving_.data(), shapes.count);
+
+        // shade() gives colours multiplied by their cover; solid things cover fully.
+        rlSetBlendMode(RL_BLEND_ALPHA_PREMULTIPLY);
+        rlEnableShader(shader_);
+        set("to_screen", MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection()));
+        set("to_lamp", to_lamp_);
+        rlSetUniform(rlGetLocationUniform(shader_, "eye"), &camera.position, RL_SHADER_UNIFORM_VEC3,
+                     1);
+        const int slot = 1;
+        rlSetUniform(rlGetLocationUniform(shader_, "shadows"), &slot, RL_SHADER_UNIFORM_INT, 1);
+        rlActiveTextureSlot(slot);
+        rlEnableTexture(shadows_);
+
+        rig_.draw(0, rig_end_);
+        changing_.draw(0, ends.solid);
+        // What one sees through, from back to front: the far wall of the tube, the ghost ball, the
+        // near wall, the light around the LEDs.
+        rlDisableDepthMask();
+        rlSetCullFace(RL_CULL_FACE_FRONT);
+        rig_.draw(rig_end_, glass_end_);
+        rlSetCullFace(RL_CULL_FACE_BACK);
+        changing_.draw(ends.solid, ends.ghost);
+        rig_.draw(rig_end_, glass_end_);
+        changing_.draw(ends.ghost, ends.halo);
+        rlEnableDepthMask();
+        rlDisableTexture();
+        rlActiveTextureSlot(0);
+        rlDisableShader();
+        rlSetBlendMode(RL_BLEND_ALPHA);
+        draw_calls = 6;
     }
 
 private:
-    static Vector3 vector(const Point& p) { return {float(p.x), float(p.y), float(p.z)}; }
-    static Vector3 at(const Part& part) { return vector(part.centre); }
+    static constexpr int MOST_MOVING = 30000;
 
-    void draw_part(const Part& part, double height, int alpha, float glow) {
-        if (part.shape == Shape::RING)
-            return draw_ring(part, height);
-        Matrix m = MatrixScale(float(part.size.x), float(part.size.y), float(part.size.z));
-        if (part.shape == Shape::WHEEL) {
-            m = MatrixScale(float(part.size.x), float(part.size.z), float(part.size.y));
-            m = MatrixMultiply(MatrixMultiply(m, MatrixTranslate(0, float(-part.size.z / 2), 0)),
-                               MatrixRotateX(PI / 2));
-        } else if (part.shape == Shape::CYLINDER) {  // raylib's cylinder stands on y = 0
-            m = MatrixMultiply(m, MatrixTranslate(0, float(-part.size.y / 2), 0));
-        }
-        m = MatrixMultiply(
-            m, MatrixTranslate(float(part.centre.x), float(height), float(part.centre.z)));
-        material_.maps[MATERIAL_MAP_DIFFUSE].color = colour(part.colour, alpha);
-        SetShaderValue(material_.shader, glow_, &glow, SHADER_UNIFORM_FLOAT);
-        DrawMesh(meshes_[part.shape], material_, m);
-        ++draw_calls;
+    void set(const char* name, const Matrix& value) {
+        rlSetUniformMatrix(rlGetLocationUniform(shader_, name), value);
     }
 
-    // A band around the tube: short walls, seen from both sides.
-    void draw_ring(const Part& part, double height) {
-        const float r = float(part.size.x / 2);
-        const float low = float(height - part.size.y / 2);
-        const float high = float(height + part.size.y / 2);
-        const Color c = colour(part.colour);
-        for (int i = 0; i < 48; ++i) {
-            const float a = 2 * PI * i / 48, b = 2 * PI * (i + 1) / 48;
-            const Vector3 a0{r * cosf(a), low, r * sinf(a)};
-            const Vector3 a1{a0.x, high, a0.z};
-            const Vector3 b0{r * cosf(b), low, r * sinf(b)};
-            const Vector3 b1{b0.x, high, b0.z};
-            DrawTriangle3D(a0, a1, b0, c);
-            DrawTriangle3D(b0, a1, b1, c);
-            DrawTriangle3D(a0, b0, a1, c);
-            DrawTriangle3D(b0, b1, a1, c);
-        }
-    }
+    // Draws the rig once as the main lamp sees it, and keeps how far away everything is. The lamp
+    // and the rig never move, so this is done only at the start.
+    void draw_shadows() {
+        constexpr int SIZE = 2048;
+        const Vector3 lamp{-0.4264f, 0.6397f, 0.6397f};  // LAMP in shading.hpp
+        const Vector3 centre{60, float(middle()), 0};
+        const float reach = float(extent()) * 0.56f;
+        const Matrix view =
+            MatrixLookAt(Vector3Add(centre, Vector3Scale(lamp, 2000)), centre, {0, 1, 0});
+        to_lamp_ = MatrixMultiply(view, MatrixOrtho(-reach, reach, -reach, reach, 500, 3500));
 
-    void draw_impeller(const Part& blower, double angle) {
-        const double radius = blower.size.x * 0.36, front = blower.size.z / 2;
-        draw_part({"hub", Shape::WHEEL, {0, 0, front + 1}, {2 * radius, 2 * radius, 2}, 0x30363f},
-                  blower.centre.y, 255, 0);
-        for (int blade = 0; blade < 6; ++blade) {
-            rlPushMatrix();
-            rlTranslatef(0, float(blower.centre.y), float(front + 4));
-            rlRotatef(float(angle + 60 * blade), 0, 0, 1);
-            DrawCubeV({float(radius * 0.62), 0, 0}, {float(radius * 0.62), 5, 3}, colour(0xd8dde3));
-            rlPopMatrix();
-        }
+        shadows_ = rlLoadTextureDepth(SIZE, SIZE, false);
+        const unsigned target = rlLoadFramebuffer();
+        rlFramebufferAttach(target, shadows_, RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
+        rlEnableFramebuffer(target);
+        rlViewport(0, 0, SIZE, SIZE);
+        rlEnableDepthTest();
+        rlClearScreenBuffers();
+        rlEnableShader(shader_);
+        set("to_screen", to_lamp_);
+        rig_.draw(marks_end_, rig_end_);
+        rlDisableShader();
+        rlDisableDepthTest();
+        rlDisableFramebuffer();
+        rlViewport(0, 0, GetRenderWidth(), GetRenderHeight());
     }
 
     std::vector<Part> parts_;
-    std::map<Shape, Mesh> meshes_;
-    Material material_{};
-    int glow_ = 0;
-    double low_ = 0, high_ = 0, bottom_angle_ = 0, top_angle_ = 0;
+    std::vector<Vertex> moving_;
+    Buffer rig_, changing_;
+    unsigned shader_ = 0, shadows_ = 0;
+    Matrix to_lamp_{};
+    int marks_end_ = 0, rig_end_ = 0, glass_end_ = 0;
+    double low_ = 0, high_ = 0;
+    float bottom_angle_ = 0, top_angle_ = 0;
 };
 
 // The camera: near the tube and following the ball, or far away with the whole rig in view.
 struct View3D {
     bool close_up = true;
-    double turn = 0.19, tilt = 0.1, zoom = 1, height = 0;
+    double turn = 0.42, tilt = 0.15, zoom = 1, height = 0;
 
     void mouse() {
         const bool on_scene = GetMouseY() > BAR;
@@ -255,9 +303,9 @@ struct View3D {
         else if (close_up)
             wanted = height;
         height += (wanted - height) * std::min(1.0, dt * 4);
-        const double distance = scene.extent() * (close_up ? 0.63 : 2.1) * zoom;
+        const double distance = scene.extent() * (close_up ? 0.42 : 2.0) * zoom;
         Camera3D c{};
-        c.target = {close_up ? 60.0f : 80.0f, float(height), 0};
+        c.target = {close_up ? 48.0f : 80.0f, float(height), 0};
         c.position = {float(c.target.x + distance * std::cos(tilt) * std::sin(turn)),
                       float(height + distance * std::sin(tilt)),
                       float(distance * std::cos(tilt) * std::cos(turn))};
@@ -340,11 +388,11 @@ void draw_gauge(const View& view, const Sheet& sheet, const Config& config) {
         DrawRectangleLinesEx(r, 2, c);
     }
     if (view.status && view.status->target)
-        DrawRectangleRec({x - 6, y(*view.status->target) - 1.5f, 34, 3}, WHITE);
+        DrawRectangleRec({x - 6, y(*view.status->target) - 1.5f, 34, 3}, colour(0xff7a1f));
     if (view.ghost)
         DrawCircle(int(x) + 11, int(y(*view.ghost)), 9, colour(0x4fb3ff, 170));
     if (view.ball)
-        DrawCircle(int(x) + 11, int(y(*view.ball)), 9, colour(0xff8a1f));
+        DrawCircle(int(x) + 11, int(y(*view.ball)), 9, colour(0xf4f5f2));
 }
 
 void draw_commands(const View& view, double now_s) {
@@ -404,7 +452,7 @@ void draw_commands(const View& view, double now_s) {
         draw_now();
 }
 
-// The newest command in the middle of the window, for three seconds.
+// The newest command at the top right, for three seconds.
 void draw_toast(const View& view) {
     const CommandLine* newest = nullptr;
     for (const CommandLine& c : view.commands)
@@ -419,7 +467,7 @@ void draw_toast(const View& view) {
     float width = text_width(title, 20, true);
     for (auto& line : reason)
         width = std::max(width, text_width(line, 14, false));
-    const float middle = GetScreenWidth() / 2.0f, y = BAR + 64;
+    const float middle = GetScreenWidth() - 38 - width / 2, y = BAR + 40;
     panel({middle - width / 2 - 22, y, width + 44, 46 + 20.0f * reason.size()}, tone.fill,
           tone.edge);
     write(title, middle, y + 13, 20, WHITE, true, 0.5);
@@ -602,9 +650,16 @@ int show(const Options& options) {
             view3d.mouse();
 
         BeginDrawing();
-        ClearBackground(colour(0x141c2b));
-        BeginMode3D(view3d.camera(scene, view, options.shot.empty() ? std::min(dt, 0.1) : 1));
-        scene.draw(view, std::min(dt, 0.1));
+        ClearBackground(colour(0x0f151f));
+        rlDisableColorBlend();
+        DrawCircleGradient(GetScreenWidth() / 2, GetScreenHeight() / 2, GetScreenWidth() * 0.62f,
+                           colour(0x26344a), colour(0x0f151f));
+        rlDrawRenderBatchActive();
+        rlEnableColorBlend();
+        const Camera3D camera =
+            view3d.camera(scene, view, options.shot.empty() ? std::min(dt, 0.1) : 1);
+        BeginMode3D(camera);
+        scene.draw(view, camera, std::min(dt, 0.1));
         EndMode3D();
 
         if (!link)
@@ -623,7 +678,7 @@ int show(const Options& options) {
         write("Ultrasonik twin", 14, 15, 18, WHITE_TEXT, true);
         if (button({170, 8, 96, 32}, view3d.close_up ? "Whole rig" : "Close-up") ||
             IsKeyPressed(KEY_V)) {
-            view3d = {!view3d.close_up, 0.19, 0.1, 1, view3d.height};
+            view3d = {!view3d.close_up, 0.42, 0.15, 1, view3d.height};
         }
         if (link)
             write("Live data from " + options.live, 284, 16, 16, GREY_TEXT);

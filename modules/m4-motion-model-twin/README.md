@@ -99,11 +99,13 @@ style; its first line is the command that applies it.
 | `src/main` | the `m4` command |
 | `contract/` | the contract's C library (JSON, checks of messages and files), copied from M5 |
 | `twin/rig` | what the twin shows: parts of the rig, messages over time, texts |
-| `twin/twin` | the twin's window and drawing |
+| `twin/shapes.hpp`, `twin/shading.hpp` | the rig as triangles, and how glass, steel and wood are lit; both twins use them |
+| `twin/twin` | the twin's window |
 | `twin/web` | the twin for a web page: `twin_wasm.cpp`, its script `twin.js`, and `write_parts.cpp`, which hands it the rig's parts during the build |
 
 `config/m4.toml` holds every address, port, rate and limit; `config/dimension_sheet.json` every size the
-twin draws (design values until the rig is measured).
+twin draws (design values until the rig is measured; the rods and rings that hold the tube are a
+suggestion).
 
 ## Messages
 
