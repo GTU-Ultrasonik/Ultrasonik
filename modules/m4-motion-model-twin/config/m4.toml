@@ -4,16 +4,18 @@
 # Paths are relative to the module folder (modules/m4-motion-model-twin/). The same file works on Windows and Linux.
 
 [network]
+# The ports are the contract's (shared/contract/protocol.md). "0.0.0.0" also takes messages from
+# other devices: the control board sends `status` over Wi-Fi.
 # Trajectory program: listens for `command`, sends `target_points` and `ack`.
-trajectory_bind_host = "127.0.0.1"
+trajectory_bind_host = "0.0.0.0"
 trajectory_port = 5006
 # Model program: listens for `status`, sends `model_height`.
-model_bind_host = "127.0.0.1"
+model_bind_host = "0.0.0.0"
 model_port = 5007
-# Control board (M3): destination of `target_points`.
+# Control board (M3): destination of `target_points`. On the rig: the board's address.
 control_board_host = "127.0.0.1"
 control_board_port = 5005
-# Gateway (M5): destination of `ack` and `model_height`.
+# Gateway (M5): destination of `ack`, `model_height` and a copy of `target_points`.
 gateway_host = "127.0.0.1"
 gateway_port = 5010
 
@@ -32,16 +34,20 @@ frequency_ramp_min_s = 0.5
 wave_stop_min_s = 0.5
 
 [defaults]
-# Settings in effect when the trajectory program starts, before any command.
+# Settings in effect when the trajectory program starts, before any command: the contract's start
+# values, so the dashboard shows what M4 flies.
 mode = "hold"
 centre_mm = 500.0
-upper_amplitude_mm = 100.0
-lower_amplitude_mm = 100.0
-frequency_hz = 0.1
-rise_fall_ratio = 1.0
+upper_amplitude_mm = 150.0
+lower_amplitude_mm = 150.0
+frequency_hz = 0.2
+rise_fall_ratio = 0.5
 top_assist = 0
+feed_forward = 1
 
 [limits]
+# M4's own limits. A command must also be inside the range of the contract, which is checked first
+# (0.05 to 2 Hz, ratio 0.2 to 1).
 # Lowest and highest target height of the ball's centre (design values until the rig's
 # dimension sheet and the measured usable range are available).
 usable_min_mm = 50.0

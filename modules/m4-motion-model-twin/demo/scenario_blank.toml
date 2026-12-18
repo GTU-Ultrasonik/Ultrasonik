@@ -5,8 +5,8 @@
 #   centre           mm; the wave must stay between 50 and 950 mm
 #   upper_amplitude  mm above the centre (sine: above and below)
 #   lower_amplitude  mm below the centre (asymmetric mode only)
-#   frequency        Hz, 0.02 to 0.5
-#   rise_fall_ratio  rise time / fall time, 0.1 to 10 (asymmetric mode only)
+#   frequency        Hz, 0.05 to 0.5
+#   rise_fall_ratio  rise time / fall time, 0.2 to 1 (asymmetric mode only)
 #   top_assist       how much the top blower may help, 0 (never) to 1000 (fully)
 #
 # The ball is launched after 1 s and holds 500 mm until the first command.

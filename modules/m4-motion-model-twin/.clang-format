@@ -1,0 +1,15 @@
+# clang-format -i src/*.?pp standins/*.?pp tests/*.?pp twin/*.?pp twin/web/*.cpp
+BasedOnStyle: Google
+Standard: c++17
+IndentWidth: 4
+AccessModifierOffset: -4
+ColumnLimit: 100
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortLambdasOnASingleLine: Inline
+DerivePointerAlignment: false
+IncludeBlocks: Preserve
+SpacesBeforeTrailingComments: 2
+RemoveBracesLLVM: true
+SortIncludes: Never  # Windows headers must stay in their order

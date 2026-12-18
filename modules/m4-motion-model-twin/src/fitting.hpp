@@ -1,0 +1,59 @@
+// Characterization dataset and the fit of the plant model to it.
+//
+// The fit has three steps, each on the runs that determine it:
+//  1. speed limits:  lowest and highest steady speed of the speed sweeps;
+//  2. bottom lag:    replay the wanted speed through the lag, compare with the measured speed;
+//  3. ball:          replay every run with a ball through the model, compare the heights.
+// Steps 2 and 3 are nonlinear least squares (Levenberg-Marquardt).
+#pragma once
+#include <map>
+
+#include "config.hpp"
+
+namespace m4 {
+
+// --- Dataset -------------------------------------------------------------------------------------
+
+// One uninterrupted measurement. A height is NaN where none was measured.
+struct Run {
+    int number = 0;
+    std::string test;  // speed_sweep, speed_step, ball_step or top_assist
+    std::vector<double> time, wanted_rpm, bottom_rpm, top_power, height;
+
+    bool has_ball() const;
+};
+
+std::vector<Run> read_dataset(const fs::path& path);  // CSV; throws Error
+void write_dataset(const fs::path& path, const std::vector<Run>& runs);
+// Moves the heights back by the camera's delay: the height at t was measured at t + delay.
+Run undo_delay(Run run, double delay_s);
+// Keeps every third run with a ball back, to check the fitted model on data it has not seen.
+void split_holdout(const std::vector<Run>& runs, int every, std::vector<Run>& training,
+                   std::vector<Run>& holdout);
+
+// --- Fit -----------------------------------------------------------------------------------------
+
+struct FitResult {
+    Model model;
+    std::vector<std::string> fitted;  // names of the fitted numbers; the others keep their start
+    double height_rms = 0, height_noise = 0, speed_rms = 0;
+    std::map<std::string, double> relative_error;  // standard error / value, per ball coefficient
+    std::vector<std::string> notes;                // what to be careful about
+
+    // About 1 when the rig follows the model; well above 1 when it does not.
+    double mismatch() const { return height_rms / height_noise; }
+    bool has(const std::string& name) const {
+        return std::count(fitted.begin(), fitted.end(), name) > 0;
+    }
+    std::string json() const;
+};
+
+FitResult fit_model(const std::vector<Run>& runs, double camera_delay_s = 0,
+                    const Model& start = {});
+
+// RMS error (mm) when the model predicts each window of 2 s from its first height and the blower
+// speeds alone (R4.6).
+double prediction_error(const Model& model, const std::vector<Run>& runs, double camera_delay_s = 0,
+                        double window_s = 2.0);
+
+}  // namespace m4

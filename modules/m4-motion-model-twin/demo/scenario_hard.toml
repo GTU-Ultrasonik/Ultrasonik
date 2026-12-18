@@ -10,6 +10,7 @@ noise_mm = 2.0                               # twice the camera noise
 [[command]]
 at_s = 3
 centre = 300                                 # down while holding
+rise_fall_ratio = 1                          # for the asymmetric wave later: rise and fall equally long
 
 [[command]]
 at_s = 8
@@ -48,11 +49,11 @@ rise_fall_ratio = 0.3                        # REFUSED: rise too fast for the bl
 
 [[command]]
 at_s = 55
-rise_fall_ratio = 0.1                        # REFUSED: even faster rise
+rise_fall_ratio = 0.1                        # REFUSED: outside 0.2 to 1
 
 [[command]]
 at_s = 57
-top_assist = 3                               # full top-blower assist
+top_assist = 1000                               # full top-blower assist
 rise_fall_ratio = 0.5                        # accepted: quick rise, slow fall
 
 # --- 4. Close to the lower limit ---
@@ -67,7 +68,7 @@ centre = 200                                 # accepted: the trough was made sma
 
 [[command]]
 at_s = 75
-frequency = 0.02                             # very slow wave (50 s period)
+frequency = 0.05                             # very slow wave (20 s period)
 
 # --- 5. Large sine, game, end ---
 [[command]]
@@ -92,4 +93,4 @@ top_assist = 0
 
 [[command]]
 at_s = 114
-frequency = 0.7                              # REFUSED: outside 0.02 to 0.5 Hz
+frequency = 0.7                              # REFUSED: outside the offered range 0.02 to 0.5 Hz

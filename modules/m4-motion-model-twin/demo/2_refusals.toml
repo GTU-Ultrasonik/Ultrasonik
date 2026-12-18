@@ -32,7 +32,7 @@ mode = "circle"                              # no such mode
 
 [[command]]
 at_s = 38
-rise_fall_ratio = 20                         # outside 0.1 to 10
+rise_fall_ratio = 3                          # outside 0.2 to 1
 
 [[command]]
 at_s = 45

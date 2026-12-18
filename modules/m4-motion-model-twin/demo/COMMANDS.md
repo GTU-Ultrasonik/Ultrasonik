@@ -1,11 +1,11 @@
 # Writing commands for M4
 
 In the real system the gateway (M5) sends commands to M4. In this demo a **scenario file**
-does it: you write which command is sent at which second, save the file, and the flight is
-simulated again. The twin page opens the new flight by itself within 2 seconds.
+does it (through the same checks): you write which command is sent at which second, save the file, and the flight is
+simulated again. The twin (`m4_twin`) opens the new flight by itself.
 
 ```
-python scripts/run_scenario.py --watch --scenario demo/1_waves.toml
+m4 scenario demo/1_waves.toml --watch
 ```
 
 ## A scenario file
@@ -39,12 +39,16 @@ frequency = 0.2                              # two settings at once: sent one af
 | Setting | Values | Start value | Meaning |
 |---|---|---|---|
 | `mode` | `"hold"`, `"sine"`, `"asymmetric"`, `"game"` | `"hold"` | what the ball does |
-| `centre` | 50 to 950 (mm) | 500 | height the ball holds, or the middle of the wave |
-| `upper_amplitude` | 0 or more (mm) | 100 | how far the wave goes above the centre (sine: above and below) |
-| `lower_amplitude` | 0 or more (mm) | 100 | how far the wave goes below the centre (asymmetric only) |
-| `frequency` | 0.02 to 0.5 (Hz) | 0.1 | waves per second |
-| `rise_fall_ratio` | 0.1 to 10 | 1 | rise time / fall time (asymmetric only); 3 = slow rise, fast fall |
+| `centre` | 100 to 900 (mm) | 500 | height the ball holds, or the middle of the wave |
+| `upper_amplitude` | 0 to 400 (mm) | 150 | how far the wave goes above the centre (sine: above and below) |
+| `lower_amplitude` | 0 to 400 (mm) | 150 | how far the wave goes below the centre (asymmetric only) |
+| `frequency` | 0.05 to 0.5 (Hz) | 0.2 | waves per second |
+| `rise_fall_ratio` | 0.2 to 1 | 0.5 | rise time / fall time (asymmetric only); 0.5 = the rise takes half as long as the fall |
 | `top_assist` | 0 to 1000 | 0 | how much the top blower may help (0 = never, 1000 = fully) |
+| `feed_forward` | 0 or 1 | 1 | 1 = the blower speed a motion needs is sent along with the heights |
+
+The dashboard shows the same settings in the contract's names and units (`amp_up_mm`, `freq_hz`;
+`top_assist` from 0 to 1). The ranges are the contract's.
 
 **Modes:** `hold` keeps the ball at `centre`. `sine` is a smooth wave. `asymmetric` rises and
 falls at different speeds. `game` is the zone game: the player flies the ball with a knob;
@@ -52,7 +56,7 @@ M4 stops its wave and keeps the settings sent meanwhile for when the game ends.
 
 **When a change takes effect:** a new centre or frequency starts at once and is joined
 smoothly. A new amplitude, ratio or mode starts at the next lowest point of the wave, so at
-0.1 Hz it can take up to 10 s.
+0.2 Hz it can take up to 5 s.
 
 ## Why a command is refused
 
@@ -65,8 +69,8 @@ The terminal and the twin show the reason; the ball keeps the last good setting.
 | `centre = 100` (wave of 100 mm) | trough 0 mm is below the usable minimum 50 mm |
 | `upper_amplitude = 300` at 0.4 Hz | the blowers cannot accelerate the ball that fast; with `top_assist = 1000` it is accepted |
 | `mode = "circle"` | unknown mode; use hold, sine, asymmetric or game |
-| `rise_fall_ratio = 20` | outside the range 0.1 to 10 |
-| `top_assist = 1500` | outside the range 0 to 1000 |
+| `rise_fall_ratio = 3` | outside the range 0.2 to 1 |
+| `top_assist = 1500` | outside the range (the contract's 0 to 1) |
 | `frequency = "fast"` | must be a number |
 
 ## When the file is not flown at all
@@ -76,7 +80,7 @@ The terminal says what is wrong and which line; fix it and save again.
 | Mistake | Message |
 |---|---|
 | a misspelt setting, e.g. `amplitude = 50` | unknown setting 'amplitude'; allowed: mode, centre, ... |
-| `duration_s` written after a `[[command]]` | it belongs to the whole flight; write it above the first [[command]] |
+| `duration_s` written after a `[[command]]` | unknown setting 'duration_s'; allowed: mode, centre, ... (it belongs above the first `[[command]]`) |
 | `at_s = 40` in a 30 s flight | at_s 40 is outside the flight (0 to 30 s) |
 | `mode = sine` (no quotes) | not valid TOML (line and column) |
 

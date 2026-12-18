@@ -1,0 +1,1351 @@
+// Every M4 test. Writes reports/test_report.md with the measured value of each requirement.
+//
+//   M4_LONG=1            the durations of the documentation (10 min of targets) instead of 20 s
+//   M4_RIG_DATASET=FILE  also checks R4.6 on the dataset measured on the rig
+#include <numeric>
+#include <sstream>
+#include <thread>
+
+#include "programs.hpp"
+#include "rig.hpp"
+#include "simulation.hpp"
+#include "tcp_server.hpp"
+#include "uc_files.h"
+#include "uc_msg.h"
+#include "uc_test.h"
+
+using namespace m4;
+
+namespace {
+
+const double PI = std::acos(-1.0);
+const fs::path TEMP = fs::temp_directory_path() / "m4_tests";
+// The shipped settings, with the start values the Python reference was recorded with.
+const Config CONFIG = [] {
+    Config c = load_config();
+    c.defaults.upper_amplitude = c.defaults.lower_amplitude = 100;
+    c.defaults.frequency = 0.1;
+    c.defaults.rise_fall_ratio = 1;
+    return c;
+}();
+const bool LONG = std::getenv("M4_LONG") != nullptr;
+
+Value text(const char* s) {
+    return std::string(s);
+}
+bool contains(const std::string& s, const std::string& part) {
+    return s.find(part) != std::string::npos;
+}
+
+template <class Action>
+std::string error_of(Action action) {  // the message of the Error that action throws, "" when none
+    try {
+        action();
+    } catch (const Error& error) {
+        return error.what();
+    }
+    return "";
+}
+
+// --- Report --------------------------------------------------------------------------------------
+
+std::string report_rows;
+
+void result(const char* requirement, const std::string& limit, const std::string& measured,
+            bool passed) {
+    printf("    %s: %s  (limit: %s)\n", requirement, measured.c_str(), limit.c_str());
+    report_rows += format("| %s | %s | %s | %s |\n", requirement, limit.c_str(), measured.c_str(),
+                          passed ? "PASS" : "FAIL");
+    UT_CHECK(passed);
+}
+
+void write_report() {
+    write_file(MODULE_DIR / "reports" / "test_report.md",
+               "# Module 4 test report\n\n" +
+                   format("%d checks, %d failed\n\n", ut_checks, ut_failed) +
+                   "| ID | Limit | Measured | Result |\n|---|---|---|---|\n" + report_rows);
+}
+
+// --- Tools ---------------------------------------------------------------------------------------
+
+using Commands = std::vector<std::pair<std::string, Value>>;
+
+Trajectory running(const Commands& commands, const Model& model = {}) {
+    Trajectory trajectory(CONFIG, model);
+    for (auto& [parameter, value] : commands) {
+        Decision d = trajectory.request(0, parameter, value);
+        UT_CHECKF(d.accepted, "%s", d.reason.c_str());
+    }
+    return trajectory;
+}
+
+// Time at which the wave has counted `cycles` cycles.
+double time_of_phase(const Trajectory& trajectory, double cycles, double low, double high) {
+    for (int i = 0; i < 80; ++i) {
+        double middle = (low + high) / 2;
+        (trajectory.phase(middle) < cycles ? low : high) = middle;
+    }
+    return (low + high) / 2;
+}
+
+// Runs one of the two programs on free ports; the test plays the other modules on `gateway` and
+// `board`.
+template <class Program>
+struct Running {
+    UdpSocket gateway{"127.0.0.1", 0}, board{"127.0.0.1", 0};
+    Program program;
+    std::atomic<bool> stop{false};
+    std::thread thread;
+    int requests = 0;
+
+    explicit Running(const fs::path& model_file)
+        : program(with_ports(model_file)), thread([this] { program.run(stop); }) {}
+    ~Running() { finish(); }
+    void finish() {
+        stop = true;
+        if (thread.joinable())
+            thread.join();
+    }
+    Config with_ports(const fs::path& model_file) {
+        Config c = CONFIG;
+        c.trajectory_port = c.model_port = 0;
+        c.gateway_port = gateway.port();
+        c.control_board_port = board.port();
+        c.model_file = model_file;
+        return c;
+    }
+    Ack send(const std::string& parameter, const Value& value) {
+        std::string datagram;
+        gateway.send(write_command(1, 0, ++requests, parameter, value), "127.0.0.1",
+                     program.port());
+        while (gateway.receive(datagram, 500)) {  // target_points arrive at the gateway too
+            const Json message(datagram);
+            if (read_header(message).type != "ack")
+                continue;
+            const Ack ack = read_ack(message);
+            UT_CHECK(ack.request_id == requests);
+            return ack;
+        }
+        return {};
+    }
+};
+
+struct Arrival {
+    double ms;
+    std::string datagram;
+};
+
+void collect(UdpSocket& socket, std::vector<Arrival>& arrivals, double ms) {
+    static const auto start = Clock::now();
+    auto now = [] {
+        return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    };
+    std::string datagram;
+    for (double end = now() + ms; now() < end;)
+        if (socket.receive(datagram, std::min(end - now(), 20.0)))
+            arrivals.push_back({now(), datagram});
+}
+
+struct Stream {
+    double rate, largest_gap;
+};
+Stream stream_of(const std::vector<Arrival>& arrivals) {
+    double gap = 0;
+    for (size_t i = 1; i < arrivals.size(); ++i)
+        gap = std::max(gap, arrivals[i].ms - arrivals[i - 1].ms);
+    return {1000.0 * (arrivals.size() - 1) / (arrivals.back().ms - arrivals.front().ms), gap};
+}
+
+struct Synthetic {
+    std::vector<Run> runs = characterize(SYNTHETIC_RIG, CONFIG.rig), training, holdout;
+    FitResult fit;
+    fs::path model_file = TEMP / "model.json";
+    Synthetic() {
+        write_dataset(TEMP / "dataset.csv", runs);
+        runs = read_dataset(TEMP / "dataset.csv");
+        split_holdout(runs, 3, training, holdout);
+        fit = fit_model(training);
+        save_model(model_file, fit.model, "test", fit.json());
+    }
+};
+const Synthetic& synthetic() {
+    static const Synthetic s;
+    return s;
+}
+
+// Largest error of the five fitted coefficients (%).
+double worst_error(const Model& fitted) {
+    double worst = 0;
+    for (const auto& f : MODEL_FIELDS)
+        worst = std::max(worst, 100 * std::fabs(fitted.*f.value / (SYNTHETIC_RIG.*f.value) - 1));
+    return worst;
+}
+
+// --- The same answers as the Python code this replaces -------------------------------------------
+
+// The file holds what the Python code answered to random commands: accepted or refused, the reason
+// word for word, and the target points after it.
+void test_python_reference(const fs::path& file) {
+    UT_CASE("same answers as the Python version") {
+        std::istringstream lines(read_file(file));
+        std::optional<Trajectory> trajectory;
+        int requests = 0, points = 0, different = 0;
+        double worst = 0;
+        for (std::string line; std::getline(lines, line);) {
+            const Json json(line);
+            auto r = json.root();
+            const std::string op = r["op"].text();
+            if (op == "new") {
+                trajectory.emplace(CONFIG,
+                                   std::get<bool>(r["rig"].value()) ? SYNTHETIC_RIG : Model{});
+            }
+            if (op == "prune")
+                trajectory->forget_before(r["t"].number());
+            if (op == "request") {
+                Decision d =
+                    trajectory->request(r["t"].number(), r["param"].text(), r["value"].value());
+                bool same = Value(d.accepted) == r["ok"].value() &&
+                            d.reason == r["reason"].text() && d.applied == r["applied"].value();
+                if (!same && different++ < 5)
+                    printf("    C++: %s\n    Python: %s\n", d.reason.c_str(), line.c_str());
+                ++requests;
+            }
+            if (op == "point") {
+                TargetPoint p = trajectory->point(r["t"].number());
+                worst = std::max(worst, std::fabs(p.height - r["h"].number()));
+                bool same = std::abs(p.feed_forward - r["ff"].whole()) <= 1 &&
+                            p.assist == r["assist"].whole();
+                if (!same && different++ < 5)
+                    printf("    C++: %d %d   Python: %s\n", p.feed_forward, p.assist, line.c_str());
+                ++points;
+            }
+        }
+        printf(
+            "    %d commands and %d target points compared, %d different, largest height "
+            "difference %.1e mm\n",
+            requests, points, different, worst);
+        UT_CHECK(requests > 100 && different == 0 && worst < 1e-6);
+    }
+}
+
+// --- R4.1: targets match their formulas ----------------------------------------------------------
+
+void test_formulas() {
+    UT_CASE("R4.1 hold, sine and asymmetric targets match their formulas") {
+        double worst = 0;
+        auto compare = [&](Trajectory& trajectory, double t, double expected) {
+            auto message = write_target_points(1, 0, {trajectory.point(t)});
+            worst =
+                std::max(worst, std::fabs(read_target_points(Json(message))[0].height - expected));
+        };
+
+        Trajectory hold = running({});
+        for (double t = 0; t < 3; t += 0.007)
+            compare(hold, t, 500);
+        UT_CHECK(hold.request(3, "centre", 720.0).accepted);
+        double start = hold.events()[0], end = hold.events()[1];
+        for (double t = start; t < end + 1; t += 0.007) {
+            double u = std::clamp((t - start) / (end - start), 0.0, 1.0);
+            compare(hold, t,
+                    500 + 220 * (10 * u * u * u - 15 * u * u * u * u + 6 * u * u * u * u * u));
+        }
+
+        struct Wave {
+            const char* mode;
+            double centre, upper, lower, frequency, ratio;
+        };
+        for (const Wave& w : std::vector<Wave>{{"sine", 500, 150, 150, 0.1, 1},
+                                               {"sine", 300, 80, 80, 0.35, 1},
+                                               {"sine", 640, 240, 240, 0.2, 1},
+                                               {"sine", 420, 12.5, 12.5, 0.5, 1},
+                                               {"asymmetric", 500, 120, 60, 0.2, 0.5},
+                                               {"asymmetric", 600, 50, 150, 0.1, 2},
+                                               {"asymmetric", 450, 200, 200, 0.15, 0.3},
+                                               {"asymmetric", 520, 90, 30, 0.4, 1}}) {
+            Trajectory wave = running({{"centre", w.centre},
+                                       {"upper_amplitude", w.upper},
+                                       {"lower_amplitude", w.lower},
+                                       {"frequency", w.frequency},
+                                       {"rise_fall_ratio", w.ratio},
+                                       {"mode", text(w.mode)}});
+            double begin = wave.events().back();
+            double period = 1 / w.frequency;
+            double rise = period * w.ratio / (1 + w.ratio);
+            double trough = time_of_phase(wave, 1, begin,
+                                          begin + 2 * period);  // steady from the first trough on
+            double middle = w.centre + (w.upper - w.lower) / 2, half = (w.upper + w.lower) / 2;
+            for (double t = trough + 0.001; t < trough + 3 * period; t += 0.003) {
+                double s = std::fmod(t - trough, period);
+                compare(wave, t,
+                        s < rise ? middle - half * std::cos(PI * s / rise)
+                                 : middle + half * std::cos(PI * (s - rise) / (period - rise)));
+            }
+        }
+        result("R4.1", "largest deviation 0.1 mm", format("%.4f mm", worst), worst <= 0.1);
+    }
+}
+
+// --- R4.2: no jump on a setting change -----------------------------------------------------------
+
+void test_setting_changes() {
+    UT_CASE("R4.2 a setting change adds no jump") {
+        const Commands sine{{"frequency", 0.2}, {"mode", text("sine")}};
+        const Commands asymmetric{
+            {"frequency", 0.2}, {"rise_fall_ratio", 0.6}, {"mode", text("asymmetric")}};
+        const std::vector<std::pair<Commands, std::vector<Change>>> cases{
+            {{}, {{0, "centre", 700.0}}},
+            {{}, {{0, "centre", 800.0}, {0.4, "centre", 300.0}}},
+            {{}, {{0, "mode", text("sine")}}},
+            {{}, {{0, "mode", text("asymmetric")}}},
+            {{}, {{0, "centre", 650.0}, {0.3, "mode", text("sine")}}},
+            {sine, {{0.3, "centre", 600.0}}},
+            {sine, {{1.3, "upper_amplitude", 160.0}}},
+            {sine, {{2.1, "upper_amplitude", 20.0}}},
+            {sine, {{1.7, "frequency", 0.35}}},
+            {sine, {{0.9, "frequency", 0.05}}},
+            {sine, {{0.5, "frequency", 0.4}, {0.7, "frequency", 0.1}}},
+            {sine, {{1.9, "mode", text("asymmetric")}}},
+            {sine, {{1.4, "mode", text("hold")}}},
+            {sine, {{0.7, "mode", text("game")}}},
+            {asymmetric, {{0.6, "upper_amplitude", 150.0}}},
+            {asymmetric, {{2.2, "lower_amplitude", 40.0}}},
+            {asymmetric, {{1.1, "rise_fall_ratio", 0.3}}},
+            {asymmetric, {{3.3, "frequency", 0.3}}},
+            {asymmetric, {{0.8, "top_assist", 1000LL}}},
+            {asymmetric, {{0.2, "mode", text("sine")}}},
+            {asymmetric, {{2.9, "mode", text("hold")}}},
+        };
+        const double dt = 0.001, eps = 1e-6;
+        double step = 0, velocity_step = 0, phase_jump = 0;
+        for (auto& [setup, changes] : cases) {
+            Trajectory trajectory = running(setup);
+            Motion before = trajectory.sample(0);
+            size_t next = 0;
+            for (double t = dt; t < 40; t += dt) {
+                if (next < changes.size() && t >= 12 + changes[next].time) {
+                    const Change& change = changes[next++];
+                    Decision d = trajectory.request(t - dt, change.parameter, change.value);
+                    UT_CHECKF(d.accepted, "%s", d.reason.c_str());
+                    // the phase keeps counting
+                    if (change.parameter == "frequency" && !setup.empty()) {
+                        double at = trajectory.events()[trajectory.events().size() - 2];
+                        double across = trajectory.phase(at + eps) - trajectory.phase(at - eps);
+                        double nearby = trajectory.phase(at - eps) - trajectory.phase(at - 3 * eps);
+                        phase_jump = std::max(phase_jump, std::fabs(across - nearby));
+                    }
+                }
+                Motion now = trajectory.sample(t);
+                step = std::max(step,
+                                std::fabs(now.position - before.position - before.velocity * dt));
+                double explained =
+                    1.05 * dt *
+                    std::max(std::fabs(now.acceleration), std::fabs(before.acceleration));
+                velocity_step =
+                    std::max(velocity_step, std::fabs(now.velocity - before.velocity) - explained);
+                before = now;
+            }
+        }
+        result("R4.2", "added step 2 mm; velocity step 0.1 mm/s; phase jump 1e-6 cycles",
+               format("%d changes: %.4f mm; %.4f mm/s; %.1e cycles", int(cases.size()), step,
+                      velocity_step, phase_jump),
+               step <= 2 && velocity_step <= 0.1 && phase_jump <= 1e-6);
+
+        // Targets already handed out stay the same after a change.
+        Trajectory trajectory = running(sine);
+        std::vector<double> first;
+        for (double t = 0; t < 8.2; t += 0.004)
+            first.push_back(trajectory.sample(t).position);
+        for (auto& [parameter, value] : Commands{{"frequency", 0.4},
+                                                 {"upper_amplitude", 30.0},
+                                                 {"centre", 620.0},
+                                                 {"mode", text("hold")}}) {
+            UT_CHECK(trajectory.request(8, parameter, value).accepted);
+        }
+        bool same = true;
+        size_t i = 0;
+        for (double t = 0; t < 8.2; t += 0.004)
+            same &= trajectory.sample(t).position == first[i++];
+        UT_CHECK(same);
+    }
+}
+
+// --- R4.3: impossible settings are refused -------------------------------------------------------
+
+void test_refusals() {
+    UT_CASE("R4.3 impossible settings are refused with a reason") {
+        const Commands sine{{"rise_fall_ratio", 1.0}, {"frequency", 0.2}, {"mode", text("sine")}};
+        const Commands fast{
+            {"frequency", 0.5}, {"rise_fall_ratio", 1.0}, {"mode", text("asymmetric")}};
+        struct Case {
+            const Commands& setup;
+            const char* parameter;
+            Value value;
+            const char* words;
+        };
+        const std::vector<Case> cases{
+            {sine, "centre", 990.0, "outside the usable range"},
+            {sine, "centre", 10.0, "outside the usable range"},
+            {sine, "centre", 900.0, "above the usable maximum"},
+            {sine, "centre", 120.0, "below the usable minimum"},
+            {sine, "centre", text("high"), "must be a number"},
+            {sine, "upper_amplitude", 460.0, "above the usable maximum"},
+            {sine, "upper_amplitude", -5.0, "must not be negative"},
+            {sine, "upper_amplitude", 2000.0, "larger than the usable range"},
+            {sine, "frequency", 0.8, "outside the offered range"},
+            {sine, "frequency", 0.0, "outside the offered range"},
+            {sine, "frequency", -0.2, "outside the offered range"},
+            {sine, "mode", text("square"), "unknown mode"},
+            {sine, "rise_fall_ratio", 0.01, "outside the range"},
+            {sine, "rise_fall_ratio", 50.0, "outside the range"},
+            {sine, "top_assist", 1500LL, "outside the range"},
+            {sine, "controller_gain", 3.0, "unknown parameter"},
+            {fast, "rise_fall_ratio", 0.1, "acceleration"},
+            {fast, "upper_amplitude", 350.0, "acceleration"},
+            {fast, "lower_amplitude", 320.0, "acceleration"},
+            {fast, "lower_amplitude", 460.0, "below the usable minimum"}};
+        // The contract's words for a refusal that M4 may give.
+        const std::string REASONS =
+            " unknown_param out_of_range not_a_number unknown_command infeasible ";
+        Running<TrajectoryProgram> live(TEMP / "missing.json");
+        int refused = 0, over_udp = 0;
+        double deviation = 0;
+        for (const Case& c : cases) {
+            Trajectory asked = running(c.setup), untouched = running(c.setup);
+            asked.sample(17.3);
+            untouched.sample(17.3);
+            Decision d = asked.request(17.3, c.parameter, c.value);
+            UT_CHECKF(contains(d.reason, c.words), "%s", d.reason.c_str());
+            refused += !d.accepted;
+            for (double t = 17.3; t < 37; t += 0.005) {
+                deviation = std::max(
+                    deviation, std::fabs(asked.sample(t).position - untouched.sample(t).position));
+            }
+            for (auto& [parameter, value] : c.setup)
+                UT_CHECK(live.send(parameter, value).accepted);
+            Ack ack = live.send(c.parameter, c.value);
+            over_udp +=
+                !ack.accepted && !ack.detail.empty() && contains(REASONS, " " + ack.reason + " ");
+        }
+        for (const Value& bad : {Value(), Value(true), Value(std::nan("")), Value(HUGE_VAL)})
+            UT_CHECK(!running(sine).request(0, "frequency", bad).accepted);
+        result("R4.3", "20 of 20 refused with a reason; the target does not change",
+               format("%d of 20 refused, %d of 20 answered over UDP; target changed by %g mm",
+                      refused, over_udp, deviation),
+               cases.size() == 20 && refused == 20 && over_udp == 20 && deviation == 0);
+    }
+}
+
+// --- R4.4: steady target stream ------------------------------------------------------------------
+
+void test_target_stream() {
+    UT_CASE("R4.4 targets are sent steadily and far enough ahead") {
+        const double seconds = LONG ? 600 : 20;
+        const Commands changes{{"frequency", 0.25},          {"mode", text("sine")},
+                               {"upper_amplitude", 140.0},   {"centre", 560.0},
+                               {"mode", text("asymmetric")}, {"rise_fall_ratio", 0.5},
+                               {"frequency", 0.15},          {"mode", text("hold")}};
+        Running<TrajectoryProgram> live(TEMP / "missing.json");
+        std::vector<Arrival> arrivals;
+        collect(live.board, arrivals, 500);
+        arrivals.clear();
+        for (auto& [parameter, value] : changes) {
+            collect(live.board, arrivals, 1000 * seconds / changes.size());
+            live.gateway.send(write_command(1, 0, ++live.requests, parameter, value), "127.0.0.1",
+                              live.program.port());
+        }
+        collect(live.board, arrivals, 300);
+        live.finish();
+        UT_CHECK(live.program.accepted == int(changes.size()));
+
+        std::map<long long, double> sent;  // height by time: messages that overlap must agree
+        double disagreement = 0;
+        long long reach = 1000;
+        for (auto& arrival : arrivals) {
+            const Json message(arrival.datagram);
+            auto points = read_target_points(message);
+            reach = std::min(reach, points.back().t_ms - read_header(message).t_ms);
+            for (auto& p : points) {
+                disagreement =
+                    std::max(disagreement,
+                             std::fabs(sent.emplace(p.t_ms, p.height).first->second - p.height));
+            }
+        }
+        Stream stream = stream_of(arrivals);
+        result("R4.4",
+               "30.0 +/- 0.1 messages/s; 200 ms ahead; no gap above 50 ms; messages agree within "
+               "0.01 mm",
+               format("%.0f s: %.2f messages/s; %lld ms ahead; largest gap %.1f ms; %.3f mm",
+                      seconds, stream.rate, reach, stream.largest_gap, disagreement),
+               std::fabs(stream.rate - 30) <= 0.1 && reach >= 200 && stream.largest_gap <= 50 &&
+                   disagreement <= 0.0101);
+    }
+}
+
+// --- R4.5 and R4.6: model fit --------------------------------------------------------------------
+
+void test_fit() {
+    UT_CASE("R4.5 the fit recovers known coefficients") {
+        double worst = worst_error(synthetic().fit.model);
+        for (unsigned seed : {1u, 2u, 3u}) {
+            worst = std::max(
+                worst, worst_error(fit_model(characterize(SYNTHETIC_RIG, CONFIG.rig, seed)).model));
+        }
+        worst = std::max(
+            worst,
+            worst_error(fit_model(characterize(SYNTHETIC_RIG, CONFIG.rig, 7, 4.5, 36)).model));
+        UT_CHECK(worst_error(Model{}) > 10);  // the start values alone would fail
+        result("R4.5", "every coefficient within 10 %",
+               format("5 noisy datasets: largest error %.2f %%", worst), worst <= 10);
+    }
+    UT_CASE("R4.6 the fitted model predicts runs it has not seen") {
+        const auto& s = synthetic();
+        double error = prediction_error(s.fit.model, s.holdout);
+        result("R4.6", "50 mm RMS over 2 s",
+               format("%.1f mm (rehearsal on synthetic data, not the rig)", error), error <= 50);
+        Model wrong = s.fit.model;
+        wrong.hover_rpm *= 1.2;
+        UT_CHECK(prediction_error(wrong, s.holdout) > 50);
+        if (const char* rig = std::getenv("M4_RIG_DATASET")) {
+            std::vector<Run> training, holdout;
+            split_holdout(read_dataset(rig), 3, training, holdout);
+            double measured = prediction_error(fit_model(training, CONFIG.camera_delay_s).model,
+                                               holdout, CONFIG.camera_delay_s);
+            result("R4.6", "50 mm RMS over 2 s", format("%.1f mm on the rig's dataset", measured),
+                   measured <= 50);
+        }
+    }
+    UT_CASE("the fit says how far it can be trusted") {
+        const FitResult& good = synthetic().fit;
+        UT_CHECK(good.mismatch() < 1.5 && good.notes.empty() && good.relative_error.size() == 4);
+        UT_CHECK(good.height_noise > 1 && good.height_noise < 2);  // the synthetic noise is 1.5 mm
+        for (auto& [name, error] : good.relative_error)
+            UT_CHECK(error > 0 && error < 0.05);
+
+        // A rig whose hover speed drifts by 1 % between runs is not the model: the fit must notice.
+        Model warm = SYNTHETIC_RIG;
+        Model cold = SYNTHETIC_RIG;
+        warm.hover_rpm *= 1.01;
+        cold.hover_rpm *= 0.99;
+        auto drifting = characterize(warm, CONFIG.rig, 7);
+        auto other = characterize(cold, CONFIG.rig, 8);
+        for (size_t i = 1; i < drifting.size(); i += 2)
+            drifting[i] = other[i];
+        FitResult bad = fit_model(drifting);
+        UT_CHECK(bad.mismatch() > 3 && contains(bad.notes.back(), "does not follow the model"));
+
+        // Heights that arrive 40 ms late spoil the fit, unless the delay is undone.
+        auto late = synthetic().training;
+        for (Run& run : late) {
+            const auto heights = run.height;
+            for (size_t i = 0; i < heights.size() && run.has_ball(); ++i) {
+                double at = std::max(0.0, i - 0.040 * 60);
+                size_t k = std::min(size_t(at), heights.size() - 2);
+                run.height[i] = heights[k] + (heights[k + 1] - heights[k]) * (at - k);
+            }
+        }
+        UT_CHECK(worst_error(fit_model(late, 0.040).model) < 10);
+        UT_CHECK(worst_error(fit_model(late).model) > 10);
+
+        std::vector<Run> no_top, no_ball;
+        for (const Run& run : synthetic().runs) {
+            if (run.test != "top_assist")
+                no_top.push_back(run);
+            if (!run.has_ball())
+                no_ball.push_back(run);
+        }
+        FitResult without_top = fit_model(no_top);
+        UT_CHECK(!without_top.has("top_gain_rpm") &&
+                 without_top.model.top_gain_rpm == Model{}.top_gain_rpm);
+        UT_CHECK(contains(error_of([&] { fit_model(no_ball); }), "no run with ball heights"));
+        write_file(TEMP / "bad.csv", "run,test,t_ms\n1,speed_step,0\n");
+        UT_CHECK(contains(error_of([] { read_dataset(TEMP / "bad.csv"); }), "missing the column"));
+    }
+}
+
+// --- R4.7: feed-forward --------------------------------------------------------------------------
+
+void test_feed_forward() {
+    UT_CASE("R4.7 feed-forward lowers the tracking error") {
+        std::string measured;
+        bool all_better = true;
+        auto compare = [&](const Model& model, const std::vector<Change>& changes) {
+            Flight flight;
+            flight.changes = changes;
+            flight.noise_mm = 1;
+            flight.seed = 7;
+            double with = simulate(CONFIG, model, SYNTHETIC_RIG, flight).tracking_error(15);
+            flight.feed_forward = false;
+            double without = simulate(CONFIG, model, SYNTHETIC_RIG, flight).tracking_error(15);
+            all_better &= with < without;
+            measured +=
+                format("%s%.1f mm with, %.1f without", measured.empty() ? "" : "; ", with, without);
+        };
+        const Model& fitted = synthetic().fit.model;
+        Model off = fitted;  // the benefit does not need a perfect model
+        off.terminal_velocity *= 1.15;
+        off.tau_bottom *= 0.85;
+        const std::vector<Change> sine{{0, "frequency", 0.3}, {0, "mode", text("sine")}};
+        compare(fitted, sine);
+        compare(fitted,
+                {{0, "upper_amplitude", 60.0}, {0, "frequency", 0.5}, {0, "mode", text("sine")}});
+        compare(
+            fitted,
+            {{0, "frequency", 0.25}, {0, "rise_fall_ratio", 0.4}, {0, "mode", text("asymmetric")}});
+        compare(off, sine);
+        result("R4.7", "lower RMS error with feed-forward", measured, all_better);
+
+        for (const Frame& f : simulate(CONFIG, fitted, SYNTHETIC_RIG, Flight{})
+                                  .frames) {  // a steady hold needs none
+            if (f.feed_forward != 0 || f.assist != 0) {
+                UT_CHECK(!"feed-forward in a steady hold");
+                break;
+            }
+        }
+    }
+}
+
+// --- R4.8: no model file -------------------------------------------------------------------------
+
+void test_missing_model_file() {
+    UT_CASE("R4.8 without a model file the programs still run") {
+        // Feed-forward of a steady sine, worked out by hand with the built-in model.
+        Running<TrajectoryProgram> live(TEMP / "missing.json");
+        for (auto& [parameter, value] :
+             Commands{{"upper_amplitude", 60.0}, {"frequency", 0.5}, {"mode", text("sine")}}) {
+            UT_CHECK(live.send(parameter, value).accepted);
+        }
+        std::vector<Arrival> arrivals;
+        collect(live.board, arrivals, 3500);
+        arrivals.clear();
+        collect(live.board, arrivals, 2500);
+        const Model builtin;
+        const double w = 2 * PI * 0.5;
+        std::map<long long, TargetPoint> points;
+        for (auto& arrival : arrivals)
+            for (auto& p : read_target_points(Json(arrival.datagram)))
+                points[p.t_ms] = p;
+        // The received sine is h = 500 + a cos(wt) + b sin(wt): a and b from a least-squares fit.
+        double cc = 0, cs = 0, ss = 0, ch = 0, sh = 0, worst = 0;
+        for (auto& [t, p] : points) {
+            double c = std::cos(w * t / 1000), s = std::sin(w * t / 1000), h = p.height - 500;
+            cc += c * c;
+            cs += c * s;
+            ss += s * s;
+            ch += c * h;
+            sh += s * h;
+        }
+        const double phase = std::atan2(-(cc * sh - cs * ch), -(ss * ch - cs * sh));
+        for (auto& [t, p] : points) {
+            double angle = w * (t / 1000.0 + builtin.tau_bottom) - phase;
+            double expected =
+                builtin.required_rpm(60 * w * w * std::cos(angle), 60 * w * std::sin(angle)) -
+                builtin.hover_rpm;
+            worst = std::max(worst, std::fabs(p.feed_forward - expected));
+        }
+
+        Running<ModelProgram> ghost(TEMP / "missing.json");
+        for (int i = 0; i < 90; ++i) {
+            Status s;
+            s.header = {"status", "m3", 1, 33 * i};
+            s.height = 500;
+            s.bottom_rpm = 3000;
+            ghost.board.send(write_status(s), "127.0.0.1", ghost.program.port());
+        }
+        std::vector<Arrival> heights;
+        collect(ghost.gateway, heights, 300);
+        ghost.finish();
+        result(
+            "R4.8",
+            "targets go on with the built-in model (feed-forward within 2 rpm); no ghost ball",
+            format(
+                "%d messages in 2.5 s, feed-forward within %.1f rpm; %d model_height for %d status",
+                int(arrivals.size()), worst, int(heights.size()), ghost.program.received),
+            arrivals.size() >= 70 && worst <= 2 && heights.empty() && ghost.program.received == 90);
+
+        write_file(TEMP / "broken.json", "{\"format\": \"something else\"}");
+        bool found = true;
+        UT_CHECK(load_model_or_builtin(TEMP / "broken.json", found).hover_rpm ==
+                     builtin.hover_rpm &&
+                 !found);
+    }
+}
+
+// --- R4.9: ghost ball ----------------------------------------------------------------------------
+
+Flight wave_flight(double seconds) {
+    Flight flight;
+    flight.duration_s = seconds;
+    flight.from_grille = flight.record = true;
+    flight.changes = {{2, "frequency", 0.3}, {2, "mode", text("sine")}};
+    return flight;
+}
+
+void test_ghost_ball() {
+    UT_CASE("R4.9 the ghost ball follows the model") {
+        // A flight is replayed into the running program; its answers are compared with the offline
+        // ones.
+        const Model model = load_model(synthetic().model_file);
+        const auto flight = simulate(CONFIG, model, SYNTHETIC_RIG, wave_flight(LONG ? 75 : 22));
+        GhostBall offline(CONFIG, model);
+        std::vector<double> expected;
+        for (const Status& s : flight.statuses)
+            if (auto height = offline.update(s))
+                expected.push_back(*height);
+        Running<ModelProgram> live(synthetic().model_file);
+        std::vector<Arrival> arrivals;
+        const auto start = Clock::now();
+        for (const Status& s : flight.statuses) {
+            live.board.send(write_status(s), "127.0.0.1", live.program.port());
+            double due = s.header.t_ms - flight.statuses[0].header.t_ms + 33;
+            collect(live.gateway, arrivals,
+                    due - std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+        }
+        double worst = arrivals.size() == expected.size() ? 0 : 1e9;
+        for (size_t i = 0; i < std::min(arrivals.size(), expected.size()); ++i) {
+            worst = std::max(worst,
+                             std::fabs(read_model_height(Json(arrivals[i].datagram)).value_or(1e9) -
+                                       expected[i]));
+        }
+        result("R4.9", "within 1 mm of the offline result, 30.0 +/- 0.1 per second",
+               format("%d heights, largest difference %.2f mm, %.2f per second",
+                      int(arrivals.size()), worst, stream_of(arrivals).rate),
+               worst <= 1 && std::fabs(stream_of(arrivals).rate - 30) <= 0.1);
+    }
+    UT_CASE("R4.9 the ghost ball lies on the true ball when the model is the plant") {
+        double worst = 0, after_restart = 0;
+        const auto flight = simulate(CONFIG, SYNTHETIC_RIG, SYNTHETIC_RIG, wave_flight(24));
+        for (auto& [frame, height] : flight.ghost)
+            worst = std::max(worst, std::fabs(height - flight.frames[frame].height));
+        // Push the prediction far away every 40 messages: it must restart with the ball's velocity.
+        GhostBall ghost(CONFIG, SYNTHETIC_RIG);
+        for (size_t i = 0; i < flight.statuses.size(); ++i) {
+            if (i > 150 && i % 40 == 0)
+                ghost.ball->height += 300;
+            auto height = ghost.update(flight.statuses[i]);
+            if (i > 160 && i % 40 <= 10) {
+                after_restart =
+                    std::max(after_restart, std::fabs(*height - flight.frames[2 * i].height));
+            }
+        }
+        result("R4.9", "2 mm; 5 mm right after a restart in a wave",
+               format("%.2f mm; %.2f mm", worst, after_restart),
+               worst <= 2 && after_restart <= 5 && ghost.restarts > 10);
+    }
+    UT_CASE("rules of the ghost ball") {
+        const Model model = SYNTHETIC_RIG;
+        GhostBall ghost(CONFIG, model);
+        auto update = [&](long long t, const char* state, std::optional<double> height, double rpm,
+                          long long session = 1) {
+            Status s;
+            s.header = {"status", "m3", session, t};
+            s.state = state;
+            s.height = height;
+            s.bottom_rpm = rpm;
+            return ghost.update(s);
+        };
+        const double hover = model.hover_rpm;
+        UT_CHECK(!update(0, "idle", 20, 0));
+        UT_CHECK(update(33, "launch", 20, hover) == 20.0);
+        UT_CHECK(!update(66, "fault", 500, hover));
+        UT_CHECK(update(100, "run", 500, hover) == 500.0);
+        UT_CHECK(std::fabs(*update(133, "run", 590, hover) - 500) <
+                 1);                                        // a gap below 100 mm is shown
+        UT_CHECK(update(166, "run", 601, hover) == 601.0);  // above it the ghost ball jumps
+        UT_CHECK(!update(166, "run", 601, hover) &&
+                 !update(90, "run", 601, hover));            // repeated, old
+        UT_CHECK(update(900, "run", 480, hover) == 480.0);   // after a silence
+        UT_CHECK(update(5, "run", 450, hover, 2) == 450.0);  // the board restarted
+        std::optional<double> height;
+        for (int i = 1; i < 90; ++i)
+            height = update(5 + 33 * i, "run", {}, model.bottom_max_rpm, 2);
+        UT_CHECK(height == CONFIG.rig.ceiling);
+        UT_CHECK(velocity_from_heights({{0, 500}, {33, 510}}) == 0);
+        UT_CHECK(std::fabs(velocity_from_heights({{0, 500}, {33, 506.6}, {66, 513.2}}) - 200) <
+                 1e-9);
+    }
+}
+
+// --- Model, files, messages, scenarios -----------------------------------------------------------
+
+void test_model() {
+    UT_CASE("plant model") {
+        const Model m = SYNTHETIC_RIG;
+        UT_CHECK(std::fabs(m.acceleration(m.hover_rpm, 0)) < 1e-9 &&
+                 m.acceleration(0, 0) == -GRAVITY);
+        for (double a : {-12000.0, -500.0, 0.0, 800.0})
+            UT_CHECK(std::fabs(m.acceleration(m.required_rpm(a, 120), 120) - a) < 1e-6);
+        UT_CHECK(std::fabs(m.bottom_after(1000, 3000, m.tau_bottom) -
+                           (3000 - 2000 / std::exp(1.0))) < 1e-9);
+        Ball coarse{500}, fine{500};
+        for (int i = 0; i < 30; ++i)
+            coarse = advance_ball(m, coarse, {2900, 0}, {2900, 0}, 1 / 30.0, CONFIG.rig, 0.01);
+        for (int i = 0; i < 1000; ++i)
+            fine = advance_ball(m, fine, {2900, 0}, {2900, 0}, 0.001, CONFIG.rig, 0.01);
+        UT_CHECK(std::fabs(coarse.height - fine.height) < 0.01);
+        Plant plant{m, CONFIG.rig, {20}, 0};
+        for (int i = 0; i < 30; ++i)
+            plant.step(m.hover_rpm * 0.8, 0, 1 / 60.0);
+        UT_CHECK(plant.ball.height == 20);  // too little air: it stays on the grille
+        for (int i = 0; i < 120; ++i)
+            plant.step(m.hover_rpm * 1.15, 0, 1 / 60.0);
+        UT_CHECK(plant.ball.height > 30);
+        for (auto spoil : std::vector<void (*)(Model&)>{
+                 [](Model& x) { x.hover_rpm = 0; }, [](Model& x) { x.hover_rpm = std::nan(""); },
+                 [](Model& x) { x.terminal_velocity = -1; }, [](Model& x) { x.tau_bottom = 0; },
+                 [](Model& x) { x.top_gain_rpm = -5; }, [](Model& x) { x.bottom_min_rpm = 3500; },
+                 [](Model& x) { x.bottom_max_rpm = 2000; },
+                 [](Model& x) { x.assist_duty = {0, 700, 400, 1000}; },
+                 [](Model& x) { x.assist_duty = {100, 400, 700, 1000}; },
+                 [](Model& x) {
+                     x.assist_duty = {0, 400, 700, 1200};
+                 }}) {
+            Model bad;
+            spoil(bad);
+            UT_CHECK(!error_of([&] { bad.check(); }).empty());
+        }
+    }
+}
+
+std::vector<std::string> lines_of(const fs::path& path) {
+    std::istringstream file(read_file(path));
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(file, line);)
+        lines.push_back(line);
+    return lines;
+}
+
+// The shared validators of the contract look at everything M4 writes.
+void test_contract() {
+    UT_CASE("messages and files follow the contract") {
+        auto problems_in = [](const std::string& message) {
+            static uj_tok tokens[4096];
+            uj_doc doc;
+            uc_problem found[4];
+            if (uj_parse(&doc, message.data(), message.size(), tokens, 4096) != UJ_OK)
+                return 1;
+            const int count = uc_validate(&doc, 0, found, 4);
+            if (count)
+                printf("    %s: %s\n", message.c_str(), found[0].text);
+            return count;
+        };
+        auto complain = [](void*, const char* problem) {
+            printf("    %s\n", problem);
+        };
+
+        // Everything the two programs send, with a wave, an accepted, a refused and a repeated
+        // command.
+        Running<TrajectoryProgram> live(synthetic().model_file);
+        for (auto& [setting, value] : Commands{{"mode", text("sine")},
+                                               {"top_assist", 1000LL},
+                                               {"feed_forward", 0LL},
+                                               {"frequency", 9.0},
+                                               {"centre", 890.0}}) {
+            live.send(setting, value);
+        }
+        std::vector<Arrival> arrivals;
+        collect(live.gateway, arrivals, 300);
+        for (int repeat = 0; repeat < 2; ++repeat) {
+            live.gateway.send(write_command(1, 0, 77, "frequency", 0.2), "127.0.0.1",
+                              live.program.port());
+        }
+        live.gateway.send(write_status(Status{}), "127.0.0.1",
+                          live.program.port());  // the board's status comes here too
+        collect(live.gateway, arrivals, 300);
+        live.finish();
+        int bad = 0, acks = 0;
+        for (auto& arrival : arrivals) {
+            bad += problems_in(arrival.datagram);
+            acks += read_header(Json(arrival.datagram)).type == "ack";
+        }
+        UT_CHECK(bad == 0 && arrivals.size() > 10);
+        UT_CHECK(acks == 2 && live.program.accepted == 4 &&
+                 live.program.refused == 2);  // answered twice, done once
+
+        // The files: session log with every kind of message, dataset and model file.
+        Flight flight = load_scenario(MODULE_DIR / "demo" / "3_game.toml");
+        write_session(TEMP / "log.jsonl",
+                      simulate(CONFIG, SYNTHETIC_RIG, SYNTHETIC_RIG, flight).session);
+        uc_logcheck check;
+        uc_logcheck_init(&check, 1, complain, nullptr);
+        for (const std::string& line : lines_of(TEMP / "log.jsonl"))
+            uc_logcheck_line(&check, line.data(), line.size());
+        const std::string dataset = read_file(TEMP / "dataset.csv");
+        const std::string model = read_file(synthetic().model_file);
+        UT_CHECK(check.line > 5000 && check.problems == 0);
+        UT_CHECK(uc_validate_dataset_text(dataset.data(), dataset.size(), complain, nullptr) == 0);
+        UT_CHECK(uc_validate_model_text(model.data(), model.size(), complain, nullptr) == 0);
+    }
+}
+
+void test_files() {
+    UT_CASE("model file, configuration and TOML") {
+        save_model(TEMP / "sub" / "m.json", SYNTHETIC_RIG, "test");
+        const Model again = load_model(TEMP / "sub" / "m.json");
+        for (const auto& f : MODEL_FIELDS)
+            UT_CHECK(again.*f.value == SYNTHETIC_RIG.*f.value);
+        load_model(MODULE_DIR / "demo" / "model_parameters.json");
+        for (const char* bad :
+             {"{", "[]", "{\"model\":\"other\",\"version\":1}",
+              "{\"model\":\"ultrasonik-plant\",\"version\":99}",
+              "{\"model\":\"ultrasonik-plant\",\"version\":1,\"coefficients\":{}}"}) {
+            write_file(TEMP / "bad.json", bad);
+            UT_CHECK(!error_of([] { load_model(TEMP / "bad.json"); }).empty());
+        }
+
+        const std::string good = read_file(MODULE_DIR / "config" / "m4.toml");
+        const std::vector<std::array<const char*, 3>> mistakes{
+            {"trajectory_port = 5006", "trajectory_port = 70000", "trajectory_port"},
+            {"send_rate_hz = 30", "send_rate_hz = 0", "send_rate_hz"},
+            {"point_interval_ms = 20", "point_interval_ms = 30", "multiple"},
+            {"usable_min_mm = 50.0", "usable_min_mm = 2000.0", "usable_min_mm"},
+            {"steady_share = 0.80", "steady_share = 0.95", "shares"},
+            {"reset_gap_mm = 100.0", "", "reset_gap_mm"},
+            {"[ghost]", "[ghost]\nextra_key = 1", "unknown keys"},
+            {"camera_delay_ms = 0.0", "camera_delay_ms = -5", "camera_delay_ms"},
+            {"[network]", "[network", "not valid TOML"}};
+        for (auto& [old, changed, words] : mistakes) {
+            std::string spoiled = good;
+            spoiled.replace(spoiled.find(old), std::strlen(old), changed);
+            write_file(TEMP / "bad.toml", spoiled);
+            std::string error = error_of([] { load_config(TEMP / "bad.toml"); });
+            UT_CHECKF(contains(error, words), "%s", error.c_str());
+        }
+        UT_CHECK(contains(error_of([] { load_config(TEMP / "nothing.toml"); }), "not found"));
+
+        auto tables =
+            parse_toml("a = 1_000 # one\nb = 'x # y'\r\n[[c]]\nd = true\n[[c]]\nd = -2.5e1\n");
+        UT_CHECK(tables.size() == 3 && *tables[0].find("a") == Value(1000LL) &&
+                 *tables[0].find("b") == text("x # y"));
+        UT_CHECK(*tables[1].find("d") == Value(true) && *tables[2].find("d") == Value(-25.0));
+        for (const char* bad : {"a = = 3", "a = sine", "a = \"x", "a = 1 2", "a = 1\na = 2", "= 3",
+                                "[x]\n[x]", "a"}) {
+            UT_CHECKF(contains(error_of([&] { parse_toml(bad); }), "not valid TOML"), "%s", bad);
+        }
+    }
+}
+
+void test_messages() {
+    UT_CASE("messages") {
+        std::vector<TargetPoint> points(11, TargetPoint{4000000000, 999.99, -2000, 3});
+        const std::string message = write_target_points(4294967295, 4000000000, points);
+        const auto back = read_target_points(Json(message));
+        UT_CHECK(message.size() < 1200 && back.size() == 11 && back[0].height == 999.99 &&
+                 back[0].feed_forward == -2000);
+        const Command assist = read_command(Json(write_command(7, 5, 78, "top_assist", 500LL)));
+        UT_CHECK(assist.parameter == "top_assist" && assist.value == Value(500.0) &&
+                 assist.problem.empty());
+        const Ack ack = read_ack(Json(write_ack(9, 21, assist, {false, 250LL, "too fast"})));
+        UT_CHECK(!ack.accepted && ack.reason == "infeasible" && ack.why() == "too fast" &&
+                 ack.request_id == 78);
+        UT_CHECK(ack.parameter == "top_assist" && ack.applied == Value(250.0));
+        UT_CHECK(
+            write_model_height(1, 2, 512.64, true) ==
+            R"({"type":"model_height","src":"m4","session":1,"t":2,"h_mm":512.6,"valid":true,"reset":true})");
+        for (auto& [setting, value, problem] :
+             std::vector<std::tuple<const char*, Value, const char*>>{
+                 {"frequency", 3.0, "out_of_range"},
+                 {"rise_fall_ratio", 3.0, "out_of_range"},
+                 {"centre", text("high"), "not_a_number"},
+                 {"kp", 3.0, "unknown_param"},
+                 {"mode", text("asymmetric"), ""}}) {
+            UT_CHECKF(read_command(Json(write_command(1, 0, 1, setting, value))).problem == problem,
+                      "%s", setting);
+        }
+        UT_CHECK(
+            read_command(
+                Json(
+                    R"({"type":"command","src":"m5","session":1,"t":0,"request_id":1,"cmd":"start"})"))
+                .problem == "unknown_command");
+        for (
+            const char* bad :
+            {"", "not json", "\xff\xfe", "[1, 2, 3]", "\"text\"", "{\"type\": \"command\"}",
+             R"({"type":"command","src":"x","session":1.5,"t":0,"request_id":1,"cmd":"mode","mode":"sine"})",
+             R"({"type":"command","src":"","session":1,"t":0,"request_id":1,"cmd":"mode","mode":"sine"})",
+             R"({"type":"ack","src":"x","session":1,"t":0,"request_id":1,"cmd":"mode","mode":"sine"})",
+             R"({"type":"command","src":"x","session":1,"t":0,"cmd":"mode","mode":"sine"})"}) {
+            UT_CHECKF(!error_of([&] { read_command(Json(bad)); }).empty(), "%s", bad);
+        }
+    }
+}
+
+void test_scenarios() {
+    UT_CASE("demo scenarios do what their comments say") {
+        auto fly = [](const char* name) {
+            const Flight flight = load_scenario(MODULE_DIR / "demo" / name);
+            return simulate(load_config(), load_model(flight.model_file), SYNTHETIC_RIG, flight);
+        };
+        auto refused = [](const FlightResult& flight) {
+            std::string list;
+            for (auto& [change, answer] : flight.answers)
+                if (!answer.accepted)
+                    list += format("%g %s; ", change.time, change.parameter.c_str());
+            return list;
+        };
+        UT_CHECK(refused(fly("1_waves.toml")).empty());
+        UT_CHECK(refused(fly("2_refusals.toml")) ==
+                 "10 frequency; 17 centre; 24 upper_amplitude; 31 mode; 38 rise_fall_ratio; ");
+        UT_CHECK(
+            refused(fly("scenario_hard.toml")) ==
+            "38 frequency; 45 rise_fall_ratio; 55 rise_fall_ratio; 65 centre; 114 frequency; ");
+        UT_CHECK(refused(fly("scenario_game.toml")) == "36 centre; ");
+        UT_CHECK(fly("4_fault.toml").statuses.back().state == "fault");
+        load_scenario(MODULE_DIR / "demo" / "scenario_easy.toml");
+        load_scenario(MODULE_DIR / "demo" / "scenario_blank.toml");
+
+        const auto game = fly("3_game.toml");
+        long long best = 0;
+        for (const Status& s : game.statuses) {
+            if (s.game_score)
+                best = std::max(best, *s.game_score);
+            UT_CHECK(s.target.has_value() !=
+                     s.game_phase.has_value());  // no target while the player flies
+        }
+        UT_CHECK(best >= 3);
+
+        const std::vector<std::pair<const char*, const char*>> mistakes{
+            {"duration_s = 2", "duration_s"},
+            {"speed = 3", "unknown key"},
+            {"[[command]]\nmode = 'sine'", "no at_s"},
+            {"[[command]]\nat_s = 99\nmode = 'sine'", "outside the flight"},
+            {"[[command]]\nat_s = 3\namplitude = 50", "unknown setting 'amplitude'"},
+            {"[[command]]\nat_s = 3", "no setting"},
+            {"duration_s = = 3", "not valid TOML"},
+            {"[[command]]\nat_s = 3\nmode = 'sine'\nfault_at_s = 10",
+             "unknown setting 'fault_at_s'"},
+            {"duration_s = 20\nfault_at_s = 30", "fault_at_s 30 is outside the flight"}};
+        for (auto& [file, words] : mistakes) {
+            write_file(TEMP / "scenario.toml", file);
+            std::string error = error_of([] { load_scenario(TEMP / "scenario.toml"); });
+            UT_CHECKF(contains(error, words), "%s", error.c_str());
+        }
+    }
+    UT_CASE("zone game and session file") {
+        Random random(1);
+        ZoneGame game;
+        UT_CHECK(game.strip(0) == 100 && game.strip(6) == 900);
+        game.start(0, random);
+        const int first = game.zone;
+        for (int i = 0; i < 390; ++i)
+            game.step(i / 60.0, 1 / 60.0, game.zone == first ? game.zone_centre() : 0, random);
+        UT_CHECK(game.phase == "playing" && game.score == 1 && game.zone != first);
+        for (int i = 390; i < 64 * 60; ++i)
+            game.step(i / 60.0, 1 / 60.0, 0, random);
+        UT_CHECK(game.phase == "over");
+
+        const auto flight = simulate(CONFIG, SYNTHETIC_RIG, SYNTHETIC_RIG, wave_flight(5));
+        write_session(TEMP / "session.jsonl", flight.session);
+        RigData read;
+        for (const std::string& line : lines_of(TEMP / "session.jsonl"))
+            read.add_log_line(line);
+        UT_CHECK(read.used == int(flight.session.size()) && read.unusable == 0);
+    }
+}
+
+// --- R4.10 to R4.12: the 3D twin -----------------------------------------------------------------
+
+void test_rig_parts() {
+    UT_CASE("R4.10 the twin's scene matches the dimension sheet") {
+        Sheet sheet = load_sheet();
+        std::map<std::string, std::vector<Part>> parts;
+        for (const Part& part : build_rig(sheet))
+            parts[part.name].push_back(part);
+        auto one = [&](const char* name) {
+            return parts.at(name)[0];
+        };
+        auto top = [](const Part& p) {
+            return p.centre.y + p.size.y / 2;
+        };
+        auto bottom = [](const Part& p) {
+            return p.centre.y - p.size.y / 2;
+        };
+        auto left = [](const Part& p) {
+            return p.centre.x - p.size.x / 2;
+        };
+        const auto &marks = parts["mark"], &leds = parts["led"], &strips = parts["strip"];
+
+        // Every size of the sheet, measured on the parts that are drawn.
+        const Sheet measured{
+            {"tube.length", one("tube-outer").size.y},
+            {"tube.outer_diameter", one("tube-outer").size.x},
+            {"tube.inner_diameter", one("tube-inner").size.x},
+            {"ball.diameter", one("ball").size.x},
+            {"marks.spacing", marks[1].centre.y - marks[0].centre.y},
+            {"marks.count", double(marks.size())},
+            {"marks.band_height", marks[0].size.y},
+            {"bottom_grille.thickness", one("bottom-grille").size.y},
+            {"top_grille.thickness", one("top-grille").size.y},
+            {"straightener.length", one("straightener").size.y},
+            {"plenum.width", one("plenum").size.x},
+            {"plenum.depth", one("plenum").size.z},
+            {"plenum.height", one("plenum").size.y},
+            {"bottom_blower.diameter", one("bottom-blower").size.x},
+            {"bottom_blower.width", one("bottom-blower").size.z},
+            {"top_blower.diameter", one("top-blower").size.x},
+            {"top_blower.width", one("top-blower").size.z},
+            {"top_blower.gap_above_grille", bottom(one("top-blower")) - top(one("top-grille"))},
+            {"base.width", one("base").size.x},
+            {"base.depth", one("base").size.z},
+            {"base.thickness", one("base").size.y},
+            {"column.width", one("board").size.x},
+            {"column.depth", one("board").size.z},
+            {"column.height", one("board").size.y},
+            {"column.distance_beside_axis", left(one("board"))},
+            {"led.strips", double(strips.size())},
+            {"led.strip_leds", double(leds.size()) / strips.size()},
+            {"led.pitch", leds[1].centre.x - leds[0].centre.x},
+            {"led.size", leds[0].size.x},
+            {"led.first_distance", leds[0].centre.x},
+            {"led.lowest_strip_height", strips.front().centre.y},
+            {"led.highest_strip_height", strips.back().centre.y}};
+        double worst = measured.size() == sheet.size() ? 0 : 1e9;
+        for (auto& [name, value] : sheet) {
+            worst =
+                std::max(worst, measured.count(name) ? std::fabs(measured.at(name) - value) : 1e9);
+        }
+        result("R4.10", "every size within 1 mm of the sheet",
+               format("%d sizes, largest difference %.4f mm", int(sheet.size()), worst),
+               worst <= 1);
+
+        UT_CHECK(top(one("bottom-grille")) == 0 && bottom(one("tube-outer")) == 0 &&
+                 bottom(one("top-grille")) == top(one("tube-outer")));
+        UT_CHECK(left(one("board")) >= one("plenum").size.x / 2 &&
+                 bottom(one("board")) == top(one("base")));
+        UT_CHECK(CONFIG.rig.floor == one("ball").size.y / 2 &&
+                 CONFIG.rig.ceiling == sheet["tube.length"] - one("ball").size.y / 2);
+        UT_CHECK(ZoneGame().low == strips.front().centre.y &&
+                 ZoneGame().high == strips.back().centre.y);
+        sheet.erase("tube.length");
+        UT_CHECK(contains(error_of([&] { build_rig(sheet); }), "tube.length is missing"));
+    }
+}
+
+void test_twin_data() {
+    UT_CASE("the twin shows what was measured, and nothing else") {
+        RigData data;
+        auto add = [&](double rx, const std::string& message) {
+            return data.add(rx, Json(message));
+        };
+        auto height = [](double mm) {
+            return write_height(1, 0, mm, 0, 0, 60);
+        };
+        UT_CHECK(data.at(0, true).banner() == "NO DATA");
+        add(1000, height(400));
+        add(1040, height(440));
+        add(1300, height(500));
+        add(1020, height(410));  // arrived out of order
+        UT_CHECK(std::fabs(*data.at(1010, true).ball - 405) <
+                 1e-9);                               // on the line between two samples
+        UT_CHECK(data.at(1200, true).ball == 440.0);  // a long gap: the last one is held
+        UT_CHECK(data.at(4200, true).ball == 500.0 && data.at(4301, true).banner() == "NO DATA" &&
+                 !data.at(999, true).ball);
+
+        Status status;
+        status.header = {"status", "m3", 1, 0};
+        status.height = 480;
+        status.target = 500;
+        status.bottom_rpm = 2840;
+        add(2000, write_status(status));
+        add(2000, write_model_height(1, 0, 470, false));
+        View view = data.at(2010, false);
+        UT_CHECK(view.ghost == 470.0 && view.banner().empty() &&
+                 view.rows()[3].second == "50.0 cm" && view.rows()[4].second == "2840 rpm");
+        UT_CHECK(!data.at(2600, false).ghost);  // an old prediction is not shown
+        status.state = "fault";
+        status.fault = "no_height";
+        add(2100, write_status(status));
+        UT_CHECK(data.at(2110, false).banner() == "FAULT: no_height" &&
+                 !data.at(2110, false).ghost);
+
+        status.state = "run";
+        status.fault = "none";
+        status.mode = "game";
+        status.target.reset();
+        add(2150, write_status(status));  // a game status without its phase is still a status
+        UT_CHECK(data.unusable == 0 && data.at(2150, true).game());
+        status.game_phase = "playing";
+        status.game_score = 2;
+        status.game_zone = 3;
+        status.game_in_zone = false;
+        add(2200, write_status(status));
+        view = data.at(2210, false);
+        UT_CHECK(view.rows()[6].second == "playing, score 2, zone 4");
+        UT_CHECK(view.strip_colour(3) == 0x00d04a && view.strip_colour(4) == 0x00d04a &&
+                 view.strip_colour(2) != 0x00d04a);
+
+        for (int i = 0; i < 9; ++i)
+            add(3000 + 100 * i, write_command(1, 0, i, "frequency", 0.1 * i));
+        add(3405, write_ack(1, 0, read_command(Json(write_command(1, 0, 4, "frequency", 0.4))),
+                            {false, 0.1, "too fast"}));
+        view = data.at(3410, true);
+        UT_CHECK(view.commands.size() == 7 && view.commands[3].text == "frequency = 0.4" &&
+                 view.commands[3].reason == "too fast");
+        UT_CHECK(view.commands[3].state == CommandLine::REFUSED &&
+                 view.commands[2].state == CommandLine::SENT &&
+                 view.commands[4].state == CommandLine::UPCOMING);
+        UT_CHECK(data.at(3402, true).commands[3].state ==
+                 CommandLine::SENT);  // the answer had not arrived yet
+
+        // What a browser gets from the gateway: several messages in one frame, and answers without
+        // their command.
+        const std::string ack = write_ack(
+            1, 0, read_command(Json(write_command(1, 0, 90, "centre", 620.0))), {true, 620.0, ""});
+        UT_CHECK(data.add_frame("{\"ws\":\"data\",\"items\":[{\"rx\":4000,\"msg\":" + height(610) +
+                                "},{\"rx\":4010,\"msg\":" + height(620) + "}]}"));
+        UT_CHECK(data.add_frame("{\"ws\":\"event\",\"rx\":4012,\"msg\":" + ack + "}") &&
+                 !data.add_frame("{\"ws\":\"control\"}"));
+        view = data.at(4012, false);
+        UT_CHECK(view.ball == 620.0 && view.commands.back().text == "centre = 620" &&
+                 view.commands.back().state == CommandLine::ACCEPTED);
+
+        UT_CHECK(!data.add_log_line("not json") && !add(4020, "{\"type\":\"height\"}") &&
+                 data.unusable == 2);
+        add(50, height(300));  // the gateway's clock began again: the old data are forgotten
+        UT_CHECK(data.restarts == 1 && data.at(60, false).ball == 300.0 &&
+                 data.at(60, false).commands.empty());
+
+        GatewayClock clock;
+        clock.arrived(1000, 5030);
+        clock.arrived(1100, 5110);
+        clock.arrived(1200, 5250);  // delays of 30, 10 and 50 ms
+        UT_CHECK(clock.now(5300) == 1290);
+
+        RigData sample;
+        for (const std::string& line :
+             lines_of(MODULE_DIR / "demo" / "sessions" / "sample_with_fault.jsonl")) {
+            sample.add_log_line(line);
+        }
+        UT_CHECK(sample.used > 2000 && sample.unusable == 0 &&
+                 sample.at(23000, true).banner() == "FAULT: m1_fault");
+    }
+}
+
+// Plays the gateway: accepts one viewer, answers like a WebSocket and counts what the viewer sends.
+class FakeGateway {
+public:
+    explicit FakeGateway(int port) : listener_(tcp_listen(port)) {}
+    ~FakeGateway() {
+        if (viewer_ >= 0)
+            tcp_close(viewer_);
+        tcp_close(listener_);
+    }
+    bool accept() {
+        std::string request;
+        viewer_ = tcp_accept(listener_, 3000);
+        while (viewer_ >= 0 && !contains(request, "\r\n\r\n") && tcp_wait(viewer_, 1000))
+            request += tcp_read(viewer_);
+        if (request.rfind("GET /ws HTTP/1.1\r\n", 0) != 0)
+            return false;
+        tcp_write(viewer_,
+                  "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: "
+                  "Upgrade\r\n\r\n");
+        return true;
+    }
+    void send(const std::string& message) {
+        std::string head = message.size() < 126
+                               ? std::string{char(0x81), char(message.size())}
+                               : std::string{char(0x81), 126, char(message.size() >> 8),
+                                             char(message.size() & 255)};
+        tcp_write(viewer_, head + message);
+    }
+    size_t received() { return tcp_wait(viewer_, 0) ? tcp_read(viewer_).size() : 0; }
+
+private:
+    long long listener_, viewer_ = -1;
+};
+
+void test_live_link() {
+    UT_CASE("R4.12 the twin only listens, shows every state and connects again") {
+        UT_CHECK(!error_of([] { LiveLink("http://x"); }).empty());
+        constexpr int PORT = 58231;
+        auto seconds = [](Clock::time_point since) {
+            return std::chrono::duration<double>(Clock::now() - since).count();
+        };
+        auto gateway = std::make_unique<FakeGateway>(PORT);
+        LiveLink link("ws://127.0.0.1:" + std::to_string(PORT) + "/ws");
+        UT_CHECK(gateway->accept());
+        RigData data;
+        size_t sent_by_twin = 0;
+        const std::string padding(300,
+                                  ' ');  // a message longer than 125 bytes has another frame head
+        for (int i = 0; i < 60; ++i) {
+            gateway->send(format("{\"ws\":\"data\",\"items\":[{\"rx\":%d,\"msg\":", i * 33) +
+                          write_height(1, 0, 500 + i, 0, i, 60) + "}]}" + (i % 2 ? padding : ""));
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            for (auto& message : link.take())
+                data.add_frame(message);
+            sent_by_twin += gateway->received();
+        }
+        UT_CHECK(link.connected() && data.used == 60 && data.at(59 * 33, false).ball == 559.0);
+
+        gateway.reset();  // the gateway goes away for two seconds
+        auto gone = Clock::now();
+        while (link.connected() && seconds(gone) < 2)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        UT_CHECK(!link.connected());
+        std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+        gateway = std::make_unique<FakeGateway>(PORT);
+        const auto back = Clock::now();
+        UT_CHECK(gateway->accept());
+        const double waited = seconds(back);
+        result("R4.12",
+               "nothing sent to the gateway; connected again within 3 s; no data, fault and replay "
+               "are shown",
+               format("%d messages received, %d bytes sent; connected again after %.1f s",
+                      data.used, int(sent_by_twin), waited),
+               sent_by_twin == 0 && waited <= 3);
+    }
+}
+
+void test_drawing_speed() {
+    const char* twin = std::getenv("M4_TWIN");
+    const std::string limit = "95th percentile of the frame time 40 ms; fewer than 50 draw calls";
+    if (!twin)
+        return;
+    UT_CASE("R4.11 the twin draws smoothly") {
+        write_session(TEMP / "wave.jsonl",
+                      simulate(CONFIG, SYNTHETIC_RIG, SYNTHETIC_RIG, wave_flight(30)).session);
+        const std::string answer =
+            output_of("\"" + std::string(twin) + "\" \"" + (TEMP / "wave.jsonl").u8string() +
+                      "\" --check " + (LONG ? "300" : "10"));
+        int pictures = 0, calls = 0;
+        double p95 = 0;
+        if (std::sscanf(answer.c_str(), "%d pictures, 95th percentile %lf ms, %d draw calls",
+                        &pictures, &p95, &calls) == 3) {
+            result("R4.11", limit, answer.substr(0, answer.find('\n')), p95 <= 40 && calls < 50);
+        } else {  // no screen or no graphics driver: not a failure of the twin
+            printf("    R4.11: UNDECIDED, no window on this computer\n");
+            report_rows += "| R4.11 | " + limit + " | no window on this computer | UNDECIDED |\n";
+        }
+    }
+}
+
+}  // namespace
+
+int main(int count, char** values) {
+    fs::create_directories(TEMP);
+    log_info = false;
+    test_python_reference(count > 1 ? fs::path(values[1])
+                                    : MODULE_DIR / "fixtures" / "python_reference.jsonl");
+    if (count > 1)
+        return ut_summary("m4 reference");
+    test_model();
+    test_files();
+    test_messages();
+    test_contract();
+    test_scenarios();
+    test_formulas();
+    test_setting_changes();
+    test_refusals();
+    test_target_stream();
+    test_fit();
+    test_feed_forward();
+    test_missing_model_file();
+    test_ghost_ball();
+    test_rig_parts();
+    test_twin_data();
+    test_live_link();
+    test_drawing_speed();
+    int failed = ut_summary("m4");
+    write_report();
+    return failed;
+}

@@ -1,3 +1,38 @@
+# Changes: M4 in C++ (December 2026)
+
+Everything in M4 is C++17 now: the Python programs became `m4`, the browser twin (TypeScript, Three.js)
+became the desktop program `m4_twin` and a WebAssembly version for a web page. How M4 plans, fits and
+predicts stays the same; the messages and files now follow the shared contract 1.2.0.
+
+| Before | Now |
+|---|---|
+| `python scripts/install.py`, `npm ci` | not needed |
+| `python scripts/run_tests.py`, `npm test` | `cmake --workflow --preset default` |
+| `run_trajectory.py`, `run_model.py` | `m4 trajectory`, `m4 model` |
+| `fit_model.py`, `make_demo_data.py` | `m4 fit`, `m4 demo-data` |
+| `run_scenario.py --watch --scenario FILE` | `m4 scenario FILE --watch` |
+| `send_command.py`, `local_receiver.py` | `m4 send`, `m4 receive` |
+| `npm run dev` and the page's "Scenario" button | `m4_twin` |
+
+- **M4 builds on its own**, from this folder. The contract's C library, written by M5, is copied into
+  `contract/` until `shared/contract/c` is on `main`.
+- **The fit no longer needs SciPy.** The start velocity of a run changes only that run's heights, so
+  the equations of the least-squares fit are almost empty; eliminating the velocities leaves a 4 x 4
+  system. Same coefficients as SciPy to seven digits.
+- **Waiting for commands:** the trajectory program sleeps on its socket until a command or the next
+  message is due, instead of looking every few milliseconds.
+- **Contract 1.2.0:** field names, parameter names and units, ack reasons, session log, dataset and
+  model file are the contract's. New: `ff_enable`; a repeated command is answered again but not carried
+  out twice; `target_points` also go to the gateway; the programs take messages from other devices, not
+  only from this computer. The start values are the contract's (150 mm, 0.2 Hz, ratio 0.5), and the
+  demo scenarios stay inside its ranges (a rise-to-fall ratio above 1 is refused now).
+- **The twin is a window of its own, and a web version of it** (`m4_twin_web`: `twin.js`, `twin.wasm`)
+  fits the box in M5's dashboard. Section 7 of the documentation (Three.js) has to be changed.
+- **Left out:** the plots of the test report, the JSON copy of the report, and the script that made the
+  example session (the file is kept: `demo/sessions/sample_with_fault.jsonl`).
+
+---
+
 # Changes: demo with a scenario file (December 2026)
 
 Only an addition for the demo. The existing programs, model, fitting, ghost ball and tests
