@@ -76,7 +76,7 @@ if(M4_CAN_DRAW)
       target_compile_options(glfw PRIVATE -w)
     endif()
   endif()
-  add_executable(m4_twin twin/twin.cpp twin/scene.cpp twin/panel.cpp)
+  add_executable(m4_twin twin/twin.cpp twin/scene.cpp twin/panel.cpp twin/text.cpp)
   target_link_libraries(m4_twin PRIVATE m4_rig raylib)
 endif()
 

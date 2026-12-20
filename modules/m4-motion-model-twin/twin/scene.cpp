@@ -16,7 +16,13 @@ constexpr int MOST_MOVING = 90000;
 constexpr float SPEED = 150;  // how far the earlier pictures of the ball move away (mm/s)
 constexpr int GL_SHORT = 0x1402;
 
-const char* const VERTEX = R"(#version 330
+#ifdef GRAPHICS_API_OPENGL_ES3  // phones
+#define VERSION "#version 300 es\nprecision highp float;\n"
+#else
+#define VERSION "#version 330\n"
+#endif
+
+const char* const VERTEX = VERSION R"(
 layout(location = 0) in vec3 a_place;
 layout(location = 1) in vec3 a_normal;
 layout(location = 2) in vec4 a_paint;
@@ -28,7 +34,7 @@ void main() {
     place = a_place; normal = a_normal; paint = a_paint; surface = a_surface; light = a_light;
     gl_Position = to_screen * vec4(a_place, 1.0);
 })";
-const std::string FRAGMENT = std::string(R"(#version 330
+const std::string FRAGMENT = std::string(VERSION R"(
 in vec3 place; in vec3 normal; in vec4 paint; in vec4 surface; in vec4 light;
 uniform vec3 eye; uniform vec4 board_place; uniform sampler2D paper, plank;
 out vec4 result;
@@ -40,15 +46,15 @@ vec3 board(vec3 p) {
 )") + SHADING;
 
 // Draws the wood once, from a triangle that covers the whole picture.
-const char* const PLANK_VERTEX = R"(#version 330
+const char* const PLANK_VERTEX = VERSION R"(
 out vec2 at;
 void main() {
     at = vec2(gl_VertexID == 1 ? 2.0 : 0.0, gl_VertexID == 2 ? 2.0 : 0.0);
     gl_Position = vec4(at * 2.0 - 1.0, 0.0, 1.0);
 })";
 const std::string PLANK =
-    std::string("#version 330\nin vec2 at; uniform vec4 board_place; out vec4 result;\n") +
-    WOOD_TEXT + R"(
+    std::string(VERSION "in vec2 at; uniform vec4 board_place; out vec4 result;\n") + WOOD_TEXT +
+    R"(
 void main() { result = vec4(wood(vec3(board_place.xy + at * board_place.zw, 9.0)), 1.0); })";
 
 }  // namespace
@@ -79,8 +85,8 @@ void Buffer::draw(int first, int end) const {
     rlDisableVertexArray();
 }
 
-Scene::Scene(const Sheet& sheet, const Model& model)
-    : parts_(build_rig(sheet)), model_(model), moving_(MOST_MOVING) {
+Scene::Scene(std::vector<Part> parts, const Model& model)
+    : parts_(std::move(parts)), model_(model), moving_(MOST_MOVING) {
     const int count = int(parts_.size());
     for (const Part& part : parts_) {
         low_ = std::min(low_, double(part.centre.y - part.size.y / 2));
@@ -117,7 +123,8 @@ Scene::Scene(const Sheet& sheet, const Model& model)
     solid_ = program("shade_solid(eye)");
     rig_.create(still.data(), shapes.count, false);
     changing_.create(moving_.data(), MOST_MOVING, true);
-    saw_board();
+    if (board_place_[3] > 0)
+        saw_board();
 }
 
 void Scene::bake(std::vector<Vertex>& still) {
@@ -313,6 +320,7 @@ void Scene::draw(const RigData& data, const View& view, double now, const Camera
     moving.top_angle = top_angle_;
     moving.phase = view.game_phase();
     moving.zone = view.status ? view.status->game_zone.value_or(-9) : -9;
+    moving.handle = handle ? &*handle : nullptr;
     moving.in_zone = view.status && view.status->game_in_zone.value_or(false);
 
     const int width = GetRenderWidth() * (fine ? 2 : 1);

@@ -20,7 +20,7 @@ private:
 
 class Scene {
 public:
-    Scene(const Sheet& sheet, const Model& model);
+    Scene(std::vector<Part> parts, const Model& model);
     // `now` is the moment shown, in the time of `data`; `step` the seconds since the last picture.
     // With `fine`, the picture is drawn twice as large and then made smaller: smooth edges, also on
     // a computer without a graphics card.
@@ -29,6 +29,7 @@ public:
     double middle() const { return (low_ + high_) / 2; }
     double extent() const { return high_ - low_; }
     int draw_calls = 0;
+    std::optional<Handle> handle;  // of the phone app's slider
 
 private:
     void bake(std::vector<Vertex>& still);

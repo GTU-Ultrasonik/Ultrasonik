@@ -138,6 +138,12 @@ long long connect_to(const std::string& host, const std::string& port) {
     return -1;
 }
 
+// A WebSocket frame with up to 125 bytes of content. The protocol wants a mask from this side; a
+// mask of zeros leaves the content as it is.
+std::string frame_of(int kind, const std::string& content) {
+    return std::string{char(0x80 | kind), char(0x80 | content.size()), 0, 0, 0, 0} + content;
+}
+
 }  // namespace
 
 LiveLink::LiveLink(const std::string& url) {
@@ -160,12 +166,18 @@ LiveLink::~LiveLink() {
 
 std::vector<std::string> LiveLink::take() {
     std::lock_guard<std::mutex> lock(mutex_);
+    taken_ = std::chrono::steady_clock::now();
     return std::exchange(arrived_, {});
+}
+
+bool LiveLink::is_used() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return std::chrono::steady_clock::now() - taken_ < std::chrono::seconds(5);
 }
 
 void LiveLink::run() {
     while (!stop_) {
-        long long handle = connect_to(host_, port_);
+        long long handle = is_used() ? connect_to(host_, port_) : -1;
         if (handle >= 0) {
             listen(handle);
             closesocket(handle);
@@ -187,12 +199,23 @@ void LiveLink::listen(long long handle) {
 
     std::string in, message;  // bytes not read yet; the message being put together
     char block[16384];
-    while (!stop_) {
-        if (!wait_for(handle, 100))
+    leaving_.clear();
+    // The gateway asks "are you there?" every 5 s; a longer silence means that the Wi-Fi is gone.
+    auto heard = std::chrono::steady_clock::now();
+    while (!stop_ && is_used() &&
+           std::chrono::steady_clock::now() - heard < std::chrono::seconds(7)) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!leaving_.empty())
+                ::send(handle, leaving_.data(), static_cast<int>(leaving_.size()), MSG_NOSIGNAL);
+            leaving_.clear();
+        }
+        if (!wait_for(handle, 20))
             continue;
         auto size = recv(handle, block, sizeof block, 0);
         if (size <= 0)
             return;
+        heard = std::chrono::steady_clock::now();
         in.append(block, static_cast<size_t>(size));
         if (!connected_) {  // the gateway's answer to the request comes first
             size_t end = in.find("\r\n\r\n");
@@ -227,8 +250,8 @@ void LiveLink::listen(long long handle) {
                 return;  // the gateway closes
             // "Are you there?": the protocol asks for the same content back.
             if (kind == 9 && length < 126) {
-                std::string pong{char(0x8A), char(0x80 | length), 0, 0, 0, 0};
-                send(handle, (pong + content).data(), static_cast<int>(6 + length), MSG_NOSIGNAL);
+                const std::string pong = frame_of(10, content);
+                send(handle, pong.data(), static_cast<int>(pong.size()), MSG_NOSIGNAL);
             }
             if (kind > 2)
                 continue;
@@ -239,6 +262,12 @@ void LiveLink::listen(long long handle) {
             arrived_.push_back(std::exchange(message, {}));
         }
     }
+}
+
+void ControlLink::send(const std::string& message) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (connected())
+        leaving_ += frame_of(1, message);
 }
 
 }  // namespace m4

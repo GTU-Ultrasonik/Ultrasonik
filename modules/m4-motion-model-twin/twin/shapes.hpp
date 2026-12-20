@@ -373,10 +373,10 @@ inline void add_rig(Shapes& shapes, const Solid* parts, int count) {
                     shapes.cylinder(place - UP * (half.y + 12), UP, 11, 12, {0x0b0c0e, 0, 0.8f});
                 }
             }
-        } else if (is(part, "strip")) {
+        } else if (is(part, "strip") || is(part, "notch")) {
             shapes.box(part.centre, part.size, {part.colour, 0, 0.35f}, 0.8f);
         } else if (is(part, "led") || part.shape == Shape::SPHERE || part.shape == Shape::RING ||
-                   is(part, "tube-inner") || is(part, "tube-outer")) {
+                   is(part, "tube-inner") || is(part, "tube-outer") || is(part, "handle")) {
             continue;  // drawn by add_glass() and add_moving()
         } else if (part.shape == Shape::BOX) {
             shapes.box(part.centre, part.size, SATIN, 2.5f);
@@ -458,6 +458,12 @@ inline void add_glass(Shapes& shapes, const Solid* parts, int count) {
     }
 }
 
+// The handle of the phone app's slider; its line is lit while the phone steers.
+struct Handle {
+    float height;
+    bool lit;
+};
+
 // What changes from picture to picture.
 struct Moving {
     bool has_ball, has_ghost, has_target;
@@ -466,6 +472,7 @@ struct Moving {
     int phase;                      // of the game, -1 without one
     long long zone;
     bool in_zone;
+    const Handle* handle;  // null without a slider
 };
 
 struct Ranges {  // where the solid things, the ghost ball and the halos end
@@ -485,6 +492,18 @@ inline void add_impeller(Shapes& shapes, const Solid& blower, float angle) {
     shapes.cylinder(centre, FRONT, r * 0.36f, 10, CHROME, 2, 32);
 }
 
+// A cap of brushed metal with grooves for the finger, as on a mixing desk.
+inline void add_handle(Shapes& shapes, const Solid& part, const Handle& handle) {
+    const Vec centre = part.centre + UP * handle.height, size = part.size;
+    shapes.box(centre, size, {0xc2c3c5, 0.45f, 0.42f}, 5);
+    constexpr float GROOVES[] = {-0.34f, -0.2f, 0.2f, 0.34f};
+    for (float y : GROOVES)
+        shapes.box(centre + UP * (y * size.y) + FRONT * (size.z / 2), {size.x * 0.8f, 2, 2},
+                   {0x4a4b4d, 0.5f, 0.4f});
+    shapes.box(centre, {size.x + 0.8f, 3.2f, size.z + 1.6f},
+               {handle.lit ? ORANGE_BALL : 0x2c2d2f, 0, 0.4f, handle.lit ? 0.8f : 0.0f});
+}
+
 inline Ranges add_moving(Shapes& shapes, const Solid* parts, int count, const Moving& now) {
     Ranges ranges{};
     int led = 0;
@@ -497,6 +516,8 @@ inline Ranges add_moving(Shapes& shapes, const Solid* parts, int count, const Mo
             add_impeller(shapes, part, now.top_angle);
         if (is(part, "ball") && now.has_ball)
             shapes.sphere({0, now.ball, 0}, r, {part.colour, 0, 0.36f});
+        if (is(part, "handle") && now.handle)
+            add_handle(shapes, part, *now.handle);
         if (is(part, "target") && now.has_target) {
             const float h = part.size.y / 2;
             const Shapes::Point ring[] = {{r - 2, -h}, {r, -h}, {r, h}, {r - 2, h}, {r - 2, -h}};
