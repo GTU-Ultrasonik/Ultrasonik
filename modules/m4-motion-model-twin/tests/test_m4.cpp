@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "programs.hpp"
+#include "remote.hpp"
 #include "rig.hpp"
 #include "simulation.hpp"
 #include "tcp_server.hpp"
@@ -1300,6 +1301,121 @@ void test_live_link() {
     }
 }
 
+// --- The phone app -------------------------------------------------------------------------------
+
+void test_remote() {
+    const std::string TAKE = R"({"ws":"control","action":"take"})";
+    const std::string RELEASE = R"({"ws":"control","action":"release"})";
+    const std::string HELLO =
+        R"({"ws":"hello","client":7,"controller":null,"params":{"centre_mm":420}})";
+    const std::string MINE = R"({"ws":"control","controller":7})";
+    auto told = [](int request, const std::string& state, double applied, const std::string& reason,
+                   int client = 7) {
+        return format(R"({"ws":"cmd_state","client_req":%d,"client":%d,"param":"centre_mm",)"
+                      R"("state":"%s","applied":%g,"reason":"%s"})",
+                      request, client, state.c_str(), applied, reason.c_str());
+    };
+    auto flying = [](const std::string& mode, double target) {
+        View view;
+        view.no_data = false;
+        view.status = Status{};
+        view.status->mode = mode;
+        view.status->target = target;
+        return view;
+    };
+    using Frames = std::vector<std::string>;
+
+    UT_CASE("the app steers only after the gateway gave it control") {
+        Remote remote;
+        remote.receive(HELLO);
+        UT_CHECK(remote.wanted() == 420 && !remote.steers());
+        remote.steer(true, flying("hold", 420));
+        UT_CHECK(remote.take() == Frames{TAKE} && !remote.steers());
+        remote.receive(MINE);
+        UT_CHECK(remote.steers());
+        UT_CHECK(remote.take() ==
+                 Frames{R"({"ws":"cmd","client_req":1,"cmd":"mode","mode":"hold"})"});
+        remote.move_to(5000);  // above the contract's range
+        UT_CHECK(
+            remote.take() ==
+            Frames{R"({"ws":"cmd","client_req":2,"cmd":"set","param":"centre_mm","value":900})"});
+        remote.steer(false, flying("hold", 900));
+        UT_CHECK(remote.take() == Frames{RELEASE} && !remote.steers());
+    }
+    UT_CASE("the app ends a wave at the height of this moment, and leaves a game alone") {
+        Remote remote;
+        remote.receive(HELLO);
+        remote.steer(true, flying("wave", 612.4));
+        remote.receive(MINE);
+        const Frames sent = remote.take();
+        UT_CHECK(sent.size() == 3 && contains(sent[2], "\"centre_mm\",\"value\":612"));
+        Remote player;
+        player.receive(HELLO);
+        player.steer(true, flying("game", 300));
+        UT_CHECK(player.take().empty() && !player.note().empty());
+    }
+    UT_CASE("the slider starts at the ball's target when the gateway does not know the height") {
+        Remote remote;
+        remote.receive(R"({"ws":"hello","client":7,"controller":null,"params":{}})");
+        remote.steer(true, flying("hold", 314));
+        remote.receive(MINE);
+        UT_CHECK(remote.wanted() == 314 && remote.take().size() == 2);
+    }
+    UT_CASE("the slider goes back after a refusal, but not for an answer to an older move") {
+        Remote remote;
+        remote.receive(HELLO);
+        remote.steer(true, flying("hold", 420));
+        remote.receive(MINE);  // request 1
+        remote.move_to(600);   // request 2
+        remote.move_to(850);   // request 3
+        remote.receive(told(2, "confirmed", 600, "ok"));
+        UT_CHECK(remote.wanted() == 850);
+        remote.receive(told(3, "refused", 600, "infeasible"));
+        UT_CHECK(remote.wanted() == 600 && !remote.note().empty());
+        remote.receive(told(9, "confirmed", 300, "ok", 4));  // somebody else's
+        UT_CHECK(remote.wanted() == 300);
+    }
+    UT_CASE("the app loses control with the connection or to the gateway") {
+        Remote remote;
+        remote.receive(HELLO);
+        remote.steer(true, flying("hold", 420));
+        remote.receive(MINE);
+        remote.receive(R"({"ws":"control","controller":null})");
+        UT_CHECK(!remote.steers() && !remote.note().empty());
+        remote.steer(true, flying("hold", 420));
+        remote.receive(MINE);
+        remote.lost();
+        UT_CHECK(!remote.steers());
+    }
+    UT_CASE("Stop works without the switch, and says when it was not accepted") {
+        Remote remote;
+        remote.receive(HELLO);
+        remote.press("stop");
+        UT_CHECK(remote.take() ==
+                 (Frames{TAKE, R"({"ws":"cmd","client_req":1,"cmd":"stop"})", RELEASE}));
+        remote.receive(MINE);
+        UT_CHECK(!remote.steers() && remote.take().empty());
+        remote.receive(R"({"ws":"error","reason":"control_held","controller":3})");
+        remote.receive(R"({"ws":"error","reason":"not_controller"})");
+        UT_CHECK(contains(remote.note(), "Not done"));
+    }
+    UT_CASE("the app's connection sends, and ends when the app sleeps") {
+        constexpr int PORT = 58232;
+        FakeGateway gateway(PORT);
+        ControlLink link("ws://127.0.0.1:" + std::to_string(PORT) + "/ws");
+        link.send("too early");  // not connected: dropped
+        UT_CHECK(gateway.accept());
+        for (int i = 0; i < 100 && !link.connected(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        link.take();
+        link.send(TAKE);
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        UT_CHECK(gateway.received() == TAKE.size() + 6);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5500));
+        UT_CHECK(!link.connected());
+    }
+}
+
 void test_drawing_speed() {
     const char* twin = std::getenv("M4_TWIN");
     const std::string limit = "95th percentile of the frame time 40 ms; fewer than 50 draw calls";
@@ -1348,6 +1464,7 @@ int main(int count, char** values) {
     test_rig_parts();
     test_twin_data();
     test_live_link();
+    test_remote();
     test_drawing_speed();
     int failed = ut_summary("m4");
     write_report();

@@ -91,6 +91,42 @@ const { mount } = await import("./twin/twin.js");
 mount(element, { subscribe: (listener) => { /* call listener(frame) for every parsed frame of /ws */ } });
 ```
 
+## Phone app
+
+`m4_app` steers the ball from a phone. It shows the same rig as the twin, with a slider beside the tube:
+the handle stands as high as the ball it moves.
+
+- **Steer from this phone** takes control from the gateway. The ball stays where it is (a wave ends), and
+  the slider's line lights up. Drag the handle; the ball is sent there when the finger lets go.
+- Without the switch the dashboard steers, and the handle follows its target by itself.
+- **Stop**, **Start** and **Reset** also work without the switch, unless the dashboard holds control: then
+  the gateway refuses them and the app says so. Stop is not an emergency stop, it needs the Wi-Fi.
+- When the phone sleeps or loses the Wi-Fi, the gateway takes the control back: measured 7 s with the
+  Python gateway and 14 s with the C one.
+
+For the gateway the app is one more browser (contract, section 5), so it needs no change there. On a
+computer it opens in a window the size of a phone:
+
+```
+m4_app                                    asks for the gateway's address and remembers it
+m4_app --gateway 127.0.0.1
+```
+
+For a phone (Android 8 or newer, 64 bit) it is packed without Gradle or Java code. Needs the Android SDK
+with build-tools and a platform, the NDK (r25 or newer), a JDK and Ninja; `ANDROID_HOME` and
+`ANDROID_NDK_HOME` say where they are:
+
+```
+cmake --preset default
+cmake --build --preset default --target m4_contract
+cmake --preset android
+cmake --build --preset android            build/android/m4_app.apk
+adb install -r build/android/m4_app.apk
+```
+
+Without all that: the workflow "M4 motion, model and twin" on GitHub builds the APK too (artifact
+`m4-app-apk`).
+
 ## Code
 
 Read the files in this order; each header starts with what the part does. `.clang-format` holds the code
@@ -110,8 +146,12 @@ style; its first line is the command that applies it.
 | `twin/rig` | what the twin shows: parts of the rig, messages over time, texts |
 | `twin/shapes.hpp`, `twin/shading.hpp` | the rig as triangles, and how glass, steel and wood are lit; both twins use them |
 | `twin/panel`, `twin/colours.hpp` | the texts, the line of time and the buttons of the window |
+| `twin/text` | letters on the picture, for the window and the phone app |
 | `twin/scene`, `twin/bake.hpp` | the 3D picture of the window; the soft light, worked out once at the start |
 | `twin/twin` | the twin's window: files, live data, camera |
+| `app/remote` | the phone app's side of the control rules, without network and drawing |
+| `app/app` | the phone app: slider, switch, buttons, the gateway's address |
+| `app/android` | the Android build: `android.cmake`, `pack.cmake` (the APK), the manifest |
 | `twin/fonts` | Helvetica as TeX Gyre Heros, unchanged; GUST Font License |
 | `twin/web` | the twin for a web page: `twin_wasm.cpp`, its script `twin.js`, and `write_parts.cpp`, which hands it the rig's parts during the build |
 
