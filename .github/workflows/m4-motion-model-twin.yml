@@ -54,7 +54,7 @@ jobs:
           fi
       - name: Build
         run: cmake --preset default && cmake --build --preset default --target m4 m4_twin m4_twin_web test_m4
-      - name: Test (a busy runner may delay a message: each test gets a second try)
+      - name: Test (a busy runner may delay a message, so each test gets a second try)
         run: $SCREEN ctest --test-dir build -R m4 --output-on-failure --repeat until-pass:2
       - name: Report to job summary
         if: always()
