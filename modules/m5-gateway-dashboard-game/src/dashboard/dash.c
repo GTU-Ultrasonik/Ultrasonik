@@ -997,9 +997,13 @@ static void button(rs_canvas *c, const char *id, int x, int y, int w, int h, con
     hit(id, x, y, w, h, enabled);
 }
 
+/* right edge the header pills may reach: the action buttons start there */
+static int pill_limit = 1 << 30;
+
 static void pill(rs_canvas *c, int *x, int y, const char *text, uint32_t color)
 {
     int w = rs_text_width(&font_normal, text) + 18;
+    if (*x + w > pill_limit) return; /* a narrow window: leave it out instead of drawing under the buttons */
     uint32_t bg = color == C_FG ? RS_HEX(0xF1F2F4) : (color & 0x00FFFFFFu) | 0x1F000000u;
     rs_round_rect(c, *x, y, w, 24, 12, bg, (color & 0x00FFFFFFu) | 0x55000000u);
     rs_text(c, &font_normal, *x + 9, y + 5, text, color);
@@ -1012,6 +1016,7 @@ static void header(rs_canvas *c, int W)
     rs_hline(c, 0, W, 52, C_LINE);
     rs_text(c, &font_big, 16, 14, "Ultrasonik", C_ACCENT);
     int x = 140;
+    pill_limit = W - 16 - (92 * 3 + 130 + 8 * 3) - 10; /* left edge of the action buttons, minus a gap */
     char t[96];
     sb s;
     const char *st = S.have_status && S.st_state[0] ? S.st_state : "\xe2\x80\x94";
@@ -1060,6 +1065,7 @@ static void header(rs_canvas *c, int W)
     if (S.replay) pill(c, &x, 14, "REPLAY", C_WARN);
     static const char *const names[3] = {"M2", "M3", "M4"};
     for (int k = 0; k < 3; k++) {
+        if (x + 14 + rs_text_width(&font_normal, names[k]) > pill_limit) break;
         rs_disc(c, x + 6, 26, 4, S.online[k] ? C_OK : C_BAD);
         x += 14;
         x += rs_text(c, &font_normal, x, 19, names[k], S.online[k] ? C_FG : C_MUTED) + 10;
@@ -1364,7 +1370,20 @@ static void right_panel(rs_canvas *c, int x, int y, int W, int H)
     sb_init(&s, st, sizeof st);
     stats_text(&s, from, to);
     int sw = rs_text_width(&font_normal, st);
-    rs_text(c, &font_normal, bx + 12, y + 6, st, C_FG);
+    if (bx + 12 + sw > x + w - 224) { /* narrow window: the short form */
+        double mean, osc;
+        stats(from, to, &mean, &osc);
+        sb_init(&s, st, sizeof st);
+        if (D_ISNAN(mean)) sb_put(&s, "error \xe2\x80\x94");
+        else {
+            sb_put(&s, "error ");
+            sb_fix(&s, mean / 10, 1);
+            sb_put(&s, " cm \xc2\xb1");
+            sb_fix(&s, osc / 10, 1);
+        }
+        sw = rs_text_width(&font_normal, st);
+    }
+    if (bx + 12 + sw <= x + w - 224) rs_text(c, &font_normal, bx + 12, y + 6, st, C_FG);
     hit("stats", bx + 12, y, sw, 26, 1);
     button(c, "b-png", x + w - 104, y, 104, 26, "Export PNG", 1, 0);
     button(c, "b-csv", x + w - 216, y, 104, 26, "Export CSV", 1, 0);
