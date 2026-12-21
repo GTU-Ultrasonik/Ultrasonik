@@ -31,7 +31,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # Named versions: ubuntu-latest moved to 26.04 in November 2026 without a change here.
+        os: [ubuntu-24.04, ubuntu-26.04, windows-latest]
     defaults:
       run:
         shell: bash
@@ -49,13 +50,17 @@ jobs:
             echo "C:/Program Files/LLVM/bin" >> "$GITHUB_PATH"  # clang for the web twin
           else
             sudo apt-get update
-            sudo apt-get install -y ninja-build clang lld xvfb libgl1-mesa-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
+            sudo apt-get install -y ninja-build clang lld xvfb gdb libgl1-mesa-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
             echo "SCREEN=xvfb-run -a" >> "$GITHUB_ENV"
           fi
       - name: Build
         run: cmake --preset default && cmake --build --preset default --target m4 m4_twin m4_twin_web test_m4
       - name: Test (a busy runner may delay a message, so each test gets a second try)
+        id: test
         run: $SCREEN ctest --test-dir build -R m4 --output-on-failure --repeat until-pass:2
+      - name: Where the test crashes
+        if: steps.test.outcome == 'failure' && runner.os == 'Linux'
+        run: $SCREEN gdb -batch -ex run -ex bt build/test_m4
       - name: Report to job summary
         if: always()
         run: cat reports/test_report.md >> "$GITHUB_STEP_SUMMARY" || true
@@ -66,7 +71,7 @@ jobs:
           path: modules/m4-motion-model-twin/reports/test_report.md
           if-no-files-found: warn
       - name: The twin for a web page (twin.js, twin.wasm)
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-24.04'
         uses: actions/upload-artifact@v4
         with:
           name: m4-twin-web
