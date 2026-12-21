@@ -328,6 +328,7 @@ void m3_net_status_fill(const m3_net_t *n, const m3_ctrl_t *c, m3_net_status_t *
     st->cause = (uint8_t)c->fsm.cause;
     st->mode = c->mode;
     st->m1_state = c->have_fs ? c->fs.state : 0;
+    st->m1_fault_code = c->have_fs ? c->fs.fault_code : 0;
     st->top_level = c->top_level;
     st->game_phase = c->game_phase;
     st->game_score = c->game_score;
@@ -421,6 +422,7 @@ size_t m3_net_format_status(char *buf, size_t cap, uint32_t session, uint32_t no
     put(&w, ",\"rpm\":%u,\"bottom_power_pm\":%u,\"top_power_pm\":%u,\"top_level\":%u,\"m1_state\":%u",
         (unsigned)s->rpm, (unsigned)s->bottom_power_pm, (unsigned)s->top_power_pm, (unsigned)s->top_level,
         (unsigned)s->m1_state);
+    put(&w, ",\"m1_fault_code\":%u", (unsigned)s->m1_fault_code);
     put(&w, ",\"game_phase\":%u,\"game_score\":%u,\"ball_stuck\":%s", (unsigned)s->game_phase,
         (unsigned)s->game_score, s->ball_stuck ? "true" : "false");
     put(&w, ",\"diag\":{\"commands\":%lu,\"targets\":%lu,\"targets_refused\":%lu,\"heights_used\":%lu,"
