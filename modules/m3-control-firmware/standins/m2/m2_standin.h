@@ -29,7 +29,12 @@ typedef struct {
     bool have;
 } m2si_t;
 
-static inline void m2si_init(m2si_t *f) { f->have = false; }
+static inline void m2si_init(m2si_t *f)
+{
+    f->x = f->v = 0.0f; /* not read before the first frame; set so gcc -O2 sees it */
+    f->frame = 0;
+    f->have = false;
+}
 
 /* One camera frame (raw reading z, frame number); returns the filtered height,
  * moved forward by delay_s like M2's output. Lost frames are predicted over. */

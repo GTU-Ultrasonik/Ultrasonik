@@ -51,6 +51,18 @@ traces and plots. The software gate returns a failing exit code when required ch
 are missing or fail. The first firmware build downloads the ESP32 toolchain.
 CI: `.github/workflows/m3-control-firmware.yml` runs the same command on `ubuntu-latest` and `windows-latest`.
 
+### C build with CMake (no Python, no PlatformIO)
+CMake 3.25+ and a C compiler (gcc, clang or MSVC). From this folder:
+
+```
+cmake --workflow --preset default      # builds the core, vboard, m3_tune and the native tests, runs the tests
+```
+
+It builds `build/` (`build/Release/` with Visual Studio): the core library from `src/core`, the
+virtual board `vboard`, the gain tuning `m3_tune` and one test program per `tests/native/test_*`
+folder, the same tests as `pio test -e native` (Unity 2.6.1 is downloaded at the first configure).
+The ESP32 firmware is still built with PlatformIO.
+
 ### HIL simulator without a board
 ```
 # Linux / Git Bash
