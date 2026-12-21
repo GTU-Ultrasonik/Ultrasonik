@@ -2,8 +2,8 @@
  * The two network senders around the board in m3_hil, as in the Python simulator:
  *   operator   stands in for M5: Reset, then Start (retried until accepted), extra commands
  *              at set times; reads the acks and the 30 Hz status
- *   hold level stands in for M4 holding a level: target_points at 30 Hz, 200 ms ahead, on
- *              its own clock; the level can change at set times (the step scenario)
+ *   M4         target_points at 30 Hz, 200 ms ahead, on its own clock: a level that can change
+ *              at set times (step), plus a sine wave (targets), with a random network delay
  * plus the few JSON readers m3_hil needs for the board's own ack and status messages.
  */
 #ifndef HIL_OP_H
@@ -12,6 +12,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+#include "hil_rig.h" /* hil_rng_t */
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,6 +38,13 @@ bool hil_json_bool(const char *s, size_t n, const char *key, bool *out);
 #define HIL_OP_RID 4096u
 #define HIL_OP_ACKS_CAP (64u * 1024u)
 #define HIL_OP_RETRY_S 0.3
+#define HIL_OP_ACK_LOG 64u
+
+typedef struct { /* the fields of one ack that the checks need */
+    char cmd[16], param[24], reason[24];
+    bool ok, have_applied;
+    double applied;
+} hil_ack_t;
 
 typedef struct {
     uint32_t session;
@@ -58,12 +67,14 @@ typedef struct {
     char acks[HIL_OP_ACKS_CAP];   /* every ack as received, comma separated (a JSON array body) */
     size_t acks_len;
     unsigned n_acks;
+    hil_ack_t ack_log[HIL_OP_ACK_LOG]; /* the first HIL_OP_ACK_LOG acks, parsed */
     char status[HIL_DGRAM_MAX + 1]; /* last status as received */
     size_t status_len;
     bool have_status;
     char state[16];               /* "state" of the last status */
     char fault[24];               /* "fault" of the last status (the cause) */
     double status_rx_s;           /* when the last status arrived */
+    double status_t_s;            /* the board's own time in it ("t") */
     bool have_target;
     double target_mm;             /* "target_mm" of the last status */
     unsigned n_status;
@@ -78,8 +89,9 @@ void hil_op_receive(hil_op_t *o, double now, const char *udp, size_t len);
 /* Recover after a fault the normal way: Reset (retried while refused), then Start. */
 void hil_op_restart(hil_op_t *o, double now);
 
-/* ---- hold level (M4) */
+/* ---- M4: a level (that can change at set times) plus an optional sine wave */
 #define HIL_LEVEL_CHANGES 16u
+#define HIL_LEVEL_IN_FLIGHT 16u
 typedef struct {
     uint32_t session;
     int64_t clock_offset_ms;      /* the sender's clock is not the board's */
@@ -88,10 +100,21 @@ typedef struct {
         double at, mm;
     } changes[HIL_LEVEL_CHANGES];
     unsigned n_changes;
+    double wave_from_s, amp_mm, freq_hz; /* amp 0: no wave */
+    double max_delay_s;           /* each datagram is delayed by uniform(0, max_delay) */
+    hil_rng_t rng;
+    struct {
+        double due;
+        char d[HIL_DGRAM_MAX];
+        size_t len;
+    } in_flight[HIL_LEVEL_IN_FLIGHT];
+    unsigned n_in_flight;
     unsigned sent;
 } hil_level_t;
 
 void hil_level_init(hil_level_t *l, double level_mm, uint64_t clock_seed);
+/* the targets scenario: a sine wave from from_s on, sent with a random delay up to max_delay_s */
+void hil_level_wave(hil_level_t *l, double from_s, double amp_mm, double freq_hz, double max_delay_s);
 void hil_level_set(hil_level_t *l, double at, double mm);
 double hil_level_at(const hil_level_t *l, double t);
 void hil_level_step(hil_level_t *l, double now, hil_dgrams_t *out);

@@ -1,6 +1,6 @@
 /*
- * m3_hil: the HIL simulator in C (R3.13) on the virtual board: hold, step and the seven failure
- * scenarios (R3.2, R3.5, R3.6, R3.11). The simulated rig (ball, blower, M1, camera, M2 filter) runs against the
+ * m3_hil: the HIL simulator in C (R3.13) on the virtual board: hold, step, targets (R3.7),
+ * commands (R3.10) and the seven failure scenarios (R3.2, R3.5, R3.6, R3.11). The simulated rig (ball, blower, M1, camera, M2 filter) runs against the
  * virtual board (vboard_core: the firmware's own m3_core, contract and net code) in lock
  * step, one simulated millisecond at a time, and the run is measured against the
  * requirement limits. The same scenarios, inputs, measurements and limits as
@@ -56,7 +56,7 @@ typedef int tristate_t;
 typedef struct {
     const char *scenario;
     double duration, settle, target, step_from, step_to, move_at;
-    double noise_mm, drop, model_scale, camera_delay, fault_at;
+    double noise_mm, drop, model_scale, camera_delay, fault_at, amp, freq, max_delay;
     unsigned long long seed;
     bool have_seed;
     const char *output_dir;
@@ -77,22 +77,33 @@ typedef struct {
     char fault_cause[24];
     tristate_t pre_fault_running, disabled_command_zero, unexpected_reenable, in_fault_until_reset;
     bool session_restarted;
+    /* targets: the board's target in its status against what M4 sent for that time */
+    bool have_target_err, have_refused;
+    double target_err_mean, target_err_max, targets_refused;
 } result_t;
+
+/* status receive time, the board's time in it and its target, for the targets measurement */
+#define STATUS_LOG 16384u
+static struct {
+    double rx, t, target;
+} status_log[STATUS_LOG];
+static unsigned n_status_log;
 
 static void usage(void)
 {
     fputs("usage: m3_hil --scenario NAME [--duration s] [--settle s] [--target mm]\n"
           "              [--step-from mm] [--step-to mm] [--move-at s] [--fault-at s] [--noise-mm mm]\n"
-          "              [--drop f] [--model-scale f] [--camera-delay s] [--seed n] [--output-dir dir]\n"
-          "  NAME: hold, step, camera_loss, bridged_only, repeated_frame, m2_restart, m1_fault, estop,\n"
-          "        fan_state_lost\n",
+          "              [--drop f] [--model-scale f] [--camera-delay s] [--amp mm] [--freq hz]\n"
+          "              [--max-delay s] [--seed n] [--output-dir dir]\n"
+          "  NAME: hold, step, targets, commands, camera_loss, bridged_only, repeated_frame, m2_restart,\n"
+          "        m1_fault, estop, fan_state_lost\n",
           stderr);
 }
 
 static bool parse_args(int argc, char **argv, args_t *a)
 {
-    *a = (args_t){"hold", 30.0, 15.0, 500.0, 300.0, 500.0, 4.0, 1.0, 0.0, 1.0, 0.030, 10.0, 0, false,
-                  "reports/generated"};
+    *a = (args_t){"hold", 30.0, 15.0, 500.0, 300.0, 500.0, 4.0, 1.0, 0.0, 1.0, 0.030, 10.0, 100.0, 0.2, 0.150,
+                  0, false, "reports/generated"};
     for (int i = 1; i < argc; i++) {
         const char *k = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(k, "-h") || !strcmp(k, "--help")) return false;
@@ -113,6 +124,9 @@ static bool parse_args(int argc, char **argv, args_t *a)
         else if (!strcmp(k, "--model-scale")) a->model_scale = atof(v);
         else if (!strcmp(k, "--camera-delay")) a->camera_delay = atof(v);
         else if (!strcmp(k, "--fault-at") || !strcmp(k, "--loss-at")) a->fault_at = atof(v);
+        else if (!strcmp(k, "--amp")) a->amp = atof(v);
+        else if (!strcmp(k, "--freq")) a->freq = atof(v);
+        else if (!strcmp(k, "--max-delay")) a->max_delay = atof(v);
         else if (!strcmp(k, "--seed")) { a->seed = strtoull(v, NULL, 10); a->have_seed = true; }
         else if (!strcmp(k, "--output-dir")) a->output_dir = v;
         else {
@@ -120,7 +134,8 @@ static bool parse_args(int argc, char **argv, args_t *a)
             return false;
         }
     }
-    if (strcmp(a->scenario, "hold") && strcmp(a->scenario, "step") && fault_index(a->scenario) < 0) {
+    if (strcmp(a->scenario, "hold") && strcmp(a->scenario, "step") && strcmp(a->scenario, "targets") &&
+        strcmp(a->scenario, "commands") && fault_index(a->scenario) < 0) {
         fprintf(stderr, "m3_hil: scenario %s is not in the C tool yet\n", a->scenario);
         return false;
     }
@@ -150,6 +165,16 @@ static void run(const args_t *a, result_t *res, FILE *csv, hil_op_t *op, hil_lev
         hil_level_set(m4, a->move_at, a->step_from);
         hil_level_set(m4, step_at, a->step_to);
     }
+    bool targets = !strcmp(a->scenario, "targets");
+    if (targets) /* M4 plays a wave: +-amp around the target, from 5 s before the measurement */
+        hil_level_wave(m4, a->settle > 5.0 ? a->settle - 5.0 : 0.0, a->amp, a->freq, a->max_delay);
+    if (!strcmp(a->scenario, "commands")) { /* live commands while flying (R3.10) */
+        hil_op_schedule(op, a->settle, "set", "\"param\":\"kp\",\"value\":1.2");
+        hil_op_schedule(op, a->settle + 0.5, "set", "\"param\":\"abs_max_rpm\",\"value\":7000"); /* safety limit */
+        hil_op_schedule(op, a->settle + 1.0, "set", "\"param\":\"kp\",\"value\":999");          /* out of range */
+        hil_op_schedule(op, a->settle + 1.5, "mode", "\"mode\":\"game\"");                         /* flying */
+    }
+    n_status_log = 0;
 
     int fi = fault_index(a->scenario);
     bool fault = fi >= 0;
@@ -217,7 +242,7 @@ static void run(const args_t *a, result_t *res, FILE *csv, hil_op_t *op, hil_lev
 
         hil_dgrams_t dg = {.n = 0};
         hil_op_step(op, now, &dg);
-        if (step) hil_level_step(m4, now, &dg);
+        if (step || targets) hil_level_step(m4, now, &dg);
         for (unsigned i = 0; i < dg.n; i++) vb_rx_udp(&board, dg.d[i], dg.len[i], ms);
         if (usb_n) vb_rx_usb(&board, usb, usb_n, ms);
         if (m1_n) vb_rx_m1(&board, m1, m1_n, ms);
@@ -240,10 +265,17 @@ static void run(const args_t *a, result_t *res, FILE *csv, hil_op_t *op, hil_lev
             }
         memcpy(from_board, board.serial, board.serial_len);
         from_board_n = board.serial_len;
+        unsigned n_status_before = op->n_status;
         hil_op_receive(op, now, board.udp, board.udp_len);
         vb_clear_out(&board);
+        if (op->n_status != n_status_before && n_status_log < STATUS_LOG) {
+            status_log[n_status_log].rx = now;
+            status_log[n_status_log].t = op->status_t_s;
+            status_log[n_status_log].target = op->have_target ? op->target_mm : NAN;
+            n_status_log++;
+        }
 
-        double ref = step ? hil_level_at(m4, now) : a->target;
+        double ref = step || targets ? hil_level_at(m4, now) : a->target;
         double h = rig.plant.h_mm;
         if (fault && now >= fault_at) {
             uint8_t st = board.ctrl.fsm.state;
@@ -316,6 +348,26 @@ static void run(const args_t *a, result_t *res, FILE *csv, hil_op_t *op, hil_lev
     res->overshoot = overshoot;
     res->have_settle = have_overshoot && settled_since >= 0.0 && !strcmp(res->final_state, "Run");
     res->settle_s = res->have_settle ? settled_since - step_at : 0.0;
+    if (targets) {
+        /* The board's clock in status.t is the simulated clock here; it is mapped with the offset
+         * of the fastest status (smallest receive - send), as hil_sim.py does. */
+        double off = INFINITY, sum = 0.0;
+        unsigned n = 0;
+        for (unsigned i = 0; i < n_status_log; i++)
+            if (status_log[i].rx - status_log[i].t < off) off = status_log[i].rx - status_log[i].t;
+        for (unsigned i = 0; i < n_status_log; i++) {
+            double tb = status_log[i].t + off;
+            if (tb < a->settle || isnan(status_log[i].target)) continue;
+            double e = fabs(status_log[i].target - hil_level_at(m4, tb));
+            sum += e;
+            if (!n || e > res->target_err_max) res->target_err_max = e;
+            n++;
+        }
+        res->have_target_err = n > 0;
+        res->target_err_mean = n ? sum / n : 0.0;
+        res->have_refused = op->have_status &&
+                            hil_json_num(op->status, op->status_len, "targets_refused", &res->targets_refused);
+    }
     res->exec_s = (double)(clock() - t_start) / CLOCKS_PER_SEC;
 }
 
@@ -326,7 +378,7 @@ typedef struct {
     bool pass;
 } check_t;
 
-static unsigned checks(const args_t *a, const result_t *r, const hil_op_t *op, check_t *c)
+static unsigned checks(const args_t *a, const result_t *r, const hil_op_t *op, const hil_level_t *m4, check_t *c)
 {
     unsigned n = 0;
 #define CHECK(ok, ...) (snprintf(c[n].text, sizeof c[n].text, __VA_ARGS__), c[n].pass = (ok), n++)
@@ -369,6 +421,33 @@ static unsigned checks(const args_t *a, const result_t *r, const hil_op_t *op, c
               "R3.2 Start accepted again at %.3f s", r->restarted_at);
         if (!strcmp(a->scenario, "m2_restart"))
             CHECK(r->session_restarted, "R3.5 heights from the new M2 session accepted");
+    } else if (!strcmp(a->scenario, "targets")) {
+        double wave_s = a->duration - (a->settle > 5.0 ? a->settle - 5.0 : 0.0);
+        CHECK(r->have_target_err && r->target_err_max <= 5.0,
+              "R3.7 board target vs M4's for that time: max %.2f mm <= 5 (mean %.2f)", r->target_err_max,
+              r->target_err_mean);
+        CHECK(m4->sent >= (unsigned)(30.0 * (wave_s - 1.0)), "R3.7 target_points at 30 Hz: %u in %.0f s", m4->sent,
+              wave_s);
+        CHECK(r->have_refused && r->targets_refused < m4->sent * 0.6,
+              "R3.7 only late or reordered points refused: %.0f of %u", r->targets_refused, m4->sent);
+    } else if (!strcmp(a->scenario, "commands")) {
+        /* after Reset and Start: kp 1.2, abs_max_rpm 7000, kp 999, mode game while flying */
+        static const char *const want[] = {"ok", "read_only", "out_of_range", "wrong_state"};
+        char got[96] = "";
+        bool order = op->n_acks == 6;
+        for (unsigned i = 2; i < op->n_acks && i < HIL_OP_ACK_LOG; i++) {
+            const hil_ack_t *k = &op->ack_log[i];
+            snprintf(got + strlen(got), sizeof got - strlen(got), "%s%s", i > 2 ? ", " : "", k->reason);
+            if (i - 2 < 4 && strcmp(k->reason, want[i - 2])) order = false;
+        }
+        CHECK(order, "R3.10 ack reasons: %s (ok, read_only, out_of_range, wrong_state)", got);
+        const hil_ack_t *k = op->ack_log;
+        bool kp = op->n_acks == 6 && k[2].ok && k[2].have_applied && k[2].applied == 1.2 && !k[4].ok &&
+                  k[4].have_applied && k[4].applied == 1.2;
+        CHECK(kp, "R3.10 kp 1.2 applied, kp 999 refused and kp still 1.2");
+        bool lim = op->n_acks == 6 && !strcmp(k[3].param, "abs_max_rpm") && !k[3].ok && k[3].have_applied &&
+                   k[3].applied == 6000.0;
+        CHECK(lim, "R3.10 abs_max_rpm read-only, still 6000");
     } else if (!strcmp(a->scenario, "hold")) {
         /* R3.9 limits: they hold for the bad-data run (5 mm noise, 5 %% drops) and any better one */
         CHECK(r->have_err && r->mean_err <= 30.0, "R3.9 mean error %.2f mm <= 30", r->mean_err);
@@ -410,11 +489,18 @@ static void write_json(FILE *f, const args_t *a, const result_t *r, const hil_op
     else fputs("null", f);
     if (!strcmp(a->scenario, "step"))
         fprintf(f, ",\"step-from\":%g,\"step-to\":%g,\"move-at\":%g", a->step_from, a->step_to, a->move_at);
+    if (!strcmp(a->scenario, "targets"))
+        fprintf(f, ",\"amp\":%g,\"freq\":%g,\"max-delay\":%g", a->amp, a->freq, a->max_delay);
+    if (fault_index(a->scenario) >= 0) fprintf(f, ",\"fault-at\":%g", a->fault_at);
     fprintf(f, "},\"simulated_elapsed_s\":%.3f,\"execution_seconds\":%.3f", r->elapsed, r->exec_s);
     json_num(f, "mean_err_mm", r->have_err, r->mean_err);
     json_num(f, "p2p_mm", r->have_err, r->p2p);
     json_num(f, "overshoot_mm", r->have_overshoot, r->overshoot);
     json_num(f, "settle_s", r->have_settle, r->settle_s);
+    if (!strcmp(a->scenario, "targets")) {
+        json_num(f, "target_err_mean_mm", r->have_target_err, r->target_err_mean);
+        json_num(f, "target_err_max_mm", r->have_target_err, r->target_err_max);
+    }
     int fi = fault_index(a->scenario);
     if (fi >= 0) {
         json_num(f, "off_after_loss_ms", r->have_off, r->off_after_loss_ms);
@@ -472,7 +558,7 @@ int main(int argc, char **argv)
     fclose(csv);
 
     check_t c[24];
-    unsigned nc = checks(&a, &r, &op, c);
+    unsigned nc = checks(&a, &r, &op, &m4, c);
     bool pass = true;
     for (unsigned i = 0; i < nc; i++) {
         pass = pass && c[i].pass;

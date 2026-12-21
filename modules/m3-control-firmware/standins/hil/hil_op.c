@@ -118,6 +118,9 @@ static void receive_one(hil_op_t *o, double now, const char *d, size_t n)
         if (!hil_json_str(d, n, "state", o->state, sizeof o->state)) o->state[0] = '\0';
         if (!hil_json_str(d, n, "fault", o->fault, sizeof o->fault)) o->fault[0] = '\0';
         o->status_rx_s = now;
+        double t_ms = 0.0;
+        hil_json_num(d, n, "t", &t_ms); /* the first "t": the status' own, before diag */
+        o->status_t_s = t_ms / 1000.0;
         o->have_target = hil_json_num(d, n, "target_mm", &o->target_mm);
         o->n_status++;
     } else if (!strcmp(type, "ack")) {
@@ -134,6 +137,15 @@ static void receive_one(hil_op_t *o, double now, const char *d, size_t n)
         double rid;
         bool ok = false;
         char reason[32] = "";
+        if (o->n_acks >= 1 && o->n_acks <= HIL_OP_ACK_LOG) {
+            hil_ack_t *a = &o->ack_log[o->n_acks - 1];
+            memset(a, 0, sizeof *a);
+            hil_json_str(d, n, "cmd", a->cmd, sizeof a->cmd);
+            hil_json_str(d, n, "param", a->param, sizeof a->param);
+            hil_json_str(d, n, "reason", a->reason, sizeof a->reason);
+            hil_json_bool(d, n, "ok", &a->ok);
+            a->have_applied = hil_json_num(d, n, "applied", &a->applied);
+        }
         if (!hil_json_num(d, n, "request_id", &rid)) return;
         hil_json_bool(d, n, "ok", &ok);
         hil_json_str(d, n, "reason", reason, sizeof reason);
@@ -173,6 +185,7 @@ void hil_level_init(hil_level_t *l, double level_mm, uint64_t clock_seed)
     memset(l, 0, sizeof *l);
     l->session = hil_new_session();
     l->clock_offset_ms = 1000000 + (int64_t)(clock_seed % 100000u);
+    hil_rng_seed(&l->rng, clock_seed ^ 0x9e3779b97f4a7c15ull);
     l->changes[0].at = -1e9;
     l->changes[0].mm = level_mm;
     l->n_changes = 1;
@@ -190,17 +203,42 @@ void hil_level_set(hil_level_t *l, double at, double mm)
     l->changes[i].mm = mm;
 }
 
+void hil_level_wave(hil_level_t *l, double from_s, double amp_mm, double freq_hz, double max_delay_s)
+{
+    l->wave_from_s = from_s;
+    l->amp_mm = amp_mm;
+    l->freq_hz = freq_hz;
+    l->max_delay_s = max_delay_s;
+    l->next_send = from_s; /* as the Python TargetSender: first points when the wave starts */
+}
+
 double hil_level_at(const hil_level_t *l, double t)
 {
     double mm = l->changes[0].mm;
     for (unsigned i = 0; i < l->n_changes; i++)
         if (l->changes[i].at <= t) mm = l->changes[i].mm;
+    if (l->amp_mm != 0.0 && t >= l->wave_from_s)
+        mm += l->amp_mm * sin(2.0 * 3.14159265358979323846 * l->freq_hz * (t - l->wave_from_s));
     return mm;
 }
 
+static void level_send(hil_level_t *l, double now);
+
 void hil_level_step(hil_level_t *l, double now, hil_dgrams_t *out)
 {
-    if (now < l->next_send) return;
+    if (now >= l->next_send) level_send(l, now);
+    for (;;) { /* deliver what is due, earliest first */
+        int k = -1;
+        for (unsigned i = 0; i < l->n_in_flight; i++)
+            if (l->in_flight[i].due <= now && (k < 0 || l->in_flight[i].due < l->in_flight[k].due)) k = (int)i;
+        if (k < 0) break;
+        push(out, l->in_flight[k].d, (int)l->in_flight[k].len);
+        l->in_flight[k] = l->in_flight[--l->n_in_flight];
+    }
+}
+
+static void level_send(hil_level_t *l, double now)
+{
     l->next_send += 1.0 / 30.0;
     char buf[HIL_DGRAM_MAX];
     int n = snprintf(buf, sizeof buf, "{\"type\":\"target_points\",\"src\":\"m4\",\"session\":%lu,\"t\":%ld,\"points\":[",
@@ -212,7 +250,12 @@ void hil_level_step(hil_level_t *l, double now, hil_dgrams_t *out)
     }
     if (n > 0 && (size_t)n + 2 < sizeof buf) {
         n += snprintf(buf + n, sizeof buf - (size_t)n, "]}");
-        push(out, buf, n);
+        if (l->n_in_flight < HIL_LEVEL_IN_FLIGHT) {
+            unsigned i = l->n_in_flight++;
+            l->in_flight[i].due = now + (l->max_delay_s > 0.0 ? hil_rng_uniform(&l->rng) * l->max_delay_s : 0.0);
+            memcpy(l->in_flight[i].d, buf, (size_t)n);
+            l->in_flight[i].len = (size_t)n;
+        }
         l->sent++;
     }
 }
