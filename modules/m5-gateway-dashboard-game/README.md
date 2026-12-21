@@ -55,7 +55,9 @@ every requirement with its test, limit, measured value and result.
 
 ## Run
 
-Demo without the rig (gateway + mock modules), then open http://localhost:8080/ :
+Demo without the rig (gateway + mock modules), then open http://localhost:8080/ (another port with
+`--http-port 8090` when 8080 is taken). Before a demo, `cmake --build build --target twin` once puts
+M4's 3D twin into the dashboard:
 
 ```
 build/modules/m5-gateway-dashboard-game/dev_stack
@@ -152,14 +154,17 @@ Pins are set in `src/game/firmware/game_config.h`.
 | GPIO16 (RX2) | control board TX (game_in), common GND |
 | GPIO17 (TX2) | control board RX (game_out) |
 | GPIO34 | potentiometer wiper; ends to 3.3 V and GND |
-| GPIO13 | 220 Ω → DIN of the first LED strip (the lowest strip; LED 0 nearest the tube) |
-| GPIO32 / GPIO33 | buttons to GND (internal pull-ups); either starts a game |
-| GPIO25 | 220 Ω → BC337 base; emitter GND; collector → buzzer (−); buzzer (+) → 5 V |
-| 5 V (USB), GND | LED strips (470 µF across 5 V/GND at the first strip), buzzer; all grounds common |
+| GPIO13, 12, 14, 27, 26, 25, 33 | DIN of the LED strips, **one pin each, from the top strip down** (the board as built) |
+| GPIO32 / GPIO18 | buttons to GND (internal pull-ups); either starts a game |
+| GPIO19 | 220 Ω → BC337 base; emitter GND; collector → buzzer (−); buzzer (+) → 5 V |
+| 5 V (USB), GND | LED strips (470 µF across 5 V/GND), buzzer; all grounds common |
 
-The strips are chained DOUT → DIN from the lowest to the highest. If the chain starts at the top,
-or every second strip runs the other way, set `GAME_LED_TOP_FIRST` / `GAME_LED_SERPENTINE`. At
-power-up the strips light one by one from bottom to top: that is the wiring check. By default the
+Each strip has its own data pin (`GAME_LED_PINS_TOP_FIRST`), so the strips are not chained and
+the direction inside a strip does not matter. GPIO12 is a boot-strapping pin: if the board does
+not start or cannot be flashed with the strips connected, move that strip to GPIO23 and change the
+list. Without `GAME_LED_PINS_TOP_FIRST` the firmware drives one chain on `GAME_PIN_LED` instead
+(`GAME_LED_TOP_FIRST`, `GAME_LED_SERPENTINE`). At power-up the strips light one by one from
+bottom to top: that is the wiring check. By default the
 usable range in `game_in` is split into six equal zones; set `GAME_FIXED_STRIPS 1` and the
 measured strip heights in `GAME_STRIP_MM` once the strips are mounted. The 3.3 V data signal
 usually drives 5 V WS2812s; if the strips flicker, add a 74AHCT125 buffer.
@@ -192,4 +197,4 @@ simulated ball, so the real board is played without M3.
 
 - **Contract freeze:** `shared/contract/protocol.md` v1.2.0 is *proposed for freeze*. All layouts except `game_out` are exactly M3's current ones. **M3 must adopt the 1.1.0 `game_out` (7 bytes) and fill `m1_fault_code`, `game_zone` and `game_in_zone` in status (1.2.0) and drive the blower from `knob_pm` in game mode** (protocol.md section 8).
 - **Game board firmware:** builds in CI on Windows and Linux; not yet run on the board. First flash: check the strip order with the power-up test, then measure the strip heights.
-- **Twin:** the dashboard mounts M4's twin from `twin/twin.js` (if present) in its own error box, and passes it every gateway frame (read-only).
+- **Twin:** `cmake --build build --target twin` builds M4's twin (`modules/m4-motion-model-twin/twin`, Node.js 22.12+) into `build/web/twin/twin.js` with `src/dashboard/twin/vite.twin.mjs`; M4's files are not changed. The dashboard mounts it in its own error box (`mountTwin`) and hands it every rig message. The twin reads its own field names (`filtered`, `bottom_rpm`, `target`, ...), not the contract's (`filt_mm`, `rpm`, `target_mm`, ...): `dashboard.js` translates them (`pushTwin`). **M4: please read the contract names in `twin/src/wire.ts`**, then the translation can go.
