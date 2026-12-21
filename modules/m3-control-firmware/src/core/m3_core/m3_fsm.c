@@ -38,8 +38,10 @@ m3_result_t m3_fsm_event(m3_fsm_t *f, m3_event_t ev, const m3_cond_t *c, uint32_
         if (c->m1_fault) return RES_REFUSED_M1_FAULT;
         if (!c->m1_armed) return RES_REFUSED_M1_NOT_ARMED;
         if (!c->height_fresh) return RES_REFUSED_NO_HEIGHT;
-        if (!c->target_valid) return RES_REFUSED_NO_TARGET;
-        enter(f, ST_LAUNCH, CAUSE_NONE, now);
+        if (!c->game_mode && !c->target_valid) return RES_REFUSED_NO_TARGET;
+        /* Game mode (contract Section 8): the player's knob lifts the ball from the grille;
+         * there is no target and no launch, so Start goes straight to Run. */
+        enter(f, c->game_mode ? ST_RUN : ST_LAUNCH, CAUSE_NONE, now);
         return RES_OK;
 
     case EV_STOP:

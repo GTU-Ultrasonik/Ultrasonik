@@ -35,8 +35,9 @@ Scenarios:
                  value and a mode change while flying; the acks are checked (R3.10)
     game         a script plays the zone game board (contract Section 8): game_out while
                  flying in hold mode is ignored (T3.10); Stop, mode game, Start; the board
-                 sends zones and a knob, goes silent, then game over; M3 only reports them
-                 (the knob drive comes later), so the ball keeps its target until Stop.
+                 sends zones and a knob; the knob sets the bottom blower (0 rpm, or
+                 800 + knob x (n_max - 800) / 1000), silence and game over give 0 rpm;
+                 the operator's Stop ends the run.
                  game_in is read throughout: rate, ball height, range, enabled.
 """
 from __future__ import annotations
@@ -587,17 +588,24 @@ class GameBoard:
 
 # The game scenario's script (s). Phase 1, hold mode: the game board already sends zone 5 at
 # full knob, which M3 must ignore (T3.10). Phase 2, game mode: zones and knob values, silence,
-# game over; M3 reports them and keeps its target. The operator's Stop ends the run.
+# game over; the knob sets the bottom blower. The operator's Stop ends the run.
 GAME_PLAN = [(0.0, 5, 1000), (7.0, 2, 400), (18.0, 4, 700), (28.0, 1, 200)]
 GAME_STOP_AT, GAME_MODE_AT, GAME_START_AT = 6.0, 8.0, 8.3
 GAME_SILENT = (25.0, 28.0)
 GAME_OVER_AT = 35.0
 GAME_END_STOP_AT = 36.5
 GAME_DURATION = 38.0
-GAME_HOLD_WINDOWS = [(16.0, 18.0), (26.0, 28.0), (33.0, 35.0)]  # ball steady at its target
+GAME_HOLD_WINDOWS = [(16.0, 18.0), (26.0, 28.0), (33.0, 35.0)]  # blower steady
+GAME_N_MAX = 5800.0  # n_max_rpm default; the scenario does not change it
 
 
-def game_summary(gb: GameBoard, status_log: list[tuple[float, dict]], hold_target_mm: float) -> dict:
+def game_knob_rpm(knob_pm: int) -> int:
+    """Contract Section 8: 0 for 0, otherwise 800 + knob x (n_max - 800) / 1000."""
+    return 0 if knob_pm == 0 else round(800 + knob_pm * (GAME_N_MAX - 800) / 1000)
+
+
+def game_summary(gb: GameBoard, status_log: list[tuple[float, dict]], hold_target_mm: float,
+                 cmds: list[tuple[float, int, int]]) -> dict:
     """Measurements of the game scenario (all times on this computer's clock)."""
     g: dict = {"game_out_sent": gb.sent, "game_in_count": len(gb.rx)}
     rx = [r for r in gb.rx if 1.0 <= r[0] < GAME_END_STOP_AT]
@@ -630,11 +638,21 @@ def game_summary(gb: GameBoard, status_log: list[tuple[float, dict]], hold_targe
     g["ignored_target_dev_mm"] = (round(max(abs(s.get("target_mm", 0) - hold_target_mm) for s in ph1), 2)
                                   if ph1 else None)
     g["ignored_mode_hold"] = bool(ph1) and all(s.get("mode") == "hold" for s in ph1)
-    # phase 2: zones and knob are only reported; the ball keeps the target it had
+    # phase 2: the knob sets the bottom blower (fan_cmd seen on the M1 line)
     ph2 = states(GAME_START_AT + 3.0, GAME_END_STOP_AT)
-    g["game_target_dev_mm"] = (round(max(abs(s.get("target_mm", 0) - hold_target_mm) for s in ph2), 2)
-                               if ph2 else None)
     g["game_all_run"] = bool(ph2) and all(s.get("state") == "run" and s.get("mode") == "game" for s in ph2)
+    g["knob"] = []
+    for a, b in GAME_HOLD_WINDOWS + [(GAME_OVER_AT + 0.5, GAME_END_STOP_AT)]:
+        silent_w = gb.silent is not None and gb.silent[0] <= a and b <= gb.silent[1] + 0.2
+        over_w = a >= GAME_OVER_AT
+        knob = 0 if silent_w or over_w else gb.zone_knob(a)[1]
+        seen = [(r, f) for t, r, f in cmds if a <= t < b]
+        g["knob"].append({
+            "from_s": a, "knob_pm": knob, "want_rpm": game_knob_rpm(knob),
+            "rpm": sorted({r for r, _f in seen}) if seen else None,
+            "ok": bool(seen) and all(abs(r - game_knob_rpm(knob)) <= 1 and f & ct.FCMD_ENABLE for r, f in seen),
+        })
+    g["low_rpm_cmds"] = sum(1 for t, r, f in cmds if f & ct.FCMD_ENABLE and 0 < r < 800)
     silent = states(*GAME_SILENT)
     g["held_while_silent"] = bool(silent) and all(s.get("state") == "run" for s in silent)
     late = states(GAME_OVER_AT - 2.0, GAME_OVER_AT)
@@ -668,9 +686,14 @@ def game_checks(g: dict) -> list[tuple[str, bool]]:
          num("ignored_target_dev_mm") is not None and num("ignored_target_dev_mm") <= 1.0 and g.get("ignored_mode_hold")),
     ]
     out += [
-        (f"game mode: zones only reported, target moved {g.get('game_target_dev_mm')} mm, still flying",
-         num("game_target_dev_mm") is not None and g["game_target_dev_mm"] <= 1.0 and g.get("game_all_run") is True),
-        ("game board silent: still flying", g.get("held_while_silent") is True),
+        ("game mode: Run from Start to Stop", g.get("game_all_run") is True),
+    ]
+    for k in g.get("knob", []):
+        out.append((f"knob {k['knob_pm']} at {k['from_s']} s: fan_cmd {k['rpm']} rpm, want {k['want_rpm']}",
+                    k["ok"] is True))
+    out += [
+        (f"never 1-799 rpm while enabled: {g.get('low_rpm_cmds')}", g.get("low_rpm_cmds") == 0),
+        ("game board silent: 0 rpm, still Run", g.get("held_while_silent") is True),
         (f"status echoes phase and score: {g.get('status_phase_score')}",
          bool(g.get("status_phase_score")) and g["status_phase_score"][0] == GAME_PLAYING
          and (g["status_phase_score"][1] or 0) > 0),
@@ -782,6 +805,7 @@ def run(args: argparse.Namespace, on_sample=None, control=None, *,
         op.schedule(GAME_MODE_AT, "mode", mode="game")  # mode changes only while not flying
         op.schedule(GAME_END_STOP_AT, "stop")
         game_start_due = True
+    game_cmds: list[tuple[float, int, int]] = []
     input_keys = ["target", "duration", "noise_mm", "drop", "model_scale", "seed"]
     if sc in ("hold", "step", "targets", "commands"):
         input_keys.append("settle")
@@ -958,6 +982,9 @@ def run(args: argparse.Namespace, on_sample=None, control=None, *,
                 time.sleep(0.0005)
             op.receive(now, replies)
             for frame in output_decoder.feed(from_board):
+                if gb and frame.type == ct.FAN_CMD:
+                    rpm_g, _top_g, flags_g = ct.unpack(ct.FAN_CMD, frame.payload)
+                    game_cmds.append((now, rpm_g, flags_g))
                 if frame.type != ct.FAN_CMD or res.pre_fault_running is not True or now >= restart_at:
                     continue
                 rpm, top, flags = ct.unpack(ct.FAN_CMD, frame.payload)
@@ -1085,7 +1112,7 @@ def run(args: argparse.Namespace, on_sample=None, control=None, *,
             res.target_err_max_mm = max(errs_t)
 
     if gb:
-        res.game = game_summary(gb, op.status_log, hold_mm)
+        res.game = game_summary(gb, op.status_log, hold_mm, game_cmds)
         res.game["checks"] = [{"check": name, "pass": ok} for name, ok in game_checks(res.game)]
         res.game["pass"] = all(c["pass"] for c in res.game["checks"])
     if game_port:

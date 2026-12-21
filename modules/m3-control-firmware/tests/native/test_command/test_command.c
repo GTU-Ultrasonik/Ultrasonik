@@ -277,6 +277,35 @@ void test_R3_10_game_out_in_game_mode_is_stored_and_moves_nothing(void)
 
 }
 
+void test_CR_M3_02_knob_to_rpm(void)
+{
+    /* contract Section 8: 0 -> 0, otherwise 800 + knob x (n_max - 800) / 1000 */
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, m3_game_knob_rpm(&C, 0));
+    TEST_ASSERT_EQUAL_FLOAT(805.0f, m3_game_knob_rpm(&C, 1));
+    TEST_ASSERT_EQUAL_FLOAT(3300.0f, m3_game_knob_rpm(&C, 500));
+    TEST_ASSERT_EQUAL_FLOAT(5800.0f, m3_game_knob_rpm(&C, 1000));
+    TEST_ASSERT_TRUE(set("n_max_rpm", 4000.0f, 0).ok);
+    TEST_ASSERT_EQUAL_FLOAT(2400.0f, m3_game_knob_rpm(&C, 500));
+    TEST_ASSERT_EQUAL_FLOAT(4000.0f, m3_game_knob_rpm(&C, 1000));
+    TEST_ASSERT_TRUE(set("n_min_rpm", 1500.0f, 0).ok); /* the usual limits still apply */
+    TEST_ASSERT_EQUAL_FLOAT(1500.0f, m3_game_knob_rpm(&C, 1));
+}
+
+void test_CR_M3_02_mode_change_forgets_the_old_game(void)
+{
+    TEST_ASSERT_TRUE(cmd(CMDK_MODE, MODE_GAME).ok);
+    ct_game_out_t g = {4, 1, CT_GAME_PHASE_PLAYING, 9, 700};
+    TEST_ASSERT_EQUAL(GAME_APPLIED, m3_command_game_out(&C, 9, 1, &g, 50));
+    TEST_ASSERT_TRUE(C.have_game);
+    TEST_ASSERT_EQUAL_UINT32(50, C.game_rx_ms);
+    TEST_ASSERT_TRUE(cmd(CMDK_MODE, MODE_GAME).ok);
+    TEST_ASSERT_FALSE(C.have_game);
+    TEST_ASSERT_EQUAL_UINT16(0, C.game_knob_pm);
+    TEST_ASSERT_EQUAL_UINT8(0, C.game_zone);
+    TEST_ASSERT_FALSE(C.game_in_zone);
+    TEST_ASSERT_EQUAL_UINT16(0, C.game_score);
+}
+
 void test_game_in_valid_height(void)
 {
     C.game_height_valid = true;
@@ -454,6 +483,8 @@ int main(void)
     RUN_TEST(test_R3_10_mode_change_refused_while_flying);
     RUN_TEST(test_R3_10_game_out_outside_game_mode_ignored);
     RUN_TEST(test_R3_10_game_out_in_game_mode_is_stored_and_moves_nothing);
+    RUN_TEST(test_CR_M3_02_knob_to_rpm);
+    RUN_TEST(test_CR_M3_02_mode_change_forgets_the_old_game);
     RUN_TEST(test_game_in_valid_height);
     RUN_TEST(test_game_in_invalid_height);
     RUN_TEST(test_game_in_height_timeout);
