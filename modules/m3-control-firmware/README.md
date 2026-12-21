@@ -59,9 +59,21 @@ cmake --workflow --preset default      # builds the core, vboard, m3_tune and th
 ```
 
 It builds `build/` (`build/Release/` with Visual Studio): the core library from `src/core`, the
-virtual board `vboard`, the gain tuning `m3_tune` and one test program per `tests/native/test_*`
-folder, the same tests as `pio test -e native` (Unity 2.6.1 is downloaded at the first configure).
+virtual board `vboard`, the HIL simulator `m3_hil`, the gain tuning `m3_tune` and one test program
+per `tests/native/test_*` folder, the same tests as `pio test -e native` (Unity 2.6.1 is downloaded
+at the first configure). CTest also runs three HIL scenarios on the virtual board.
 The ESP32 firmware is still built with PlatformIO.
+
+`m3_hil` is the C replacement of `hil_sim.py`, scenario by scenario; so far `hold` and `step` on the
+virtual board, with the same inputs, measurements and limits:
+
+```
+build/Release/m3_hil --scenario step --seed 13 --output-dir reports/generated
+build/Release/m3_hil --scenario hold --noise-mm 5 --drop 0.05 --duration 35 --seed 7 --output-dir reports/generated
+```
+
+It prints each check (PASS/FAIL) and the result as JSON, writes the JSON and a 10 ms CSV trace to
+`--output-dir`, and exits 0 only if every check passed.
 
 ### HIL simulator without a board
 ```

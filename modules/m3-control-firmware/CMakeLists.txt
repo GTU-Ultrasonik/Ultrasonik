@@ -37,6 +37,15 @@ add_executable(vboard standins/vboard/vboard.c)
 target_link_libraries(vboard PRIVATE vboard_core)
 target_compile_options(vboard PRIVATE ${M3_WARNINGS})
 
+# ---- the HIL simulator in C (virtual board; hold and step so far), see standins/hil/m3_hil.c
+add_executable(m3_hil standins/hil/m3_hil.c standins/hil/hil_rig.c standins/hil/hil_op.c)
+target_include_directories(m3_hil PRIVATE standins/hil standins/m2)
+target_link_libraries(m3_hil PRIVATE vboard_core)
+target_compile_options(m3_hil PRIVATE ${M3_WARNINGS})
+if(MINGW) # MinGW's default printf (msvcrt) has no %lld; this one has
+  target_compile_definitions(m3_hil PRIVATE __USE_MINGW_ANSI_STDIO=1)
+endif()
+
 # ---- gain tuning over +-30 % plant models (R3.9), prints the table
 add_executable(m3_tune standins/tuning/tune_gains.c)
 target_include_directories(m3_tune PRIVATE standins/m2)
@@ -65,3 +74,12 @@ foreach(dir IN LISTS M3_TEST_DIRS)
   target_compile_options(${name} PRIVATE ${M3_WARNINGS})
   add_test(NAME ${name} COMMAND ${name})
 endforeach()
+
+# ---- HIL runs on the virtual board, the same inputs as the Python tests (tests/python/test_hil_virtual.py)
+set(M3_HIL_OUT ${CMAKE_CURRENT_BINARY_DIR}/hil)
+file(MAKE_DIRECTORY ${M3_HIL_OUT})
+add_test(NAME hil_start_and_status COMMAND m3_hil --scenario hold --duration 6 --settle 4 --seed 9
+  --output-dir ${M3_HIL_OUT})
+add_test(NAME hil_hold_bad_data COMMAND m3_hil --scenario hold --duration 35 --settle 15 --noise-mm 5
+  --drop 0.05 --seed 7 --output-dir ${M3_HIL_OUT})
+add_test(NAME hil_step COMMAND m3_hil --scenario step --duration 30 --settle 15 --seed 13 --output-dir ${M3_HIL_OUT})
