@@ -29,8 +29,12 @@ if(NOT MSVC)
 endif()
 
 # ---- the virtual board: the core behind a byte-stream interface, for the HIL scenarios
+add_library(vboard_core STATIC standins/vboard/vboard_core.c)
+target_include_directories(vboard_core PUBLIC standins/vboard)
+target_link_libraries(vboard_core PUBLIC m3_core)
+target_compile_options(vboard_core PRIVATE ${M3_WARNINGS})
 add_executable(vboard standins/vboard/vboard.c)
-target_link_libraries(vboard PRIVATE m3_core)
+target_link_libraries(vboard PRIVATE vboard_core)
 target_compile_options(vboard PRIVATE ${M3_WARNINGS})
 
 # ---- gain tuning over +-30 % plant models (R3.9), prints the table

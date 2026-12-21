@@ -30,7 +30,8 @@ def vboard() -> Path:
     out = ROOT / ".pio" / "vboard" / ("vboard.exe" if platform.system() == "Windows" else "vboard")
     out.parent.mkdir(parents=True, exist_ok=True)
     core = ROOT / "src" / "core"
-    srcs = [ROOT / "standins" / "vboard" / "vboard.c", *sorted((core / "contract").glob("*.c")),
+    srcs = [ROOT / "standins" / "vboard" / "vboard.c", ROOT / "standins" / "vboard" / "vboard_core.c",
+            *sorted((core / "contract").glob("*.c")),
             *sorted((core / "m3_core").glob("*.c"))]
     cmd = [gcc, "-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
            f"-I{core / 'contract'}", f"-I{core / 'm3_core'}", *map(str, srcs), "-lm", "-o", str(out)]

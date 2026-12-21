@@ -55,7 +55,8 @@ def source_label(path):
 
 def build_command(binary):
     core = ROOT / "src/core"
-    sources = [ROOT / "standins/vboard/vboard.c", *sorted((core / "contract").glob("*.c")),
+    sources = [ROOT / "standins/vboard/vboard.c", ROOT / "standins/vboard/vboard_core.c",
+               *sorted((core / "contract").glob("*.c")),
                *sorted((core / "m3_core").glob("*.c"))]
     return ["gcc", "-O2", "-std=gnu11", "-I" + str(core / "contract"), "-I" + str(core / "m3_core"),
             *map(str, sources), "-lm", "-o", str(binary)]
