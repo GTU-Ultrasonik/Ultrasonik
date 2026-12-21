@@ -78,6 +78,22 @@ else()
   message(WARNING "clang not found: the browser dashboard (WebAssembly) is not built. Install LLVM/clang.")
 endif()
 
+# M4's 3D twin in the dashboard's twin box: M4's TypeScript sources built as one module,
+# <build>/web/twin/twin.js (Node.js 22.12+). Not part of ALL: run it once before a demo,
+#   cmake --build build --target twin
+set(M5_TWIN_SRC ${CMAKE_SOURCE_DIR}/modules/m4-motion-model-twin/twin)
+find_program(M5_NPM NAMES npm npm.cmd)
+find_program(M5_NPX NAMES npx npx.cmd)
+if(M5_NPM AND M5_NPX AND EXISTS ${M5_TWIN_SRC}/package-lock.json)
+  add_custom_target(twin
+    COMMAND ${M5_NPM} ci --no-audit --no-fund
+    COMMAND ${CMAKE_COMMAND} -E env M5_TWIN_OUT=${M5_WEB_DIR}/twin
+            ${M5_NPX} vite build --config ${M5_DIR}/src/dashboard/twin/vite.twin.mjs
+    WORKING_DIRECTORY ${M5_TWIN_SRC}
+    COMMENT "Building M4's twin into ${M5_WEB_DIR}/twin"
+    VERBATIM)
+endif()
+
 # ---- tests (CTest); every measured requirement goes to ${M5_RESULTS} for the report
 add_executable(test_gateway tests/test_gateway.c)
 target_include_directories(test_gateway PRIVATE src/common)
