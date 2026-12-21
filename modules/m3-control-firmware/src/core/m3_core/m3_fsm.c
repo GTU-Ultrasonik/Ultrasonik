@@ -42,9 +42,6 @@ m3_result_t m3_fsm_event(m3_fsm_t *f, m3_event_t ev, const m3_cond_t *c, uint32_
         enter(f, ST_LAUNCH, CAUSE_NONE, now);
         return RES_OK;
 
-    case EV_GAME_HIT:
-        if (!c->game_mode) return RES_REFUSED_NOT_GAME;
-        return m3_fsm_event(f, EV_STOP, c, now); /* a hit acts like Stop */
     case EV_STOP:
         if (f->state == ST_LAUNCH || f->state == ST_RUN) {
             enter(f, ST_IDLE, CAUSE_NONE, now);
@@ -120,6 +117,6 @@ const char *m3_result_name(m3_result_t r)
 {
     static const char *n[] = {"ok", "pending", "refused_state", "refused_no_height",
                               "refused_m1_not_armed", "refused_m1_fault", "refused_estop",
-                              "refused_no_target", "refused_no_fan_state", "refused_not_game"};
-    return (unsigned)r < 10u ? n[r] : "?";
+                              "refused_no_target", "refused_no_fan_state"};
+    return (unsigned)r < 9u ? n[r] : "?";
 }

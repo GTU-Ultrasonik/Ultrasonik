@@ -113,7 +113,7 @@ def measurement_pass(value, limit, op):
 
 def software_pass(rc_c, rc_py, rc_fw, results, hil_res):
     scenarios = {"hold_bad_data": "hold", "start_and_status": "hold"}
-    final_states = {"game": "Idle"}  # the game ends with a hit, which stops the blowers
+    final_states = {"game": "Idle"}  # the game scenario ends with the operator's Stop
     required = {row[1] for row in HIL_CHECKS} | {"start_and_status", "commands"}
     return (rc_c == 0 and rc_py == 0 and rc_fw in (None, 0)
             and bool(results) and all(row[2] for row in results)

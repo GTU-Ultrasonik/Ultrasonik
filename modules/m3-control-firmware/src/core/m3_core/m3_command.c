@@ -14,7 +14,6 @@ static const char *fsm_reason(m3_result_t r)
     case RES_REFUSED_ESTOP: return "estop";
     case RES_REFUSED_NO_TARGET: return "no_target";
     case RES_REFUSED_NO_FAN_STATE: return "no_fan_state";
-    case RES_REFUSED_NOT_GAME: return "not_game_mode";
     }
     return "?";
 }
@@ -118,25 +117,22 @@ m3_ack_t m3_command_apply(m3_ctrl_t *c, const m3_command_t *cmd, uint32_t now)
     return ack(cmd, false, m3_cmd_result_name(CMD_UNKNOWN_COMMAND));
 }
 
-float m3_game_level_mm(const m3_ctrl_t *c, uint8_t level)
-{
-    float lo = c->cfg.range_lo_mm, hi = c->cfg.range_hi_mm;
-    return lo + (hi - lo) * (float)level / (float)(M3_GAME_LEVELS - 1u);
-}
-
 m3_game_result_t m3_command_game_out(m3_ctrl_t *c, uint32_t session, uint32_t seq, const ct_game_out_t *m,
                                      uint32_t now)
 {
+    (void)now;
     if (ct_seq_accept(&c->game_seq, session, seq) == CT_SEQ_OLD) return GAME_OLD;
     if (!c->game_mode) {
         c->n_game_ignored++;
         return GAME_IGNORED_NOT_GAME;
     }
-    if (m->target_level >= M3_GAME_LEVELS) return GAME_BAD_LEVEL;
+    /* Stored only, nothing acts on them here: zone, in_zone and score are for status,
+     * knob_pm is for the knob-driven game mode (contract Section 8). */
+    c->game_zone = m->zone;
+    c->game_in_zone = m->in_zone != 0u;
     c->game_phase = m->phase;
     c->game_score = m->score;
-    m3_tbuf_set_hold(&c->tbuf, m3_game_level_mm(c, m->target_level));
-    if (m->hit && flying(c)) m3_ctrl_event(c, EV_GAME_HIT, now);
+    c->game_knob_pm = m->knob_pm;
     return GAME_APPLIED;
 }
 
@@ -182,7 +178,9 @@ bool m3_decode_game_out(
             out))
         return false;
 
-    if (out->hit > 1)
+    /* Out-of-range fields mean a broken or foreign sender: the whole message is dropped. */
+    if (out->zone >= CT_GAME_ZONES || out->in_zone > 1u ||
+        out->phase > CT_GAME_PHASE_OVER || out->knob_pm > CT_GAME_KNOB_MAX)
         return false;
 
     return true;

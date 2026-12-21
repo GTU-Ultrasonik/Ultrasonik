@@ -33,10 +33,11 @@ Scenarios:
                  (slider, Up/Down), failure switches; runs until the window is closed
     commands     hold, then live changes: a valid gain, a safety limit, an out-of-range
                  value and a mode change while flying; the acks are checked (R3.10)
-    game         a script plays the game board (Section 6.6): game_out while flying in hold
-                 mode is ignored (T3.10); Stop, mode game, Start; game levels move the ball,
-                 the game board goes silent (last game target held), then a hit stops the
-                 blowers. game_in is read throughout: rate, ball height, range, enabled.
+    game         a script plays the zone game board (contract Section 8): game_out while
+                 flying in hold mode is ignored (T3.10); Stop, mode game, Start; the board
+                 sends zones and a knob, goes silent, then game over; M3 only reports them
+                 (the knob drive comes later), so the ball keeps its target until Stop.
+                 game_in is read throughout: rate, ball height, range, enabled.
 """
 from __future__ import annotations
 
@@ -527,37 +528,35 @@ class HoldTargets(TargetSender):
         return lv
 
 
-GAME_LEVELS = 8
 GAME_PLAYING, GAME_OVER = 2, 4  # game_out.phase (contract: 0 waiting, 1 countdown, 2 playing, 3 paused, 4 over)
 
 
 class GameBoard:
-    """Stands in for M5's game board on the control board's Serial1 (Section 6.6: "a script
-    plays the game board"). Sends game_out at 30 Hz with its own session, seq + 1 per frame:
-    the target level from plan [(from_s, level)], phase playing and a rising score; from
-    hit_at on the hit flag for 0.2 s, then phase over. Silent during silent = (from_s, to_s),
-    as a game board that stopped. Reads every game_in the board sends."""
+    """Stands in for M5's zone game board on the control board's Serial1 (contract Section 8).
+    Sends game_out at 30 Hz with its own session, seq + 1 per frame: zone and knob from plan
+    [(from_s, zone, knob_pm)], in_zone on, phase playing and a rising score; from over_at on
+    phase over with the knob at 0. Silent during silent = (from_s, to_s), as a game board that
+    stopped. Reads every game_in the board sends."""
 
     PERIOD = 1 / 30
 
-    def __init__(self, plan: list[tuple[float, int]], hit_at: float | None,
+    def __init__(self, plan: list[tuple[float, int, int]], over_at: float | None,
                  silent: tuple[float, float] | None = None) -> None:
         self.session = new_session()
         self.seq = 0
         self.plan = sorted(plan)
-        self.hit_at, self.silent = hit_at, silent
+        self.over_at, self.silent = over_at, silent
         self.next = 0.0
         self.sent = 0
-        self.hit_sent_at: float | None = None
         self.dec = ct.Decoder()
         self.rx: list[tuple[float, int, tuple, float]] = []  # (rx time, seq, game_in fields, true h)
 
-    def level(self, t_s: float) -> int:
-        lv = self.plan[0][1]
-        for at, v in self.plan:
+    def zone_knob(self, t_s: float) -> tuple[int, int]:
+        zk = self.plan[0][1:]
+        for at, zone, knob in self.plan:
             if at <= t_s:
-                lv = v
-        return lv
+                zk = (zone, knob)
+        return zk
 
     def game_in_due(self, now: float) -> bool:  # virtual board: main.cpp's 33 ms game_in period
         due = not hasattr(self, "_next_in") or now >= self._next_in
@@ -571,12 +570,10 @@ class GameBoard:
         self.next = self.next + self.PERIOD if self.next + self.PERIOD > now else now + self.PERIOD
         if self.silent and self.silent[0] <= now < self.silent[1]:
             return b""
-        over = self.hit_at is not None and now >= self.hit_at
-        if over and self.hit_sent_at is None:
-            self.hit_sent_at = now
-        hit = 1 if over and now < self.hit_at + 0.2 else 0
-        score = min(65535, int(now * 10)) if not over else min(65535, int(self.hit_at * 10))
-        payload = ct.pack(ct.GAME_OUT, self.level(now), hit, GAME_OVER if over else GAME_PLAYING, score)
+        over = self.over_at is not None and now >= self.over_at
+        zone, knob = self.zone_knob(now)
+        score = min(65535, int((self.over_at if over else now) * 10))
+        payload = ct.pack(ct.GAME_OUT, zone, 1, GAME_OVER if over else GAME_PLAYING, score, 0 if over else knob)
         frame = ct.encode_frame(ct.GAME_OUT, self.session, self.seq, payload)
         self.seq += 1
         self.sent += 1
@@ -588,26 +585,22 @@ class GameBoard:
                 self.rx.append((now, f.seq, ct.unpack(ct.GAME_IN, f.payload), true_h))
 
 
-def game_level_mm(level: int, lo: float = 100.0, hi: float = 850.0) -> float:
-    """Height of a game level inside the usable range, as m3_game_level_mm."""
-    return lo + (hi - lo) * level / (GAME_LEVELS - 1)
-
-
-# The game scenario's script (s). Phase 1, hold mode: the game board already sends level 7,
-# which M3 must ignore (T3.10). Phase 2, game mode: levels 4, 6, silence, 3, then a hit.
-GAME_PLAN = [(0.0, 7), (7.0, 4), (18.0, 6), (28.0, 3)]
+# The game scenario's script (s). Phase 1, hold mode: the game board already sends zone 5 at
+# full knob, which M3 must ignore (T3.10). Phase 2, game mode: zones and knob values, silence,
+# game over; M3 reports them and keeps its target. The operator's Stop ends the run.
+GAME_PLAN = [(0.0, 5, 1000), (7.0, 2, 400), (18.0, 4, 700), (28.0, 1, 200)]
 GAME_STOP_AT, GAME_MODE_AT, GAME_START_AT = 6.0, 8.0, 8.3
 GAME_SILENT = (25.0, 28.0)
-GAME_HIT_AT = 35.0
+GAME_OVER_AT = 35.0
+GAME_END_STOP_AT = 36.5
 GAME_DURATION = 38.0
-GAME_HOLD_WINDOWS = [(16.0, 18.0, 4), (26.0, 28.0, 6), (33.0, 35.0, 3)]  # (from, to, level)
+GAME_HOLD_WINDOWS = [(16.0, 18.0), (26.0, 28.0), (33.0, 35.0)]  # ball steady at its target
 
 
-def game_summary(gb: GameBoard, status_log: list[tuple[float, dict]], samples: list[tuple[float, float]],
-                 hit_off_at: float | None, hold_target_mm: float) -> dict:
+def game_summary(gb: GameBoard, status_log: list[tuple[float, dict]], hold_target_mm: float) -> dict:
     """Measurements of the game scenario (all times on this computer's clock)."""
     g: dict = {"game_out_sent": gb.sent, "game_in_count": len(gb.rx)}
-    rx = [r for r in gb.rx if 1.0 <= r[0] < GAME_HIT_AT]
+    rx = [r for r in gb.rx if 1.0 <= r[0] < GAME_END_STOP_AT]
     if len(rx) >= 2:
         g["game_in_rate_hz"] = round((len(rx) - 1) / (rx[-1][0] - rx[0][0]), 2)
         g["game_in_max_gap_ms"] = round(max(b[0] - a[0] for a, b in zip(rx, rx[1:])) * 1000.0, 1)
@@ -619,7 +612,7 @@ def game_summary(gb: GameBoard, status_log: list[tuple[float, dict]], samples: l
         lo, hi = 100, 850
     # ball height in game_in against the true height, while the ball holds a level
     ball_err = [abs(f[0] - h) for t, _s, f, h in gb.rx
-                if f[0] != -32768 and any(a <= t < b for a, b, _ in GAME_HOLD_WINDOWS)]
+                if f[0] != -32768 and any(a <= t < b for a, b in GAME_HOLD_WINDOWS)]
     if ball_err:
         g["ball_err_mean_mm"] = round(sum(ball_err) / len(ball_err), 2)
         g["ball_err_max_mm"] = round(max(ball_err), 2)
@@ -628,35 +621,29 @@ def game_summary(gb: GameBoard, status_log: list[tuple[float, dict]], samples: l
     def states(a: float, b: float) -> list[dict]:
         return [s for t, s in st if a <= t < b]
 
-    in_game = [f for t, _s, f, _h in gb.rx if GAME_START_AT + 3.0 <= t < GAME_HIT_AT]
+    in_game = [f for t, _s, f, _h in gb.rx if GAME_START_AT + 3.0 <= t < GAME_END_STOP_AT]
     g["enabled_while_flying"] = bool(in_game) and all(f[3] == 1 for f in in_game)
     g["enabled_in_hold_mode"] = any(f[3] for t, _s, f, _h in gb.rx if 2.0 <= t < GAME_STOP_AT)
-    g["enabled_after_hit"] = any(f[3] for t, _s, f, _h in gb.rx if t >= GAME_HIT_AT + 0.5)
+    g["enabled_after_stop"] = any(f[3] for t, _s, f, _h in gb.rx if t >= GAME_END_STOP_AT + 0.5)
     # phase 1: game_out while flying in hold mode changes nothing
     ph1 = [s for s in states(3.0, GAME_STOP_AT) if s.get("state") == "run"]
     g["ignored_target_dev_mm"] = (round(max(abs(s.get("target_mm", 0) - hold_target_mm) for s in ph1), 2)
                                   if ph1 else None)
     g["ignored_mode_hold"] = bool(ph1) and all(s.get("mode") == "hold" for s in ph1)
-    # phase 2: each level becomes the board's target, the ball follows it
-    g["levels"] = []
-    for a, b, lv in GAME_HOLD_WINDOWS:
-        want = game_level_mm(lv, lo, hi)
-        ss = states(a, b)
-        hs = [h for t, h in samples if a <= t < b]
-        g["levels"].append({
-            "level": lv, "level_mm": round(want, 1),
-            "target_err_max_mm": round(max(abs(s.get("target_mm", 0) - want) for s in ss), 2) if ss else None,
-            "all_run": bool(ss) and all(s.get("state") == "run" and s.get("mode") == "game" for s in ss),
-            "ball_mean_err_mm": round(sum(abs(h - want) for h in hs) / len(hs), 2) if hs else None,
-        })
+    # phase 2: zones and knob are only reported; the ball keeps the target it had
+    ph2 = states(GAME_START_AT + 3.0, GAME_END_STOP_AT)
+    g["game_target_dev_mm"] = (round(max(abs(s.get("target_mm", 0) - hold_target_mm) for s in ph2), 2)
+                               if ph2 else None)
+    g["game_all_run"] = bool(ph2) and all(s.get("state") == "run" and s.get("mode") == "game" for s in ph2)
     silent = states(*GAME_SILENT)
     g["held_while_silent"] = bool(silent) and all(s.get("state") == "run" for s in silent)
-    late = states(GAME_HIT_AT - 2.0, GAME_HIT_AT)
+    late = states(GAME_OVER_AT - 2.0, GAME_OVER_AT)
     g["status_phase_score"] = [late[-1].get("game_phase"), late[-1].get("game_score")] if late else None
-    if hit_off_at is not None and gb.hit_sent_at is not None:
-        g["off_after_hit_ms"] = round((hit_off_at - gb.hit_sent_at) * 1000.0, 1)
-    after = states(GAME_HIT_AT + 0.5, 1e9)
-    g["idle_after_hit"] = bool(after) and all(s.get("state") == "idle" and s.get("fault") == "none" for s in after)
+    over = states(GAME_OVER_AT + 0.5, GAME_END_STOP_AT)
+    g["over_phase_still_run"] = bool(over) and all(s.get("game_phase") == GAME_OVER and s.get("state") == "run"
+                                                   for s in over)
+    after = states(GAME_END_STOP_AT + 0.5, 1e9)
+    g["idle_after_stop"] = bool(after) and all(s.get("state") == "idle" and s.get("fault") == "none" for s in after)
     return g
 
 
@@ -676,22 +663,19 @@ def game_checks(g: dict) -> list[tuple[str, bool]]:
          num("ball_err_mean_mm") is not None and num("ball_err_mean_mm") <= 15.0 and num("ball_err_max_mm") <= 50.0),
         ("game_in enabled only while flying in game mode",
          g.get("enabled_while_flying") is True and g.get("enabled_in_hold_mode") is False
-         and g.get("enabled_after_hit") is False),
+         and g.get("enabled_after_stop") is False),
         (f"T3.10 game_out in hold mode ignored: target moved {g.get('ignored_target_dev_mm')} mm",
          num("ignored_target_dev_mm") is not None and num("ignored_target_dev_mm") <= 1.0 and g.get("ignored_mode_hold")),
     ]
-    for lv in g.get("levels", []):
-        out.append((f"level {lv['level']} ({lv['level_mm']} mm): target err {lv['target_err_max_mm']} mm, "
-                    f"ball mean err {lv['ball_mean_err_mm']} mm",
-                    lv["all_run"] and num("target_err_max_mm", lv) is not None and lv["target_err_max_mm"] <= 1.0
-                    and num("ball_mean_err_mm", lv) is not None and lv["ball_mean_err_mm"] <= 30.0))
     out += [
-        ("game board silent: last game target held, still flying", g.get("held_while_silent") is True),
+        (f"game mode: zones only reported, target moved {g.get('game_target_dev_mm')} mm, still flying",
+         num("game_target_dev_mm") is not None and g["game_target_dev_mm"] <= 1.0 and g.get("game_all_run") is True),
+        ("game board silent: still flying", g.get("held_while_silent") is True),
         (f"status echoes phase and score: {g.get('status_phase_score')}",
          bool(g.get("status_phase_score")) and g["status_phase_score"][0] == GAME_PLAYING
          and (g["status_phase_score"][1] or 0) > 0),
-        (f"hit stops the blowers: off after {g.get('off_after_hit_ms')} ms, then Idle",
-         num("off_after_hit_ms") is not None and g["off_after_hit_ms"] <= 100.0 and g.get("idle_after_hit") is True),
+        ("game over is reported, not a Stop", g.get("over_phase_still_run") is True),
+        ("operator Stop ends the game: Idle", g.get("idle_after_stop") is True),
     ]
     return out
 
@@ -792,13 +776,12 @@ def run(args: argparse.Namespace, on_sample=None, control=None, *,
     gb = None
     game_start_due = False
     if sc == "game":
-        gb = GameBoard(GAME_PLAN, GAME_HIT_AT, GAME_SILENT)
+        gb = GameBoard(GAME_PLAN, GAME_OVER_AT, GAME_SILENT)
         args.duration = max(args.duration, GAME_DURATION)
         op.schedule(GAME_STOP_AT, "stop")
         op.schedule(GAME_MODE_AT, "mode", mode="game")  # mode changes only while not flying
+        op.schedule(GAME_END_STOP_AT, "stop")
         game_start_due = True
-    hit_off_at = None
-    game_samples: list[tuple[float, float]] = []
     input_keys = ["target", "duration", "noise_mm", "drop", "model_scale", "seed"]
     if sc in ("hold", "step", "targets", "commands"):
         input_keys.append("settle")
@@ -975,9 +958,6 @@ def run(args: argparse.Namespace, on_sample=None, control=None, *,
                 time.sleep(0.0005)
             op.receive(now, replies)
             for frame in output_decoder.feed(from_board):
-                if gb and frame.type == ct.FAN_CMD and gb.hit_sent_at is not None and hit_off_at is None \
-                        and not (ct.unpack(ct.FAN_CMD, frame.payload)[2] & ct.FCMD_ENABLE):
-                    hit_off_at = now  # the hit's Stop seen on the M1 line
                 if frame.type != ct.FAN_CMD or res.pre_fault_running is not True or now >= restart_at:
                     continue
                 rpm, top, flags = ct.unpack(ct.FAN_CMD, frame.payload)
@@ -993,11 +973,7 @@ def run(args: argparse.Namespace, on_sample=None, control=None, *,
                         res.disabled_command_zero = False
 
             ref = m4.target(now) if m4 else args.target
-            if gb and now >= GAME_MODE_AT:
-                ref = game_level_mm(gb.level(now))
             h = rig.plant.h_mm
-            if gb and (board and step_ms % 10 == 0 or not board and now - last_sample >= 0.010):
-                game_samples.append((now, h))
 
             if fault_at is not None and now >= fault_at:
                 state = board_state()
@@ -1109,7 +1085,7 @@ def run(args: argparse.Namespace, on_sample=None, control=None, *,
             res.target_err_max_mm = max(errs_t)
 
     if gb:
-        res.game = game_summary(gb, op.status_log, game_samples, hit_off_at, hold_mm)
+        res.game = game_summary(gb, op.status_log, hold_mm)
         res.game["checks"] = [{"check": name, "pass": ok} for name, ok in game_checks(res.game)]
         res.game["pass"] = all(c["pass"] for c in res.game["checks"])
     if game_port:

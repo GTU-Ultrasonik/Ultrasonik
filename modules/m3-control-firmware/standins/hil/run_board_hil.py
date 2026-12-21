@@ -46,7 +46,7 @@ RUNS = [
     ("fan_state_lost", ["--scenario", "fan_state_lost", "--duration", "16", "--fault-at", "10"],
      [("off_after_loss_ms", "<=", 100), ("in_fault_until_reset", "==", True)]),
     # A script plays the game board on the second USB-UART adapter (game_port, GPIO26/27);
-    # the checks are hil_sim.game_checks. Ends in Idle: the hit stops the blowers.
+    # the checks are hil_sim.game_checks. Ends in Idle: the operator's Stop after game over.
     ("game", ["--scenario", "game"], []),
 ]
 
