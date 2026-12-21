@@ -10,7 +10,10 @@ namespace m4 {
 namespace fs = std::filesystem;
 
 // modules/m4-motion-model-twin; CMake sets it.
-const fs::path MODULE_DIR = fs::u8path(M4_MODULE_DIR);
+// "inline": one path for the whole program, made before any global that uses it. With a copy per
+// file, a global in one file could read another file's copy before it was made (it crashed with
+// GCC 15 on Ubuntu 26.04).
+inline const fs::path MODULE_DIR = fs::u8path(M4_MODULE_DIR);
 
 // --- TOML ----------------------------------------------------------------------------------------
 // The part of TOML our files use: [section], [[block]], key = text / number / true / false and
