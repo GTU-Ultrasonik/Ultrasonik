@@ -440,7 +440,25 @@ void ev_run_once(ev_loop *l, double max_wait_ms)
     int timeout = (int)(wait + 0.999);
     int r;
     if (n > 0) {
+#ifdef _WIN32
+        /* WSAPoll's timeout follows the old 15.6 ms system tick even with timeBeginPeriod(1),
+         * so a timer could fire up to ~15 ms late (replay timing, R5.6). Wait coarsely while
+         * more than one tick is left, then in 1 ms sleeps (which do follow timeBeginPeriod),
+         * checking the sockets between them. */
+        double deadline = now + wait;
+        r = ev_poll(pf, (unsigned)n, timeout > 20 ? timeout - 18 : 0);
+        while (r == 0) {
+            double left = deadline - ev_now_ms();
+            if (left <= 0) break;
+            if (left > 20) r = ev_poll(pf, (unsigned)n, (int)left - 18);
+            else {
+                Sleep(1);
+                r = ev_poll(pf, (unsigned)n, 0);
+            }
+        }
+#else
         r = ev_poll(pf, (unsigned)n, timeout);
+#endif
     } else {
         ev_sleep_ms(wait);
         r = 0;
