@@ -11,7 +11,7 @@ static const m3_param_def_t PARAMS[] = {
     {"hover_rpm",         500.0f,  6000.0f,  true},
     {"target_mm",         40.0f,   900.0f,   true},
     {"rate_rpm_s",        100.0f,  20000.0f, true},
-    {"n_min_rpm",         0.0f,    3000.0f,  true},
+    {"n_min_rpm",         800.0f,  3000.0f,  true},   /* CR-M1-03: M1 counts < 800 rpm as off */
     {"n_max_rpm",         1000.0f, 6000.0f,  true},
     {"obstacle_speed",    1.0f,    10.0f,    true},
     /* safety limits: visible, never writable */

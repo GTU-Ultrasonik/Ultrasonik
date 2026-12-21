@@ -143,7 +143,7 @@ void test_R3_10_unknown_parameter_or_command_refused(void)
 
 void test_R3_10_inconsistent_limits_refused(void)
 {
-    snap_t s = snap(); /* defaults: n 0..5800, hover 3000 */
+    snap_t s = snap(); /* defaults: n 800..5800, hover 3000 */
     TEST_ASSERT_EQUAL_FLOAT(5800.0f, C.pid.cfg.n_max);
     TEST_ASSERT_EQUAL_STRING("conflict", set("n_max_rpm", 2500.0f, 0).reason); /* below hover */
     TEST_ASSERT_EQUAL_STRING("conflict", set("n_min_rpm", 3000.0f, 0).reason); /* = hover */
@@ -151,6 +151,24 @@ void test_R3_10_inconsistent_limits_refused(void)
     assert_unchanged(&s, "conflict");
     TEST_ASSERT_TRUE(set("n_max_rpm", 5950.0f, 0).ok);
     TEST_ASSERT_TRUE(set("hover_rpm", 5900.0f, 0).ok);
+}
+
+/* CR-M1-03: M1 counts < 800 rpm as off, so n_min starts at 800 and cannot go lower. */
+void test_CR_M1_03_n_min_is_800_and_lower_refused(void)
+{
+    float v;
+    TEST_ASSERT_TRUE(m3_param_get(&C, "n_min_rpm", &v));
+    TEST_ASSERT_EQUAL_FLOAT(800.0f, v);
+    snap_t s = snap();
+    m3_ack_t a = set("n_min_rpm", 799.0f, 0);
+    TEST_ASSERT_FALSE(a.ok);
+    TEST_ASSERT_EQUAL_STRING("out_of_range", a.reason);
+    TEST_ASSERT_EQUAL_FLOAT(800.0f, a.applied);
+    TEST_ASSERT_EQUAL_STRING("out_of_range", set("n_min_rpm", 0.0f, 0).reason);
+    assert_unchanged(&s, "n_min below 800");
+    a = set("n_min_rpm", 900.0f, 0);
+    TEST_ASSERT_TRUE(a.ok);
+    TEST_ASSERT_EQUAL_FLOAT(900.0f, C.pid.cfg.n_min);
 }
 
 void test_R3_10_target_outside_usable_range_refused(void)
@@ -391,6 +409,7 @@ int main(void)
     RUN_TEST(test_R3_10_unknown_parameter_or_command_refused);
     RUN_TEST(test_R3_10_inconsistent_limits_refused);
     RUN_TEST(test_R3_10_target_outside_usable_range_refused);
+    RUN_TEST(test_CR_M1_03_n_min_is_800_and_lower_refused);
     RUN_TEST(test_R3_10_twenty_bad_commands_change_nothing);
     RUN_TEST(test_R3_10_refused_start_has_reason);
     RUN_TEST(test_R3_10_mode_change_refused_while_flying);

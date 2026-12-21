@@ -13,7 +13,7 @@ void m3_ctrl_default_cfg(m3_ctrl_cfg_t *cfg)
     cfg->pid.ki = 0.8f;
     cfg->pid.kd = 0.5f;
     cfg->pid.i_max = 2500.0f; /* >= n_max - hover, so a stuck ball can drive the output to the limit */
-    cfg->pid.n_min = 0.0f;
+    cfg->pid.n_min = (float)M3_BLOWER_ON_MIN_RPM; /* CR-M1-03: never 1-799 rpm while running */
     cfg->pid.n_max = 5800.0f; /* below abs max 6000; covers a hover speed up to +70 % of the model */
     cfg->pid.rate_rpm_s = 8000.0f;
     cfg->hover_rpm = 3000.0f;
@@ -71,7 +71,10 @@ static void build_cmd(m3_ctrl_t *c, uint32_t now, ct_fan_cmd_t *cmd, uint32_t *s
     float n = o.enable ? c->n_wanted : 0.0f;
     if (n < 0.0f) n = 0.0f;
     if (n > 65535.0f) n = 65535.0f;
-    cmd->bottom_rpm = (uint16_t)(n + 0.5f);
+    uint16_t rpm = (uint16_t)(n + 0.5f);
+    /* Last guard (CR-M1-03): a running blower never gets 1-799 rpm, which M1 treats as off. */
+    if (rpm > 0u && rpm < M3_BLOWER_ON_MIN_RPM) rpm = M3_BLOWER_ON_MIN_RPM;
+    cmd->bottom_rpm = rpm;
     cmd->top_level = o.enable ? c->top_level : 0;
     cmd->flags = (uint8_t)((o.enable ? CT_FCMD_ENABLE : 0) | (o.rearm ? CT_FCMD_REARM : 0));
     *seq = c->out_seq++;
