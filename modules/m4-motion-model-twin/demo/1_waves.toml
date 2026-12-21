@@ -10,7 +10,7 @@ noise_mm = 1.0                               # camera noise (mm)
 
 [[command]]
 at_s = 4
-mode = "sine"                                # wave around 500 mm, 0.1 Hz, 100 mm up and down
+mode = "sine"                                # wave around 500 mm, 0.2 Hz, 150 mm up and down
 
 [[command]]
 at_s = 14
@@ -18,7 +18,7 @@ upper_amplitude = 200                        # a bigger wave, joined smoothly
 
 [[command]]
 at_s = 24
-frequency = 0.2                              # faster
+frequency = 0.25                             # faster
 
 [[command]]
 at_s = 32
@@ -26,8 +26,8 @@ centre = 600                                 # the whole wave moves up
 
 [[command]]
 at_s = 40
-mode = "asymmetric"                          # slow rise, fast fall
-rise_fall_ratio = 3
+mode = "asymmetric"                          # fast rise, slow fall
+rise_fall_ratio = 0.5
 lower_amplitude = 150
 
 [[command]]
