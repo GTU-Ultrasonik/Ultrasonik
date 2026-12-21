@@ -1,12 +1,16 @@
 /*
- * m3_hil: the HIL simulator in C (R3.13), first part: the virtual board and the hold and step
- * scenarios. The simulated rig (ball, blower, M1, camera, M2 filter) runs against the
+ * m3_hil: the HIL simulator in C (R3.13) on the virtual board: hold, step and the seven failure
+ * scenarios (R3.2, R3.5, R3.6, R3.11). The simulated rig (ball, blower, M1, camera, M2 filter) runs against the
  * virtual board (vboard_core: the firmware's own m3_core, contract and net code) in lock
  * step, one simulated millisecond at a time, and the run is measured against the
  * requirement limits. The same scenarios, inputs, measurements and limits as
  * standins/hil/hil_sim.py, which it replaces scenario by scenario.
  *
- *   m3_hil --scenario hold|step [options]       prints the result as JSON, exit 0 = every check passed
+ *   m3_hil --scenario NAME [options]      prints the result as JSON, exit 0 = every check passed
+ *
+ * Failure scenarios: the failure starts at --fault-at (10 s), its cause is cleared 1 s later and
+ * the operator sends Reset, then Start, 1 s after that. Measured: time to blowers off and to
+ * Fault, the cause in status, Fault kept until Reset, and the recovery to Run.
  *
  * Writes a CSV trace (10 ms) and the JSON result to --output-dir (reports/generated).
  */
@@ -23,10 +27,36 @@
 #define SETTLED_BAND_MM 20.0
 static const char *const STATE_NAMES[] = {"Idle", "Launch", "Run", "Fault"};
 
+/* failure scenarios: the cause the board must report, the requirement and the time limit to
+ * Fault and to blowers off (the requirement's, or the tighter one of tests/python/test_hil_virtual.py) */
+static const struct {
+    const char *name, *cause, *req;
+    double limit_ms;
+} FAULTS[] = {
+    {"camera_loss", "no_height", "R3.5", 200.0},    /* M2 silent */
+    {"bridged_only", "no_height", "R3.6", 200.0},   /* only predicted heights, no real one */
+    {"repeated_frame", "no_height", "R3.5", 200.0}, /* a stale camera frame with fresh sequence numbers */
+    {"m2_restart", "no_height", "R3.5", 200.0},     /* heights stop, come back from a new M2 session */
+    {"m1_fault", "m1_fault", "R3.11", 20.0},        /* M1 reports a blower fault (code 7) */
+    {"estop", "estop", "R3.11", 20.0},              /* E-stop pressed */
+    {"fan_state_lost", "fan_state_lost", "R3.11", 100.0},
+};
+#define N_FAULTS (sizeof FAULTS / sizeof FAULTS[0])
+
+static int fault_index(const char *scenario)
+{
+    for (unsigned i = 0; i < N_FAULTS; i++)
+        if (!strcmp(scenario, FAULTS[i].name)) return (int)i;
+    return -1;
+}
+
+/* -1 not measured, 0 false, 1 true (JSON null / false / true) */
+typedef int tristate_t;
+
 typedef struct {
     const char *scenario;
     double duration, settle, target, step_from, step_to, move_at;
-    double noise_mm, drop, model_scale, camera_delay;
+    double noise_mm, drop, model_scale, camera_delay, fault_at;
     unsigned long long seed;
     bool have_seed;
     const char *output_dir;
@@ -40,19 +70,28 @@ typedef struct {
     double started_at;
     bool started;
     double elapsed, exec_s;
+    /* failure scenarios */
+    bool have_off, have_fault_seen, have_lr, have_lfs, have_restarted;
+    double off_after_loss_ms, fault_after_ms, restarted_at;
+    double last_real_to_disable_ms, last_real_to_fault_ms, last_fs_to_disable_ms, last_fs_to_fault_ms;
+    char fault_cause[24];
+    tristate_t pre_fault_running, disabled_command_zero, unexpected_reenable, in_fault_until_reset;
+    bool session_restarted;
 } result_t;
 
 static void usage(void)
 {
-    fputs("usage: m3_hil --scenario hold|step [--duration s] [--settle s] [--target mm]\n"
-          "              [--step-from mm] [--step-to mm] [--move-at s] [--noise-mm mm] [--drop f]\n"
-          "              [--model-scale f] [--camera-delay s] [--seed n] [--output-dir dir]\n",
+    fputs("usage: m3_hil --scenario NAME [--duration s] [--settle s] [--target mm]\n"
+          "              [--step-from mm] [--step-to mm] [--move-at s] [--fault-at s] [--noise-mm mm]\n"
+          "              [--drop f] [--model-scale f] [--camera-delay s] [--seed n] [--output-dir dir]\n"
+          "  NAME: hold, step, camera_loss, bridged_only, repeated_frame, m2_restart, m1_fault, estop,\n"
+          "        fan_state_lost\n",
           stderr);
 }
 
 static bool parse_args(int argc, char **argv, args_t *a)
 {
-    *a = (args_t){"hold", 30.0, 15.0, 500.0, 300.0, 500.0, 4.0, 1.0, 0.0, 1.0, 0.030, 0, false,
+    *a = (args_t){"hold", 30.0, 15.0, 500.0, 300.0, 500.0, 4.0, 1.0, 0.0, 1.0, 0.030, 10.0, 0, false,
                   "reports/generated"};
     for (int i = 1; i < argc; i++) {
         const char *k = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
@@ -73,6 +112,7 @@ static bool parse_args(int argc, char **argv, args_t *a)
         else if (!strcmp(k, "--drop")) a->drop = atof(v);
         else if (!strcmp(k, "--model-scale")) a->model_scale = atof(v);
         else if (!strcmp(k, "--camera-delay")) a->camera_delay = atof(v);
+        else if (!strcmp(k, "--fault-at") || !strcmp(k, "--loss-at")) a->fault_at = atof(v);
         else if (!strcmp(k, "--seed")) { a->seed = strtoull(v, NULL, 10); a->have_seed = true; }
         else if (!strcmp(k, "--output-dir")) a->output_dir = v;
         else {
@@ -80,8 +120,8 @@ static bool parse_args(int argc, char **argv, args_t *a)
             return false;
         }
     }
-    if (strcmp(a->scenario, "hold") && strcmp(a->scenario, "step")) {
-        fprintf(stderr, "m3_hil: scenario %s is not in the C tool yet (hold, step)\n", a->scenario);
+    if (strcmp(a->scenario, "hold") && strcmp(a->scenario, "step") && fault_index(a->scenario) < 0) {
+        fprintf(stderr, "m3_hil: scenario %s is not in the C tool yet\n", a->scenario);
         return false;
     }
     return a->duration > 0.0;
@@ -111,6 +151,14 @@ static void run(const args_t *a, result_t *res, FILE *csv, hil_op_t *op, hil_lev
         hil_level_set(m4, step_at, a->step_to);
     }
 
+    int fi = fault_index(a->scenario);
+    bool fault = fi >= 0;
+    double fault_at = fault ? a->fault_at : -1.0, clear_at = fault_at + 1.0, restart_at = fault_at + 2.0;
+    bool fault_seen = false, fault_latched = true, have_lr_before = false, have_fs_before = false;
+    bool have_off = false;
+    double fault_seen_at = 0.0, off_at = 0.0, last_real_before = 0.0, last_fs_before = 0.0;
+    res->pre_fault_running = res->disabled_command_zero = res->unexpected_reenable = res->in_fault_until_reset = -1;
+
     double step_dir = a->step_to >= a->step_from ? 1.0 : -1.0;
     double sum_err = 0.0, lo = INFINITY, hi = -INFINITY, overshoot = 0.0, settled_since = -1.0;
     unsigned long n_err = 0;
@@ -127,6 +175,44 @@ static void run(const args_t *a, result_t *res, FILE *csv, hil_op_t *op, hil_lev
         now = ms / 1000.0;
         uint8_t usb[HIL_RIG_OUT_CAP], m1[HIL_RIG_OUT_CAP];
         size_t usb_n, m1_n;
+        if (fault) {
+            const char *sc = a->scenario;
+            uint8_t state_before = board.ctrl.fsm.state; /* after the last millisecond, as the operator sees it */
+            if (now >= fault_at && now < clear_at) { /* the failure */
+                if (!strcmp(sc, "camera_loss") || !strcmp(sc, "m2_restart")) rig.camera = HIL_CAM_OFF;
+                else if (!strcmp(sc, "repeated_frame")) rig.camera = HIL_CAM_REPEATED;
+                else if (!strcmp(sc, "bridged_only")) rig.camera = HIL_CAM_BRIDGED;
+                else if (!strcmp(sc, "fan_state_lost")) rig.fan_state_on = false;
+                else if (!strcmp(sc, "m1_fault") && rig.m1.state != M1_FAULT) hil_m1_inject_fault(&rig.m1, 7);
+                else if (!strcmp(sc, "estop") && !rig.m1.estop_pressed) hil_m1_press_estop(&rig.m1);
+            }
+            if (now >= clear_at && (rig.camera != HIL_CAM_OK || !rig.fan_state_on || rig.m1.fault_latched ||
+                                    rig.m1.estop_pressed)) { /* the cause is gone */
+                if (!strcmp(sc, "m2_restart") && !res->session_restarted) { /* M2 comes back restarted */
+                    uint32_t old = rig.m2_session;
+                    do rig.m2_session = hil_new_session();
+                    while (rig.m2_session == old);
+                    rig.frame_no = 0;
+                    m2si_init(&rig.m2f);
+                    res->session_restarted = true;
+                }
+                rig.camera = HIL_CAM_OK;
+                rig.fan_state_on = true;
+                rig.next_fs = now;
+                hil_m1_clear(&rig.m1);
+            }
+            if (now >= restart_at && res->in_fault_until_reset < 0) { /* the operator: Reset, then Start */
+                res->in_fault_until_reset = fault_latched && fault_seen && state_before == ST_FAULT;
+                hil_op_restart(op, now);
+            }
+            if (now >= fault_at && res->pre_fault_running < 0) {
+                res->pre_fault_running = state_before == ST_RUN;
+                have_lr_before = rig.have_real_rx;
+                last_real_before = rig.last_real_rx_s;
+                have_fs_before = rig.have_fs_rx;
+                last_fs_before = rig.last_fan_state_rx_s;
+            }
+        }
         hil_rig_step(&rig, now, 0.001, from_board, from_board_n, usb, &usb_n, m1, &m1_n);
 
         hil_dgrams_t dg = {.n = 0};
@@ -136,6 +222,22 @@ static void run(const args_t *a, result_t *res, FILE *csv, hil_op_t *op, hil_lev
         if (usb_n) vb_rx_usb(&board, usb, usb_n, ms);
         if (m1_n) vb_rx_m1(&board, m1, m1_n, ms);
         vb_tick(&board, ms);
+        ct_frame_t f; /* the board's Serial2 in this millisecond: when are the blowers commanded off? */
+        for (size_t i = 0; i < board.serial_len; i++)
+            for (bool got = ct_decoder_feed(&out_dec, board.serial[i], &f); got; got = ct_decoder_poll(&out_dec, &f)) {
+                ct_fan_cmd_t c;
+                if (f.type != CT_FAN_CMD || !ct_unpack_fan_cmd(f.payload, f.len, &c)) continue;
+                if (!fault || res->pre_fault_running != 1 || now >= restart_at) continue;
+                if (!have_off && !(c.flags & CT_FCMD_ENABLE)) {
+                    have_off = true;
+                    off_at = now;
+                    res->disabled_command_zero = c.bottom_rpm == 0 && c.top_level == 0;
+                    res->unexpected_reenable = 0;
+                } else if (have_off) {
+                    if (c.flags & CT_FCMD_ENABLE) res->unexpected_reenable = 1;
+                    else if (c.bottom_rpm || c.top_level) res->disabled_command_zero = 0;
+                }
+            }
         memcpy(from_board, board.serial, board.serial_len);
         from_board_n = board.serial_len;
         hil_op_receive(op, now, board.udp, board.udp_len);
@@ -143,7 +245,17 @@ static void run(const args_t *a, result_t *res, FILE *csv, hil_op_t *op, hil_lev
 
         double ref = step ? hil_level_at(m4, now) : a->target;
         double h = rig.plant.h_mm;
-        if (step && now >= step_at) {
+        if (fault && now >= fault_at) {
+            uint8_t st = board.ctrl.fsm.state;
+            if (fault_seen && now < restart_at && st != ST_FAULT) fault_latched = false;
+            if (res->pre_fault_running == 1 && !fault_seen && now < restart_at && st == ST_FAULT) {
+                fault_seen = true;
+                fault_seen_at = now;
+            }
+            if (fault_seen && !res->fault_cause[0] && op->have_status && !strcmp(op->state, "fault") &&
+                op->status_rx_s >= fault_at)
+                snprintf(res->fault_cause, sizeof res->fault_cause, "%s", op->fault);
+        } else if (step && now >= step_at) {
             double o = step_dir * (h - a->step_to);
             if (!have_overshoot || o > overshoot) overshoot = o;
             have_overshoot = true;
@@ -155,7 +267,7 @@ static void run(const args_t *a, result_t *res, FILE *csv, hil_op_t *op, hil_lev
                 if (h < lo) lo = h;
                 if (h > hi) hi = h;
             }
-        } else if (!step && now >= a->settle) {
+        } else if (!step && !fault && now >= a->settle) {
             sum_err += fabs(h - ref);
             n_err++;
             if (h < lo) lo = h;
@@ -179,7 +291,21 @@ static void run(const args_t *a, result_t *res, FILE *csv, hil_op_t *op, hil_lev
     res->fan_cmds = rig.m1.cmds;
     res->crc_errors = rig.dec.crc_errors;
     res->started = op->n_starts > 0;
-    res->started_at = op->n_starts ? op->started_at : 0.0;
+    res->started_at = op->n_starts ? op->start_times[0] : 0.0;
+    if (fault) {
+        res->have_off = have_off;
+        res->off_after_loss_ms = (off_at - fault_at) * 1000.0;
+        res->have_fault_seen = fault_seen;
+        res->fault_after_ms = round((fault_seen_at - fault_at) * 10000.0) / 10.0;
+        res->have_lr = have_lr_before;
+        res->last_real_to_disable_ms = (off_at - last_real_before) * 1000.0;
+        res->last_real_to_fault_ms = (fault_seen_at - last_real_before) * 1000.0;
+        res->have_lfs = have_fs_before;
+        res->last_fs_to_disable_ms = (off_at - last_fs_before) * 1000.0;
+        res->last_fs_to_fault_ms = (fault_seen_at - last_fs_before) * 1000.0;
+        res->have_restarted = op->n_starts >= 2;
+        res->restarted_at = res->have_restarted ? op->start_times[1] : 0.0;
+    }
     res->elapsed = now;
     res->have_err = n_err > 0;
     if (n_err) {
@@ -214,7 +340,36 @@ static unsigned checks(const args_t *a, const result_t *r, const hil_op_t *op, c
           r->fan_cmds, run_s);
     CHECK(op->n_status >= (unsigned)(a->duration * 30.0 * 0.95) && op->n_status <= (unsigned)(a->duration * 30.0 * 1.05) + 1,
           "status at 30 Hz: %u in %.0f s", op->n_status, a->duration);
-    if (!strcmp(a->scenario, "hold")) {
+    int fi = fault_index(a->scenario);
+    if (fi >= 0) {
+        const char *q = FAULTS[fi].req;
+        double lim = FAULTS[fi].limit_ms;
+        CHECK(r->pre_fault_running == 1, "%s flying when the failure starts at %.1f s", q, a->fault_at);
+        CHECK(r->have_fault_seen && r->fault_after_ms <= lim, "%s board in Fault %.1f ms after the failure <= %.0f", q,
+              r->fault_after_ms, lim);
+        CHECK(r->have_off && r->off_after_loss_ms <= lim, "%s blowers commanded off %.1f ms after the failure <= %.0f", q,
+              r->off_after_loss_ms, lim);
+        if (!strcmp(FAULTS[fi].cause, "no_height")) { /* counted from the last real height M2 sent */
+            CHECK(r->have_lr && r->have_fault_seen && r->last_real_to_fault_ms <= lim,
+                  "%s Fault %.1f ms after the last real height <= %.0f", q, r->last_real_to_fault_ms, lim);
+            CHECK(r->have_lr && r->have_off && r->last_real_to_disable_ms <= lim,
+                  "%s off %.1f ms after the last real height <= %.0f", q, r->last_real_to_disable_ms, lim);
+        } else if (!strcmp(FAULTS[fi].cause, "fan_state_lost")) { /* from the last fan_state M1 sent */
+            CHECK(r->have_lfs && r->have_fault_seen && r->last_fs_to_fault_ms <= lim,
+                  "%s Fault %.1f ms after the last fan_state <= %.0f", q, r->last_fs_to_fault_ms, lim);
+            CHECK(r->have_lfs && r->have_off && r->last_fs_to_disable_ms <= lim,
+                  "%s off %.1f ms after the last fan_state <= %.0f", q, r->last_fs_to_disable_ms, lim);
+        }
+        CHECK(r->disabled_command_zero == 1, "%s the off command has rpm 0 and top 0", q);
+        CHECK(r->unexpected_reenable == 0, "R3.2 blowers stay off until Reset and Start");
+        CHECK(!strcmp(r->fault_cause, FAULTS[fi].cause), "%s cause in status: %s (%s)", q,
+              r->fault_cause[0] ? r->fault_cause : "none", FAULTS[fi].cause);
+        CHECK(r->in_fault_until_reset == 1, "R3.2 Fault kept until the operator's Reset");
+        CHECK(r->have_restarted && r->restarted_at >= a->fault_at + 2.0 && r->restarted_at < a->fault_at + 3.5,
+              "R3.2 Start accepted again at %.3f s", r->restarted_at);
+        if (!strcmp(a->scenario, "m2_restart"))
+            CHECK(r->session_restarted, "R3.5 heights from the new M2 session accepted");
+    } else if (!strcmp(a->scenario, "hold")) {
         /* R3.9 limits: they hold for the bad-data run (5 mm noise, 5 %% drops) and any better one */
         CHECK(r->have_err && r->mean_err <= 30.0, "R3.9 mean error %.2f mm <= 30", r->mean_err);
         CHECK(r->have_err && r->p2p <= 50.0, "R3.9 oscillation %.2f mm <= 50", r->p2p);
@@ -236,6 +391,11 @@ static void json_num(FILE *f, const char *key, bool have, double v)
     else fprintf(f, ",\"%s\":null", key);
 }
 
+static void json_tri(FILE *f, const char *key, tristate_t v)
+{
+    fprintf(f, ",\"%s\":%s", key, v < 0 ? "null" : v ? "true" : "false");
+}
+
 static void write_json(FILE *f, const args_t *a, const result_t *r, const hil_op_t *op, const hil_level_t *m4,
                        const check_t *c, unsigned nc, const char *csv_path)
 {
@@ -255,6 +415,23 @@ static void write_json(FILE *f, const args_t *a, const result_t *r, const hil_op
     json_num(f, "p2p_mm", r->have_err, r->p2p);
     json_num(f, "overshoot_mm", r->have_overshoot, r->overshoot);
     json_num(f, "settle_s", r->have_settle, r->settle_s);
+    int fi = fault_index(a->scenario);
+    if (fi >= 0) {
+        json_num(f, "off_after_loss_ms", r->have_off, r->off_after_loss_ms);
+        json_num(f, "fault_after_ms", r->have_fault_seen, r->fault_after_ms);
+        json_num(f, "last_real_to_disable_ms", r->have_lr && r->have_off, r->last_real_to_disable_ms);
+        json_num(f, "last_real_to_fault_ms", r->have_lr && r->have_fault_seen, r->last_real_to_fault_ms);
+        json_num(f, "last_fan_state_to_disable_ms", r->have_lfs && r->have_off, r->last_fs_to_disable_ms);
+        json_num(f, "last_fan_state_to_fault_ms", r->have_lfs && r->have_fault_seen, r->last_fs_to_fault_ms);
+        json_num(f, "restarted_at_s", r->have_restarted, r->restarted_at);
+        if (r->fault_cause[0]) fprintf(f, ",\"fault_cause\":\"%s\"", r->fault_cause);
+        else fputs(",\"fault_cause\":null", f);
+        json_tri(f, "pre_fault_running", r->pre_fault_running);
+        json_tri(f, "disabled_command_zero", r->disabled_command_zero);
+        json_tri(f, "unexpected_reenable", r->unexpected_reenable);
+        json_tri(f, "in_fault_until_reset", r->in_fault_until_reset);
+        fprintf(f, ",\"session_restarted\":%s,\"fault_at_s\":%g", r->session_restarted ? "true" : "false", a->fault_at);
+    }
     fprintf(f, ",\"final_state\":\"%s\",\"m1_state\":%u,\"fan_cmds\":%u,\"crc_errors\":%u", r->final_state, r->m1_state,
             r->fan_cmds, r->crc_errors);
     json_num(f, "started_at_s", r->started, r->started_at);
@@ -294,7 +471,7 @@ int main(int argc, char **argv)
     run(&a, &r, csv, &op, &m4);
     fclose(csv);
 
-    check_t c[16];
+    check_t c[24];
     unsigned nc = checks(&a, &r, &op, c);
     bool pass = true;
     for (unsigned i = 0; i < nc; i++) {

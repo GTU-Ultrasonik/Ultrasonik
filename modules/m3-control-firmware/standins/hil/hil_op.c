@@ -116,6 +116,8 @@ static void receive_one(hil_op_t *o, double now, const char *d, size_t n)
         o->status_len = n;
         o->have_status = true;
         if (!hil_json_str(d, n, "state", o->state, sizeof o->state)) o->state[0] = '\0';
+        if (!hil_json_str(d, n, "fault", o->fault, sizeof o->fault)) o->fault[0] = '\0';
+        o->status_rx_s = now;
         o->have_target = hil_json_num(d, n, "target_mm", &o->target_mm);
         o->n_status++;
     } else if (!strcmp(type, "ack")) {
@@ -141,6 +143,7 @@ static void receive_one(hil_op_t *o, double now, const char *d, size_t n)
         if (!strcmp(cmd, "start") && ok && !o->started) {
             o->started = true;
             o->started_at = now;
+            if (o->n_starts < sizeof o->start_times / sizeof o->start_times[0]) o->start_times[o->n_starts] = now;
             o->n_starts++;
         }
     }

@@ -46,6 +46,7 @@ typedef struct {
     bool started;
     double started_at;
     unsigned n_starts;
+    double start_times[8];        /* every accepted Start: the first, then after each recovery */
     struct {
         double at;
         char cmd[16];
@@ -61,6 +62,8 @@ typedef struct {
     size_t status_len;
     bool have_status;
     char state[16];               /* "state" of the last status */
+    char fault[24];               /* "fault" of the last status (the cause) */
+    double status_rx_s;           /* when the last status arrived */
     bool have_target;
     double target_mm;             /* "target_mm" of the last status */
     unsigned n_status;
