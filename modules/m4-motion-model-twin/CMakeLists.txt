@@ -16,6 +16,13 @@ else()
   add_compile_options(-Wall -Wextra -Wno-format-truncation)
 endif()
 
+set(M4_APP_SOURCES app/app.cpp app/remote.cpp twin/scene.cpp twin/text.cpp twin/rig.cpp src/net.cpp
+  src/messages.cpp src/config.cpp src/model.cpp)
+if(ANDROID)  # only the phone app; the desktop build is the rest of this file
+  include(app/android/android.cmake)
+  return()
+endif()
+
 # ---- the contract's C library; its tables are made from shared/contract/schemas/contract.json
 set(M4_CONTRACT ${M4_DIR}/contract)
 set(M4_SCHEMA ${M4_DIR}/../../shared/contract/schemas/contract.json)
@@ -76,8 +83,17 @@ if(M4_CAN_DRAW)
       target_compile_options(glfw PRIVATE -w)
     endif()
   endif()
-  add_executable(m4_twin twin/twin.cpp twin/scene.cpp twin/panel.cpp)
+  add_executable(m4_twin twin/twin.cpp twin/scene.cpp twin/panel.cpp twin/text.cpp)
   target_link_libraries(m4_twin PRIVATE m4_rig raylib)
+
+  # ---- the phone app, as a window on this computer; the Android version is in app/android
+  add_executable(m4_app ${M4_APP_SOURCES})
+  target_include_directories(m4_app PRIVATE src twin app)
+  target_compile_definitions(m4_app PRIVATE M4_MODULE_DIR="${M4_DIR}")
+  target_link_libraries(m4_app PRIVATE m4_contract raylib Threads::Threads)
+  if(WIN32)
+    target_link_libraries(m4_app PRIVATE ws2_32 winmm)
+  endif()
 endif()
 
 # ---- the twin for a browser page: C++ compiled to WebAssembly with clang, as M5 does it (no
@@ -114,7 +130,8 @@ else()
 endif()
 
 # ---- tests; the m4 test writes reports/test_report.md
-add_executable(test_m4 tests/test_m4.cpp)
+add_executable(test_m4 tests/test_m4.cpp app/remote.cpp)
+target_include_directories(test_m4 PRIVATE app)
 target_link_libraries(test_m4 PRIVATE m4_rig)
 add_test(NAME m4 COMMAND test_m4)
 set_tests_properties(m4 PROPERTIES RUN_SERIAL TRUE)

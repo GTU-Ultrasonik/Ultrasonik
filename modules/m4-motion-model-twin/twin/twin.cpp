@@ -153,7 +153,7 @@ int show(const Options& options) {
         SetWindowSize(int(1280 * scale), int(720 * scale));
     SetWindowMinSize(960, 540);
     SetExitKey(KEY_NULL);
-    Scene scene(sheet, m4::Model{});
+    Scene scene(build_rig(sheet), m4::Model{});
     View3D view3d;
     view3d.close_up = !options.whole_rig;
     view3d.height = scene.middle();
