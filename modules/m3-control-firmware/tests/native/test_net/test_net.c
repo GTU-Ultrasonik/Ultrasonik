@@ -239,6 +239,23 @@ void test_R3_11_net_status_carries_m1_fault_code(void)
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(out, "\"m1_state\":3,\"m1_fault_code\":7"), out);
 }
 
+void test_CR_M4_01_net_status_carries_game_zone(void)
+{
+    fresh();
+    m3_net_status_t st;
+    m3_net_status_fill(&net, &c, &st);
+    TEST_ASSERT_NOT_EQUAL(0, m3_net_format_status(out, sizeof out, c.session, 10, &st));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(out, "\"game_zone\":0,\"game_in_zone\":false"), out);
+
+    TEST_ASSERT_TRUE(send(CMD(1, "\"cmd\":\"mode\",\"mode\":\"game\""), NULL));
+    ct_game_out_t g = {3, 1, CT_GAME_PHASE_PLAYING, 12, 487};
+    TEST_ASSERT_EQUAL(GAME_APPLIED, m3_command_game_out(&c, 9, 1, &g, 20));
+    m3_net_status_fill(&net, &c, &st);
+    TEST_ASSERT_NOT_EQUAL(0, m3_net_format_status(out, sizeof out, c.session, 30, &st));
+    TEST_ASSERT_NOT_NULL_MESSAGE(
+        strstr(out, "\"game_phase\":2,\"game_score\":12,\"game_zone\":3,\"game_in_zone\":true"), out);
+}
+
 void test_R3_10_net_ack_escapes_echoed_text(void)
 {
     fresh();
@@ -260,6 +277,7 @@ int main(void)
     RUN_TEST(test_R3_7_net_target_points_ignored_in_game_mode_and_too_many_refused);
     RUN_TEST(test_R3_11_net_status_carries_state_fault_and_stuck_warning);
     RUN_TEST(test_R3_11_net_status_carries_m1_fault_code);
+    RUN_TEST(test_CR_M4_01_net_status_carries_game_zone);
     RUN_TEST(test_R3_10_net_ack_escapes_echoed_text);
     return UNITY_END();
 }

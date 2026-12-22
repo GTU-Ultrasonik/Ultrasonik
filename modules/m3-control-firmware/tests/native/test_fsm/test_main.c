@@ -164,6 +164,27 @@ void test_R3_2_stop_during_launch_cuts_output(void)
     TEST_ASSERT_TRUE(f.clear_integral);
 }
 
+void test_CR_M3_02_game_start_goes_to_run_without_target(void)
+{
+    to_idle();
+    m3_cond_t c = healthy();
+    c.target_valid = false;
+    TEST_ASSERT_EQUAL(RES_REFUSED_NO_TARGET, m3_fsm_event(&f, EV_START, &c, 100));
+    c.game_mode = true;
+    c.height_fresh = false; /* the height is still needed: its loss is still a fault */
+    TEST_ASSERT_EQUAL(RES_REFUSED_NO_HEIGHT, m3_fsm_event(&f, EV_START, &c, 105));
+    c.height_fresh = true;
+    TEST_ASSERT_EQUAL(RES_OK, m3_fsm_event(&f, EV_START, &c, 110));
+    TEST_ASSERT_EQUAL(ST_RUN, f.state); /* no launch: the knob lifts the ball */
+    m3_fsm_out_t o = m3_fsm_output(&f);
+    TEST_ASSERT_TRUE(o.enable);
+    TEST_ASSERT_FALSE(o.launch_push);
+    c.height_fresh = false;
+    m3_fsm_tick(&f, &c, 400);
+    TEST_ASSERT_EQUAL(ST_FAULT, f.state);
+    TEST_ASSERT_EQUAL(CAUSE_NO_HEIGHT, f.cause);
+}
+
 static void check_flight_fault(m3_cond_t c, m3_cause_t expected)
 {
     to_run();
@@ -228,6 +249,7 @@ int main(void)
     RUN_TEST(test_R3_2_launch_without_lift_faults_after_1500ms);
     RUN_TEST(test_R3_2_stop_from_run_goes_idle);
     RUN_TEST(test_R3_2_stop_during_launch_cuts_output);
+    RUN_TEST(test_CR_M3_02_game_start_goes_to_run_without_target);
     RUN_TEST(test_R3_2_run_faults);
     RUN_TEST(test_R3_2_network_lost_keeps_run);
     RUN_TEST(test_R3_2_fault_not_left_by_returning_data_or_start_or_stop);

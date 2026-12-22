@@ -95,6 +95,13 @@ m3_ack_t m3_command_apply(m3_ctrl_t *c, const m3_command_t *cmd, uint32_t now)
         if (flying(c)) return ack(cmd, false, m3_cmd_result_name(CMD_WRONG_STATE));
         c->game_mode = cmd->mode == MODE_GAME;
         c->mode = (uint8_t)cmd->mode;
+        /* a new mode starts without an old game's knob, zone or score */
+        c->have_game = false;
+        c->game_knob_pm = 0;
+        c->game_zone = 0;
+        c->game_in_zone = false;
+        c->game_phase = 0;
+        c->game_score = 0;
         return ack(cmd, true, "ok");
     case CMDK_SET: {
         m3_ack_t a = ack(cmd, false, "");
@@ -120,19 +127,20 @@ m3_ack_t m3_command_apply(m3_ctrl_t *c, const m3_command_t *cmd, uint32_t now)
 m3_game_result_t m3_command_game_out(m3_ctrl_t *c, uint32_t session, uint32_t seq, const ct_game_out_t *m,
                                      uint32_t now)
 {
-    (void)now;
     if (ct_seq_accept(&c->game_seq, session, seq) == CT_SEQ_OLD) return GAME_OLD;
     if (!c->game_mode) {
         c->n_game_ignored++;
         return GAME_IGNORED_NOT_GAME;
     }
-    /* Stored only, nothing acts on them here: zone, in_zone and score are for status,
-     * knob_pm is for the knob-driven game mode (contract Section 8). */
+    /* zone, in_zone and score are for status; knob_pm drives the blower while playing
+     * (m3_ctrl.c, contract Section 8). */
     c->game_zone = m->zone;
     c->game_in_zone = m->in_zone != 0u;
     c->game_phase = m->phase;
     c->game_score = m->score;
     c->game_knob_pm = m->knob_pm;
+    c->have_game = true;
+    c->game_rx_ms = now;
     return GAME_APPLIED;
 }
 

@@ -65,6 +65,43 @@ static void sync_fsm(m3_ctrl_t *c)
     m3_pid_freeze_integral(&c->pid, m3_fsm_output(&c->fsm).freeze_integral);
 }
 
+float m3_game_knob_rpm(const m3_ctrl_t *c, uint16_t knob_pm)
+{
+    if (knob_pm == 0u) return 0.0f;
+    if (knob_pm > CT_GAME_KNOB_MAX) knob_pm = CT_GAME_KNOB_MAX;
+    float lo = (float)M3_BLOWER_ON_MIN_RPM, hi = c->pid.cfg.n_max;
+    float n = lo + (float)knob_pm * (hi - lo) / (float)CT_GAME_KNOB_MAX;
+    if (n < c->pid.cfg.n_min) n = c->pid.cfg.n_min;
+    if (n > hi) n = hi;
+    return n;
+}
+
+/* One step of the knob drive: the knob instead of the height controller, through the
+ * usual rate limit. Off is at once (cutting power is always safe); from off the blower
+ * starts at n_min, never 1-799 rpm (CR-M1-03). Only while playing, with a fresh game_out. */
+static float game_drive(m3_ctrl_t *c, uint32_t now)
+{
+    bool fresh = c->have_game && m3_elapsed_ms(now, c->game_rx_ms) < M3_GAME_OUT_TIMEOUT_MS;
+    uint16_t knob = fresh && c->game_phase == CT_GAME_PHASE_PLAYING ? c->game_knob_pm : 0u;
+    float goal = m3_game_knob_rpm(c, knob);
+    float n = c->n_wanted;
+    if (goal <= 0.0f) {
+        n = 0.0f;
+    } else if (n < c->pid.cfg.n_min) {
+        n = c->pid.cfg.n_min; /* from off: the lowest on speed first, then the ramp */
+    } else {
+        float dt = c->game_ramp_valid ? (float)m3_elapsed_ms(now, c->game_ramp_ms) * 1e-3f : 0.0f;
+        float max_step = c->pid.cfg.rate_rpm_s * dt;
+        float d = goal - n;
+        if (d > max_step) d = max_step;
+        if (d < -max_step) d = -max_step;
+        n += d;
+    }
+    c->game_ramp_valid = true;
+    c->game_ramp_ms = now;
+    return n;
+}
+
 static void build_cmd(m3_ctrl_t *c, uint32_t now, ct_fan_cmd_t *cmd, uint32_t *seq)
 {
     m3_fsm_out_t o = m3_fsm_output(&c->fsm);
@@ -98,7 +135,12 @@ bool m3_ctrl_on_height(m3_ctrl_t *c, uint32_t session, const ct_height_t *m, uin
     sync_fsm(c);
 
     m3_fsm_out_t o = m3_fsm_output(&c->fsm);
-    if (g.src != HG_SRC_NONE && o.enable) {
+    if (o.enable && c->game_mode) {
+        /* Game mode: the player's knob sets the blower, no target, no stuck warning. */
+        c->n_wanted = game_drive(c, now);
+        c->top_level = 0;
+        m3_stuck_init(&c->stuck);
+    } else if (g.src != HG_SRC_NONE && o.enable) {
         m3_target_t t = m3_tbuf_get(&c->tbuf, now);
         float rate = c->cfg.target_rate_mm_s;
         if (rate > 0.0f && c->fsm.state == ST_RUN) {
@@ -138,6 +180,7 @@ bool m3_ctrl_on_height(m3_ctrl_t *c, uint32_t session, const ct_height_t *m, uin
     } else if (!o.enable) {
         m3_stuck_init(&c->stuck);
         c->have_ref = false;
+        c->game_ramp_valid = false;
     }
     build_cmd(c, now, cmd, seq);
     return true;

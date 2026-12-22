@@ -58,7 +58,7 @@ typedef struct {
     bool m1_fault;         /* fan_state.state == FAULT */
     bool estop;            /* fan_state.state == ESTOP */
     bool target_valid;
-    bool game_mode;
+    bool game_mode;        /* Start goes straight to Run, no target needed */
     float ball_mm;         /* height used for control */
 } m3_cond_t;
 

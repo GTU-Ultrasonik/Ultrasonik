@@ -32,6 +32,9 @@ extern "C" {
 /* M1 counts the bottom blower as on only from 800 rpm (CR-M1-03): off is 0 rpm,
  * on is at least 800 rpm, and 1-799 rpm is never sent. */
 #define M3_BLOWER_ON_MIN_RPM 800u
+/* Game mode: the game board sends game_out at least every 33 ms; after this long without
+ * one the knob counts as 0 and the ball rests on the grille (not a fault). */
+#define M3_GAME_OUT_TIMEOUT_MS 200u
 
 typedef struct {
     m3_pid_cfg_t pid;
@@ -66,6 +69,10 @@ typedef struct {
     uint8_t game_phase;
     uint16_t game_score;
     uint16_t game_knob_pm;
+    bool have_game;            /* a game_out arrived since game mode was chosen */
+    uint32_t game_rx_ms;       /* when the last one arrived */
+    bool game_ramp_valid;      /* knob drive: game_ramp_ms holds the last step */
+    uint32_t game_ramp_ms;
     uint32_t n_game_ignored;   /* game_out outside game mode */
 
     ct_seq_track_t fs_seq;
@@ -99,12 +106,16 @@ uint32_t m3_ctrl_next_wait_ms(const m3_ctrl_t *c, uint32_t now_ms);
 m3_result_t m3_ctrl_event(m3_ctrl_t *c, m3_event_t ev, uint32_t now_ms);
 void m3_ctrl_set_hold_target(m3_ctrl_t *c, float mm);
 
-/* target_points from M4 (hold and wave modes). In game mode the game board is the
- * target source, so M4 points are ignored and TB_IGNORED is returned. */
+/* target_points from M4 (hold and wave modes). In game mode the knob on the game board
+ * sets the blower, so M4 points are ignored and TB_IGNORED is returned. */
 m3_tbuf_result_t m3_ctrl_on_target_points(m3_ctrl_t *c, uint32_t session, int64_t msg_t_ms,
                                           const m3_tpoint_t *pts, uint8_t n, uint32_t now_ms);
 
 m3_cond_t m3_ctrl_conditions(const m3_ctrl_t *c, uint32_t now_ms);
+
+/* Game mode (contract Section 8): bottom blower speed for a knob position, 0 for 0 and
+ * otherwise 800 + knob_pm x (n_max - 800) / 1000, inside n_min..n_max. */
+float m3_game_knob_rpm(const m3_ctrl_t *c, uint16_t knob_pm);
 
 
 m3_fcfg_result_t m3_ctrl_stage_fan_config(
