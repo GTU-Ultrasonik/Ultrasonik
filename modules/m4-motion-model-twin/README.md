@@ -177,7 +177,10 @@ place that translates. A command is checked against the contract's range first, 
 ball can follow (`infeasible`). The session log, the dataset and the model file are the contract's too; a
 test runs the contract's validators over everything M4 writes.
 
-On the rig, set `control_board_host` in `config/m4.toml` to the board's address.
+The board gets its address from the network, so `control_board_host = "auto"` in `config/m4.toml`
+sends the targets to the address its `status` comes from (the board sends it to M4's ports). Until the
+first one arrives no targets go to the board; `m4 receive` sends a status of its own for that. A fixed
+address works too.
 
 ## Requirements
 
