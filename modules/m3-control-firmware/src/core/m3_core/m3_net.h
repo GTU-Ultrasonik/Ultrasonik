@@ -29,7 +29,8 @@
  *   status        {"type":"status","src":"m3","session":..,"t":..,"state":"run","fault":"none",
  *                  "mode":"hold","target_mm":..,"h_used_mm":..,"n_wanted_rpm":..,"rpm":..,
  *                  "bottom_power_pm":..,"top_power_pm":..,"top_level":..,"m1_state":..,
- *                  "game_phase":..,"game_score":..,"ball_stuck":false, + diagnostics}
+ *                  "m1_fault_code":..,"game_phase":..,"game_score":..,"game_zone":..,
+ *                  "game_in_zone":false,"ball_stuck":false, + diagnostics}
  */
 #ifndef M3_NET_H
 #define M3_NET_H
@@ -91,6 +92,9 @@ bool m3_net_apply(m3_net_t *n, m3_ctrl_t *c, const m3_net_msg_t *m, uint32_t now
 
 typedef struct {
     uint8_t state, cause, mode, m1_state, top_level, game_phase;
+    uint8_t m1_fault_code;      /* M1's fan_state.fault_code passed through (contract 1.2.0, 0-7) */
+    uint8_t game_zone;          /* last game_out zone, 0-5 (CR-M4-01) */
+    bool game_in_zone;
     bool ball_stuck, target_valid;
     float target_mm, h_used_mm, n_wanted_rpm;
     uint16_t rpm, bottom_power_pm, top_power_pm, game_score;

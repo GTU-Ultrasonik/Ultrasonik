@@ -71,7 +71,7 @@ void test_decoder_roundtrip_with_garbage_and_resync(void)
     memcpy(&stream[4], frame, n);
     ct_decoder_t d;
     ct_decoder_init(&d);
-    ct_frame_t f;
+    ct_frame_t f = {0};
     int got = 0;
     for (size_t i = 0; i < 4 + n; i++)
         if (ct_decoder_feed(&d, stream[i], &f))

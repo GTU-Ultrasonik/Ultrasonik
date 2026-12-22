@@ -28,7 +28,7 @@ public:
 
 private:
     void send_targets(long long t_ms);
-    void answer(const std::string& datagram, double now_s);
+    void answer(const std::string& datagram, const std::string& sender, double now_s);
 
     Config config_;
     bool model_found_ = false;
@@ -38,6 +38,9 @@ private:
     long long session_ = new_session_id();
     Command last_command_;  // a repeated one is answered again, not carried out again
     Decision last_decision_;
+    // Where target_points go: the configured address, or with "auto" the address the board's
+    // status comes from ("" until the first one).
+    std::string board_host_;
 };
 
 class ModelProgram {
