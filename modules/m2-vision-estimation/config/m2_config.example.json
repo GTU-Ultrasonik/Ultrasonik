@@ -2,7 +2,8 @@
   "_comment": "M2 settings. Copy to m2_config.json (not committed) and adapt the camera index, serial port and UDP targets. Geometry values are the rig design (Section 3); confirm them on the rig.",
 
   "camera": {
-    "index": 0,
+    "_comment": "index -1: the PS3 Eye if there is one (Linux), else camera 0. profile auto: by camera and system.",
+    "index": -1,
     "width": 640,
     "height": 480,
     "fps": 60,
@@ -55,6 +56,28 @@
     "bridge_max_s": 0.080,
     "warmup_frames": 3,
     "camera_delay_ms": 30.0
+  },
+
+  "hand": {
+    "_comment": "Hand mode: the ball goes to the height of a hand beside the tube, palm down. zone = rows and columns of the camera's picture where the hand is looked for; rows above 258 are the side of the tube without the marks. Values to confirm with the real camera.",
+    "zone": [272, 440, 20, 620],
+    "threshold": 70,
+    "background_margin": 30,
+    "tip_mm": 60.0,
+    "thickness_min_mm": 10.0,
+    "thickness_max_mm": 110.0,
+    "width_min_mm": 60.0,
+    "acquire_frames": 15,
+    "jump_limit_mm": 60.0,
+    "smooth_s": 0.15,
+    "offset_mm": 0.0,
+    "target_min_mm": 100.0,
+    "target_max_mm": 900.0,
+    "deadband_mm": 5.0,
+    "send_interval_s": 0.1,
+    "repeat_s": 2.0,
+    "target_host": "127.0.0.1",
+    "target_port": 5006
   },
 
   "outputs": {
