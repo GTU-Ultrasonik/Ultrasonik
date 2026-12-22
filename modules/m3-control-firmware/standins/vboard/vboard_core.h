@@ -1,8 +1,7 @@
 /*
  * The virtual control board as a library: the SAME m3_core + contract + net code as the
  * ESP32 firmware, wired like src/firmware/main.cpp, with the serial links, the UDP socket
- * and the clock given by the caller. vboard.c puts it behind a stdin/stdout link (for the
- * Python HIL simulator); m3_hil links it directly.
+ * and the clock given by the caller: the HIL tools link it, m3_fake_board puts it behind serial ports.
  *
  * One simulated millisecond: hand over what arrived (vb_rx_*), then vb_tick, which runs the
  * board's tick and returns what it sent in that millisecond.

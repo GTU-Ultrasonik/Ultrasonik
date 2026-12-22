@@ -122,7 +122,7 @@ void hil_rig_init(hil_rig_t *r, const m3_plant_params_t *p, double noise_mm, dou
     m2si_init(&r->m2f);
 }
 
-static long lround_half_even(double x) /* Python's round() */
+static long lround_half_even(double x) /* halves to the even number */
 {
     double f = floor(x), d = x - f;
     long n = (long)f;
@@ -136,7 +136,10 @@ void hil_rig_step(hil_rig_t *r, double now, double dt, const uint8_t *from_board
                   uint8_t *usb, size_t *usb_n, uint8_t *m1, size_t *m1_n)
 {
     *usb_n = *m1_n = 0;
-    m3_plant_step(&r->plant, r->m1.rpm_cmd, (float)dt);
+    for (double left = dt; left > 0.0; left -= 0.002) { /* a real run's steps can be long: the model needs short ones */
+        if (r->real_m1) r->plant.rpm = r->real_rpm;
+        m3_plant_step(&r->plant, r->real_m1 ? r->real_rpm : r->m1.rpm_cmd, (float)(left < 0.002 ? left : 0.002));
+    }
     r->hist_t[r->hist_head % HIL_HISTORY] = now;
     r->hist_h[r->hist_head % HIL_HISTORY] = r->plant.h_mm;
     r->hist_head++;

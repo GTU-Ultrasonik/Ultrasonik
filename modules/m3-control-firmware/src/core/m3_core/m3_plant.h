@@ -1,8 +1,7 @@
 /*
  * Textbook plant model (Section 6.3, "Simulated ball and simulator").
  * Used by the built-in simulated ball (esp32_simball) and the native
- * closed-loop tests. sim/m3sim/plant.py implements the SAME equations; keep
- * both in sync (test_plant_matches_python checks one reference trajectory).
+ * closed-loop tests, and by the HIL simulator (standins/hil).
  *
  *   blower:  d(rpm)/dt = (clamp(cmd, rpm_min_run, rpm_max) - rpm) / tau      (0 below rpm_min_run)
  *   air:     v_air = k_air * rpm                                            (m/s)

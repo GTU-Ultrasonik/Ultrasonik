@@ -15,7 +15,10 @@ static const char *find_key(const char *s, size_t n, const char *key)
     int k = snprintf(pat, sizeof pat, "\"%s\":", key);
     if (k <= 0 || (size_t)k >= sizeof pat) return NULL;
     for (size_t i = 0; i + (size_t)k <= n; i++)
-        if (!memcmp(s + i, pat, (size_t)k)) return s + i + k;
+        if (!memcmp(s + i, pat, (size_t)k)) {
+            for (i += (size_t)k; i < n && s[i] == ' '; i++) {} /* a config file has spaces */
+            return s + i;
+        }
     return NULL;
 }
 
@@ -50,7 +53,7 @@ bool hil_json_bool(const char *s, size_t n, const char *key, bool *out)
     return false;
 }
 
-static void push(hil_dgrams_t *out, const char *s, int len)
+void hil_dgram_push(hil_dgrams_t *out, const char *s, int len)
 {
     if (len <= 0 || (size_t)len >= HIL_DGRAM_MAX || out->n >= HIL_DGRAMS) return;
     memcpy(out->d[out->n], s, (size_t)len);
@@ -69,12 +72,14 @@ void hil_op_init(hil_op_t *o)
 
 void hil_op_schedule(hil_op_t *o, double at, const char *cmd, const char *fields)
 {
-    if (o->n_extra >= HIL_OP_EXTRA) return;
-    o->extra[o->n_extra].at = at;
-    snprintf(o->extra[o->n_extra].cmd, sizeof o->extra[0].cmd, "%s", cmd);
-    snprintf(o->extra[o->n_extra].fields, sizeof o->extra[0].fields, "%s", fields ? fields : "");
-    o->extra[o->n_extra].done = false;
-    o->n_extra++;
+    unsigned i = 0;
+    while (i < o->n_extra && !o->extra[i].done) i++; /* a sent one's place, or a new one */
+    if (i >= HIL_OP_EXTRA) return;
+    o->extra[i].at = at;
+    snprintf(o->extra[i].cmd, sizeof o->extra[0].cmd, "%s", cmd);
+    snprintf(o->extra[i].fields, sizeof o->extra[0].fields, "%s", fields ? fields : "");
+    o->extra[i].done = false;
+    if (i == o->n_extra) o->n_extra++;
 }
 
 static void command(hil_op_t *o, double now, const char *cmd, const char *fields, hil_dgrams_t *out)
@@ -87,7 +92,7 @@ static void command(hil_op_t *o, double now, const char *cmd, const char *fields
                      "\"cmd\":\"%s\"%s%s}",
                      (unsigned long)o->session, (long)(now * 1000.0), (unsigned long)rid, cmd,
                      fields && *fields ? "," : "", fields ? fields : "");
-    push(out, buf, n);
+    hil_dgram_push(out, buf, n);
 }
 
 void hil_op_step(hil_op_t *o, double now, hil_dgrams_t *out)
@@ -137,8 +142,8 @@ static void receive_one(hil_op_t *o, double now, const char *d, size_t n)
         double rid;
         bool ok = false;
         char reason[32] = "";
-        if (o->n_acks >= 1 && o->n_acks <= HIL_OP_ACK_LOG) {
-            hil_ack_t *a = &o->ack_log[o->n_acks - 1];
+        {
+            hil_ack_t *a = &o->ack_log[o->n_acks_seen++ % HIL_OP_ACK_LOG];
             memset(a, 0, sizeof *a);
             hil_json_str(d, n, "cmd", a->cmd, sizeof a->cmd);
             hil_json_str(d, n, "param", a->param, sizeof a->param);
@@ -171,6 +176,8 @@ void hil_op_receive(hil_op_t *o, double now, const char *udp, size_t len)
         }
 }
 
+void hil_op_manual(hil_op_t *o) { o->next_try = INFINITY; }
+
 void hil_op_restart(hil_op_t *o, double now)
 {
     o->started = false;
@@ -193,7 +200,11 @@ void hil_level_init(hil_level_t *l, double level_mm, uint64_t clock_seed)
 
 void hil_level_set(hil_level_t *l, double at, double mm)
 {
-    if (l->n_changes >= HIL_LEVEL_CHANGES) return;
+    if (l->n_changes >= HIL_LEVEL_CHANGES) { /* forget the oldest */
+        memmove(&l->changes[0], &l->changes[1], sizeof l->changes - sizeof l->changes[0]);
+        l->changes[0].at = -1e9;
+        l->n_changes--;
+    }
     unsigned i = l->n_changes++;
     while (i > 0 && l->changes[i - 1].at > at) { /* keep them in time order */
         l->changes[i] = l->changes[i - 1];
@@ -209,7 +220,7 @@ void hil_level_wave(hil_level_t *l, double from_s, double amp_mm, double freq_hz
     l->amp_mm = amp_mm;
     l->freq_hz = freq_hz;
     l->max_delay_s = max_delay_s;
-    l->next_send = from_s; /* as the Python TargetSender: first points when the wave starts */
+    l->next_send = from_s; /* first points when the wave starts */
 }
 
 double hil_level_at(const hil_level_t *l, double t)
@@ -232,7 +243,7 @@ void hil_level_step(hil_level_t *l, double now, hil_dgrams_t *out)
         for (unsigned i = 0; i < l->n_in_flight; i++)
             if (l->in_flight[i].due <= now && (k < 0 || l->in_flight[i].due < l->in_flight[k].due)) k = (int)i;
         if (k < 0) break;
-        push(out, l->in_flight[k].d, (int)l->in_flight[k].len);
+        hil_dgram_push(out, l->in_flight[k].d, (int)l->in_flight[k].len);
         l->in_flight[k] = l->in_flight[--l->n_in_flight];
     }
 }

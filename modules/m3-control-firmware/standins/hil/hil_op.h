@@ -1,5 +1,5 @@
 /*
- * The two network senders around the board in m3_hil, as in the Python simulator:
+ * The two network senders around the board in the HIL run:
  *   operator   stands in for M5: Reset, then Start (retried until accepted), extra commands
  *              at set times; reads the acks and the 30 Hz status
  *   M4         target_points at 30 Hz, 200 ms ahead, on its own clock: a level that can change
@@ -27,6 +27,7 @@ typedef struct {
     size_t len[HIL_DGRAMS];
     unsigned n;
 } hil_dgrams_t;
+void hil_dgram_push(hil_dgrams_t *out, const char *s, int len); /* dropped when out is full */
 
 /* ---- JSON readers: the first "key": at any depth, so only for keys that occur once */
 bool hil_json_num(const char *s, size_t n, const char *key, double *out);
@@ -66,8 +67,9 @@ typedef struct {
     /* received */
     char acks[HIL_OP_ACKS_CAP];   /* every ack as received, comma separated (a JSON array body) */
     size_t acks_len;
-    unsigned n_acks;
-    hil_ack_t ack_log[HIL_OP_ACK_LOG]; /* the first HIL_OP_ACK_LOG acks, parsed */
+    unsigned n_acks;              /* acks in it */
+    unsigned n_acks_seen;         /* every ack, also after acks is full */
+    hil_ack_t ack_log[HIL_OP_ACK_LOG]; /* the last ones, parsed: ack k is at k % HIL_OP_ACK_LOG */
     char status[HIL_DGRAM_MAX + 1]; /* last status as received */
     size_t status_len;
     bool have_status;
@@ -86,12 +88,14 @@ void hil_op_schedule(hil_op_t *o, double at, const char *cmd, const char *fields
 void hil_op_step(hil_op_t *o, double now, hil_dgrams_t *out);
 /* Datagrams from the board, each followed by '\n'. */
 void hil_op_receive(hil_op_t *o, double now, const char *udp, size_t len);
+/* No Reset and Start by itself: a person gives the commands (hil_op_schedule at now). */
+void hil_op_manual(hil_op_t *o);
 /* Recover after a fault the normal way: Reset (retried while refused), then Start. */
 void hil_op_restart(hil_op_t *o, double now);
 
 /* ---- M4: a level (that can change at set times) plus an optional sine wave */
 #define HIL_LEVEL_CHANGES 16u
-#define HIL_LEVEL_IN_FLIGHT 16u
+#define HIL_LEVEL_IN_FLIGHT 64u /* 2 s of delay at 30 Hz */
 typedef struct {
     uint32_t session;
     int64_t clock_offset_ms;      /* the sender's clock is not the board's */

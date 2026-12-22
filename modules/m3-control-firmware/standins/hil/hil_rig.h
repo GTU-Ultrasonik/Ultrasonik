@@ -3,7 +3,6 @@
  * the same equations as the firmware's simulated ball), M1 (link timeout, latching faults,
  * re-arm) and M2 (60 fps camera, 30 ms delay, noise, lost frames, the M2 stand-in filter).
  * Bytes from the board go in, bytes for the board's USB serial and Serial2 come out.
- * The same behaviour as the Python simulator's Rig, SimM1 and M2Filter (hil_sim.py).
  */
 #ifndef HIL_RIG_H
 #define HIL_RIG_H
@@ -75,6 +74,8 @@ typedef struct {
     uint64_t hist_head, hist_tail;
     hil_camera_t camera;
     bool fan_state_on;
+    bool real_m1;           /* a real M1 is on the board: the ball is driven by real_rpm */
+    float real_rpm;
     bool have_meas;
     float last_meas;        /* filtered height in the last height frame sent */
     bool have_real_rx;
