@@ -497,7 +497,10 @@ void Trajectory::move_centre(double target, double from) {
                    std::fabs(p.acceleration) <= limits.acceleration * 1.0001;
         });
     };
-    double distance = std::fabs(target - now.position), duration = config_.centre_step_min_s;
+    // Still on the way to an earlier height: someone drags the centre, so a shorter step keeps up.
+    const bool dragged = active_at(centre_, from).end() > from;
+    double distance = std::fabs(target - now.position);
+    double duration = dragged ? config_.follow_step_min_s : config_.centre_step_min_s;
     if (gentle) {
         duration = std::max({duration, STEP_VELOCITY * distance / limits.velocity,
                              std::sqrt(STEP_ACCELERATION * distance / limits.acceleration)});
