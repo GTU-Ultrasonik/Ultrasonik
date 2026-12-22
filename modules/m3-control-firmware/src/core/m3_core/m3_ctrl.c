@@ -17,7 +17,7 @@ void m3_ctrl_default_cfg(m3_ctrl_cfg_t *cfg)
     cfg->pid.n_max = 5800.0f; /* below abs max 6000; covers a hover speed up to +70 % of the model */
     cfg->pid.rate_rpm_s = 8000.0f;
     cfg->hover_rpm = 3000.0f;
-    cfg->launch_rpm = 3000.0f * 1.15f;
+    cfg->launch_rpm = cfg->hover_rpm * M3_LAUNCH_FACTOR;
     cfg->launch_ramp_rpm_s = 2000.0f;
     cfg->target_rate_mm_s = 250.0f; /* a step command becomes a ramp; M4 waves (<= 190 mm/s) pass */
     cfg->range_lo_mm = 100.0f; /* provisional, until the rig is measured */

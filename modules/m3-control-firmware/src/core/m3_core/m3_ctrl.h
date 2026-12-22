@@ -35,6 +35,9 @@ extern "C" {
 /* Game mode: the game board sends game_out at least every 33 ms; after this long without
  * one the knob counts as 0 and the ball rests on the grille (not a fault). */
 #define M3_GAME_OUT_TIMEOUT_MS 200u
+/* The launch push starts at this multiple of the hover speed (Section 6.5), also after a
+ * live change of hover_rpm, so the ball lifts without shooting up on the rig. */
+#define M3_LAUNCH_FACTOR 1.15f
 
 typedef struct {
     m3_pid_cfg_t pid;

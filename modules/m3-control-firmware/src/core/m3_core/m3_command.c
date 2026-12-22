@@ -59,7 +59,10 @@ static void set_param(m3_ctrl_t *c, const char *p, float v)
     if (!strcmp(p, "kp")) m3_pid_set_gains(&c->pid, v, c->pid.cfg.ki, c->pid.cfg.kd);
     else if (!strcmp(p, "ki")) m3_pid_set_gains(&c->pid, c->pid.cfg.kp, v, c->pid.cfg.kd);
     else if (!strcmp(p, "kd")) m3_pid_set_gains(&c->pid, c->pid.cfg.kp, c->pid.cfg.ki, v);
-    else if (!strcmp(p, "hover_rpm")) c->cfg.hover_rpm = v;
+    else if (!strcmp(p, "hover_rpm")) {
+        c->cfg.hover_rpm = v;
+        c->cfg.launch_rpm = v * M3_LAUNCH_FACTOR; /* the next launch starts from the new hover */
+    }
     else if (!strcmp(p, "target_mm")) m3_ctrl_set_hold_target(c, v);
     else if (!strcmp(p, "rate_rpm_s")) c->pid.cfg.rate_rpm_s = v;
     else if (!strcmp(p, "n_min_rpm")) c->pid.cfg.n_min = v;
