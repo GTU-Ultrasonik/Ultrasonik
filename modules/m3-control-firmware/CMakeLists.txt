@@ -1,4 +1,4 @@
-# M3: the control core (C11), the virtual board, the gain tuning and the native tests.
+# M3: the control core (C11), the HIL tools with the virtual board, the live panel and all tests.
 #   cmake --workflow --preset default      configures, builds and tests; run it in this folder
 # The ESP32 firmware itself is still built with PlatformIO (platformio.ini: esp32, esp32_simball);
 # this file builds everything that runs on a computer, from the same core sources.
@@ -29,9 +29,80 @@ if(NOT MSVC)
 endif()
 
 # ---- the virtual board: the core behind a byte-stream interface, for the HIL scenarios
-add_executable(vboard standins/vboard/vboard.c)
-target_link_libraries(vboard PRIVATE m3_core)
-target_compile_options(vboard PRIVATE ${M3_WARNINGS})
+add_library(vboard_core STATIC standins/vboard/vboard_core.c)
+target_include_directories(vboard_core PUBLIC standins/vboard)
+target_link_libraries(vboard_core PUBLIC m3_core)
+target_compile_options(vboard_core PRIVATE ${M3_WARNINGS})
+
+# ---- the HIL run: simulated rig, M4 and M5 stand-ins, virtual or real board; see standins/hil/hil_run.h
+add_library(m3_hil_run STATIC standins/hil/hil_run.c standins/hil/hil_link.c standins/hil/hil_rig.c
+  standins/hil/hil_op.c standins/hil/hil_game.c standins/hil/hil_plot.c standins/common/udp.c
+  standins/common/serial.c standins/common/host.c)
+target_include_directories(m3_hil_run PUBLIC standins/hil standins/m2 standins/common)
+target_link_libraries(m3_hil_run PUBLIC vboard_core)
+target_compile_options(m3_hil_run PRIVATE ${M3_WARNINGS})
+if(WIN32)
+  target_link_libraries(m3_hil_run PUBLIC ws2_32 winmm)
+else()
+  find_package(Threads REQUIRED)
+  target_link_libraries(m3_hil_run PUBLIC Threads::Threads)
+endif()
+if(MINGW) # MinGW's default printf (msvcrt) has no %llu; this one has
+  target_compile_definitions(m3_hil_run PRIVATE __USE_MINGW_ANSI_STDIO=1)
+endif()
+add_executable(m3_hil standins/hil/m3_hil.c) # one run
+target_link_libraries(m3_hil PRIVATE m3_hil_run)
+target_compile_options(m3_hil PRIVATE ${M3_WARNINGS})
+add_executable(m3_verify standins/hil/m3_verify.c) # the suites and their reports
+target_link_libraries(m3_verify PRIVATE m3_hil_run)
+target_compile_options(m3_verify PRIVATE ${M3_WARNINGS})
+if(MINGW)
+  target_compile_definitions(m3_verify PRIVATE __USE_MINGW_ANSI_STDIO=1)
+endif()
+
+# ---- UDP console for the real board: status, commands and acks, see standins/hil/m3_console.c
+add_executable(m3_console standins/hil/m3_console.c standins/hil/console_cmd.c)
+target_link_libraries(m3_console PRIVATE m3_hil_run)
+target_compile_options(m3_console PRIVATE ${M3_WARNINGS})
+if(NOT WIN32) # the virtual board behind pseudo serial ports, to try --board without hardware
+  add_executable(m3_fake_board standins/vboard/fake_board.c)
+  target_link_libraries(m3_fake_board PRIVATE m3_hil_run)
+  target_compile_options(m3_fake_board PRIVATE ${M3_WARNINGS})
+endif()
+
+# ---- the live panel: a window drawn with raylib (downloaded and built here, zlib licence)
+option(M3_PANEL "build the live panel m3_panel" ON)
+if(M3_PANEL AND UNIX AND NOT APPLE)
+  find_package(X11 QUIET)
+  find_package(OpenGL QUIET)
+  if(NOT (X11_Xrandr_FOUND AND X11_Xinerama_FOUND AND X11_Xcursor_FOUND AND X11_Xi_FOUND AND OPENGL_FOUND))
+    set(M3_PANEL OFF)
+    message(WARNING "m3_panel is not built. Install: libgl1-mesa-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev")
+  endif()
+endif()
+if(M3_PANEL AND MINGW AND CMAKE_C_COMPILER_VERSION VERSION_LESS 8)
+  set(M3_PANEL OFF) # its Windows headers are too old for raylib
+  message(WARNING "m3_panel is not built: it needs Visual Studio or MinGW-w64 gcc 8+")
+endif()
+if(M3_PANEL)
+  include(FetchContent)
+  set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+  set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(raylib # the archive: a git clone of raylib takes minutes
+    URL https://github.com/raysan5/raylib/archive/refs/tags/5.5.tar.gz
+    URL_HASH SHA256=aea98ecf5bc5c5e0b789a76de0083a21a70457050ea4cc2aec7566935f5e258e
+    SYSTEM)
+  FetchContent_MakeAvailable(raylib)
+  if(NOT MSVC) # raylib's own warnings are not ours to fix
+    target_compile_options(raylib PRIVATE -w)
+    if(TARGET glfw)
+      target_compile_options(glfw PRIVATE -w)
+    endif()
+  endif()
+  add_executable(m3_panel standins/hil/m3_panel.c)
+  target_link_libraries(m3_panel PRIVATE m3_hil_run raylib)
+  target_compile_options(m3_panel PRIVATE ${M3_WARNINGS})
+endif()
 
 # ---- gain tuning over +-30 % plant models (R3.9), prints the table
 add_executable(m3_tune standins/tuning/tune_gains.c)
@@ -60,4 +131,25 @@ foreach(dir IN LISTS M3_TEST_DIRS)
   target_link_libraries(${name} PRIVATE m3_core unity)
   target_compile_options(${name} PRIVATE ${M3_WARNINGS})
   add_test(NAME ${name} COMMAND ${name})
+  list(APPEND M3_TESTS ${name})
 endforeach()
+
+# ---- tests of the computer-side tools (not on the ESP32, so not in tests/native)
+foreach(name test_console test_hil)
+  add_executable(${name} tests/host/${name}/${name}.c)
+  target_link_libraries(${name} PRIVATE m3_hil_run unity)
+  target_compile_options(${name} PRIVATE ${M3_WARNINGS})
+  add_test(NAME ${name} COMMAND ${name})
+  list(APPEND M3_TESTS ${name})
+endforeach()
+target_sources(test_console PRIVATE standins/hil/console_cmd.c)
+
+# ---- the report by requirement (R3.13): unit tests and every HIL scenario on the virtual board
+list(JOIN M3_TESTS "," M3_TEST_LIST)
+target_compile_definitions(m3_verify PRIVATE M3_UNIT_TESTS="${M3_TEST_LIST}")
+set(M3_REPORTS ${CMAKE_CURRENT_BINARY_DIR}/reports)
+add_test(NAME verify_software COMMAND m3_verify software --tests $<TARGET_FILE_DIR:m3_verify> --output-dir ${M3_REPORTS})
+add_test(NAME verify_safety COMMAND m3_verify safety --output-dir ${M3_REPORTS})
+add_test(NAME verify_performance COMMAND m3_verify performance --output-dir ${M3_REPORTS})
+set_tests_properties(verify_software verify_safety verify_performance PROPERTIES
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})

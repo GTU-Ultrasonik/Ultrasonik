@@ -7,11 +7,10 @@
  *
  * This is a plain alpha-beta filter, deliberately WEAKER than M2's own pass
  * conditions, so M3 is never tested against a better M2 than the real one must be
- * (checked in tests/python/test_m2_standin.py with the same numbers):
+ * (checked in tests/host/test_hil with the same numbers):
  *   R2.5  still ball, 5 mm noise: filtered spread 0.62 x raw   (M2 must reach < 0.5)
  *   R2.4  moving ball: filtered error about 6.5 mm RMS          (M2 must reach < 5)
  *   R2.10 lag on a 15 cm 0.5 Hz sine about 6 ms                 (M2 must reach < 15)
- * Same coefficients as standins/hil/hil_sim.py (M2Filter).
  */
 #ifndef M2_STANDIN_H
 #define M2_STANDIN_H
