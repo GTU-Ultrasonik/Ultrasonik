@@ -12,8 +12,10 @@ trajectory_port = 5006
 # Model program: listens for `status`, sends `model_height`.
 model_bind_host = "0.0.0.0"
 model_port = 5007
-# Control board (M3): destination of `target_points`. On the rig: the board's address.
-control_board_host = "127.0.0.1"
+# Control board (M3): destination of `target_points`. "auto": the address the board's `status` comes
+# from, as the board gets its address from the network (DHCP); no targets go out before the first
+# one. Or a fixed address, e.g. "192.168.1.40".
+control_board_host = "auto"
 control_board_port = 5005
 # Gateway (M5): destination of `ack`, `model_height` and a copy of `target_points`.
 gateway_host = "127.0.0.1"

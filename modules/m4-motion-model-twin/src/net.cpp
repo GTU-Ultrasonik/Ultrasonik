@@ -93,14 +93,22 @@ void UdpSocket::send(const std::string& datagram, const std::string& host, int p
     send_failed_ = failed;  // reported once, not 30 times a second
 }
 
-bool UdpSocket::receive(std::string& datagram, double wait_ms) {
+bool UdpSocket::receive(std::string& datagram, double wait_ms, std::string* sender) {
     if (!wait_for(handle_, wait_ms))
         return false;
     datagram.resize(MAX_DATAGRAM);
-    auto size = recv(handle_, datagram.data(), static_cast<int>(datagram.size()), 0);
+    sockaddr_in from{};
+    socklen_t from_size = sizeof from;
+    auto size = recvfrom(handle_, datagram.data(), static_cast<int>(datagram.size()), 0,
+                         reinterpret_cast<sockaddr*>(&from), &from_size);
     if (size < 0)
         return false;
     datagram.resize(static_cast<size_t>(size));
+    if (sender) {
+        char text[INET_ADDRSTRLEN] = "";
+        inet_ntop(AF_INET, &from.sin_addr, text, sizeof text);
+        *sender = text;
+    }
     return true;
 }
 

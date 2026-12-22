@@ -18,8 +18,9 @@ public:
 
     int port() const { return port_; }
     void send(const std::string& datagram, const std::string& host, int port);
-    // Waits up to wait_ms for a datagram; false when none came.
-    bool receive(std::string& datagram, double wait_ms);
+    // Waits up to wait_ms for a datagram; false when none came. `sender` gets the address it came
+    // from, e.g. "192.168.1.40".
+    bool receive(std::string& datagram, double wait_ms, std::string* sender = nullptr);
 
 private:
     long long handle_;

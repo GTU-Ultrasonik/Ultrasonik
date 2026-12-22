@@ -99,16 +99,18 @@ struct Running {
     std::thread thread;
     int requests = 0;
 
-    explicit Running(const fs::path& model_file)
-        : program(with_ports(model_file)), thread([this] { program.run(stop); }) {}
+    // board_host "auto": the program learns the board's address from its status.
+    explicit Running(const fs::path& model_file, const std::string& board_host = "127.0.0.1")
+        : program(with_ports(model_file, board_host)), thread([this] { program.run(stop); }) {}
     ~Running() { finish(); }
     void finish() {
         stop = true;
         if (thread.joinable())
             thread.join();
     }
-    Config with_ports(const fs::path& model_file) {
+    Config with_ports(const fs::path& model_file, const std::string& board_host) {
         Config c = CONFIG;
+        c.control_board_host = board_host;
         c.trajectory_port = c.model_port = 0;
         c.gateway_port = gateway.port();
         c.control_board_port = board.port();
@@ -437,6 +439,23 @@ void test_refusals() {
 }
 
 // --- R4.4: steady target stream ------------------------------------------------------------------
+
+void test_board_address() {
+    UT_CASE("the targets go to the address the board's status comes from") {
+        // On the rig the board gets its address from DHCP: control_board_host = "auto".
+        Running<TrajectoryProgram> live(TEMP / "missing.json", "auto");
+        auto targets = [&] {
+            std::vector<Arrival> arrivals;
+            collect(live.board, arrivals, 300);
+            return std::count_if(arrivals.begin(), arrivals.end(), [](const Arrival& a) {
+                return read_header(Json(a.datagram)).type == "target_points";
+            });
+        };
+        UT_CHECK(targets() == 0);  // nobody knows where the board is yet
+        live.board.send(write_status(Status{}), "127.0.0.1", live.program.port());
+        UT_CHECK(targets() >= 7);  // 30 a second
+    }
+}
 
 void test_target_stream() {
     UT_CASE("R4.4 targets are sent steadily and far enough ahead") {
@@ -1457,6 +1476,7 @@ int main(int count, char** values) {
     test_setting_changes();
     test_refusals();
     test_target_stream();
+    test_board_address();
     test_fit();
     test_feed_forward();
     test_missing_model_file();
