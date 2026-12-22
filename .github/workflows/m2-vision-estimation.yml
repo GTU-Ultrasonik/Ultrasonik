@@ -49,8 +49,13 @@ jobs:
             echo "OpenCV_DIR=C:/tools/opencv/build" >> "$GITHUB_ENV"
             cygpath -w "$(dirname "$(find /c/tools/opencv/build/x64 -name 'opencv_world*.dll' | head -1)")" >> "$GITHUB_PATH"
           else
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends libopencv-dev
+            # The package server is sometimes very slow: after 5 minutes connect again, apt goes on where it was.
+            for attempt in 1 2 3; do
+              sudo timeout --kill-after=10 300 sh -c "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libopencv-dev" && break
+              [ "$attempt" = 3 ] && exit 1
+              echo "attempt $attempt did not finish"
+              sudo dpkg --configure -a
+            done
           fi
       - name: Build
         run: cmake --preset default && cmake --build --preset default
