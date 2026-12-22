@@ -35,7 +35,7 @@ FMT = {
     FAN_CONFIG: "<HHHH",    # kp_x1000 ki_x1000 rate_rpm_s power_limit_pm
     FAN_STATE: "<HHHBBI",   # bottom_rpm bottom_power_pm top_power_pm state fault_code echo_seq
     GAME_IN: "<hhhBB",      # ball_mm range_lo_mm range_hi_mm game_enabled obstacle_speed
-    GAME_OUT: "<BBBH",      # target_level hit phase score
+    GAME_OUT: "<BBBHH",     # zone in_zone phase score knob_pm (contract 1.1.0 zone game)
 }
 
 

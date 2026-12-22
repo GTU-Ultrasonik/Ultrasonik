@@ -385,10 +385,10 @@ def test_game_board_binary_integration(vboard):
     # Read game_in while running.
     send(5, 20)
 
-    # 4. Build a game_out collision message.
+    # 4. Build a zone game game_out (contract 1.1.0): zone 5, in zone, playing, knob 1000.
     payload = ct.pack(
         ct.GAME_OUT,
-        7, 1, 2, 55
+        5, 1, 2, 55, 1000
     )
 
     good_frame = ct.encode_frame(
@@ -402,7 +402,7 @@ def test_game_board_binary_integration(vboard):
     send(4, 21, bad_frame)
     send(5, 21)
 
-    # 5. Send the valid collision.
+    # 5. Send the valid frame.
     send(4, 22, good_frame)
     send(5, 22)
 
@@ -468,9 +468,9 @@ def test_game_board_binary_integration(vboard):
 
     assert after_bad_crc[3] == 1
 
-    after_hit = read_game()
+    after_good = read_game()
 
-    assert after_hit[3] == 0
+    assert after_good[3] == 1  # no hit any more: the game board cannot stop the blowers
 
     fan_frames, state, messages = read_tick()
 
@@ -479,7 +479,8 @@ def test_game_board_binary_integration(vboard):
         if m["type"] == "status"
     )
 
-    assert status["state"] == "idle"
+    assert status["state"] in ("launch", "run")
+    assert status["game_phase"] == 2
     assert status["game_score"] == 55
 
     assert fan_frames
@@ -489,8 +490,7 @@ def test_game_board_binary_integration(vboard):
         fan_frames[-1].payload
     )
 
-    assert rpm == 0
-    assert not (flags & ct.FCMD_ENABLE)
+    assert flags & ct.FCMD_ENABLE
 
     assert stream.read() == b""
 

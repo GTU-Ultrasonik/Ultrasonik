@@ -38,6 +38,7 @@ typedef struct {
 
 m3_ack_t m3_command_apply(m3_ctrl_t *c, const m3_command_t *cmd, uint32_t now_ms);
 
+/* game_out frame -> message; false for another type, a wrong length or a field out of range. */
 bool m3_decode_game_out(
     const ct_frame_t *frame,
     ct_game_out_t *out
@@ -50,17 +51,11 @@ bool m3_param_get(const m3_ctrl_t *c, const char *name, float *value);
 typedef enum {
     GAME_APPLIED = 0,
     GAME_IGNORED_NOT_GAME,  /* outside game mode: ignored, counted */
-    GAME_OLD,               /* sequence not newer */
-    GAME_BAD_LEVEL          /* target level outside 0..7 */
+    GAME_OLD                /* sequence not newer */
 } m3_game_result_t;
-
-#define M3_GAME_LEVELS 8u
 
 m3_game_result_t m3_command_game_out(m3_ctrl_t *c, uint32_t session, uint32_t seq,
                                      const ct_game_out_t *m, uint32_t now_ms);
-
-/* Height of a game level inside the usable range. */
-float m3_game_level_mm(const m3_ctrl_t *c, uint8_t level);
 
 void m3_build_game_in(
     const m3_ctrl_t *c,

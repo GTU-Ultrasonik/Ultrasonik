@@ -92,13 +92,19 @@ typedef struct {
 } ct_game_in_t;
 #define CT_GAME_IN_LEN 8u
 
+/* Zone game (contract 1.1.0, Section 8). */
 typedef struct {
-    uint8_t target_level; /* 0..7 */
-    uint8_t hit;
-    uint8_t phase;
+    uint8_t zone;     /* 0..5, 0 = lowest */
+    uint8_t in_zone;  /* 0 / 1 */
+    uint8_t phase;    /* 0 waiting, 1 countdown, 2 playing, 3 paused, 4 over */
     uint16_t score;
+    uint16_t knob_pm; /* potentiometer, 0..1000 per mille */
 } ct_game_out_t;
-#define CT_GAME_OUT_LEN 5u
+#define CT_GAME_OUT_LEN 7u
+#define CT_GAME_ZONES 6u
+#define CT_GAME_PHASE_PLAYING 2u
+#define CT_GAME_PHASE_OVER 4u
+#define CT_GAME_KNOB_MAX 1000u
 
 /* ---- CRC ---- */
 uint16_t ct_crc16(const uint8_t *data, size_t len);

@@ -41,7 +41,7 @@ typedef struct {
                                 (so a hover speed far from the model still lifts the ball) */
     float target_rate_mm_s; /* fastest change of the target the PID sees (0 = no limit): a step
                                command becomes a ramp, so the ball does not overshoot */
-    float range_lo_mm;  /* usable height range (game levels map into it) */
+    float range_lo_mm;  /* usable height range, sent to the game board in game_in */
     float range_hi_mm;
 } m3_ctrl_cfg_t;
 
@@ -60,9 +60,12 @@ typedef struct {
 
     /* game board link (Serial1) */
     ct_seq_track_t game_seq;
-    uint8_t obstacle_speed;
+    uint8_t obstacle_speed;    /* unused since contract 1.1.0, still sent in game_in */
+    uint8_t game_zone;         /* last game_out in game mode (contract Section 8) */
+    bool game_in_zone;
     uint8_t game_phase;
     uint16_t game_score;
+    uint16_t game_knob_pm;
     uint32_t n_game_ignored;   /* game_out outside game mode */
 
     ct_seq_track_t fs_seq;
