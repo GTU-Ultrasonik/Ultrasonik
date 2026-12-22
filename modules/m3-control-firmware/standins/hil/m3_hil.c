@@ -1,6 +1,7 @@
 /*
  * m3_hil: the HIL simulator in C (R3.13) on the virtual board: hold, step, targets (R3.7),
- * commands (R3.10) and the seven failure scenarios (R3.2, R3.5, R3.6, R3.11). The simulated rig (ball, blower, M1, camera, M2 filter) runs against the
+ * commands (R3.10), game (the zone game's mode, see hil_game.h) and the seven failure scenarios
+ * (R3.2, R3.5, R3.6, R3.11). The simulated rig (ball, blower, M1, camera, M2 filter) runs against the
  * virtual board (vboard_core: the firmware's own m3_core, contract and net code) in lock
  * step, one simulated millisecond at a time, and the run is measured against the
  * requirement limits. The same scenarios, inputs, measurements and limits as
@@ -20,6 +21,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "hil_game.h"
 #include "hil_op.h"
 #include "hil_rig.h"
 #include "vboard_core.h"
@@ -95,8 +97,8 @@ static void usage(void)
           "              [--step-from mm] [--step-to mm] [--move-at s] [--fault-at s] [--noise-mm mm]\n"
           "              [--drop f] [--model-scale f] [--camera-delay s] [--amp mm] [--freq hz]\n"
           "              [--max-delay s] [--seed n] [--output-dir dir]\n"
-          "  NAME: hold, step, targets, commands, camera_loss, bridged_only, repeated_frame, m2_restart,\n"
-          "        m1_fault, estop, fan_state_lost\n",
+          "  NAME: hold, step, targets, commands, game, camera_loss, bridged_only, repeated_frame,\n"
+          "        m2_restart, m1_fault, estop, fan_state_lost\n",
           stderr);
 }
 
@@ -135,16 +137,18 @@ static bool parse_args(int argc, char **argv, args_t *a)
         }
     }
     if (strcmp(a->scenario, "hold") && strcmp(a->scenario, "step") && strcmp(a->scenario, "targets") &&
-        strcmp(a->scenario, "commands") && fault_index(a->scenario) < 0) {
+        strcmp(a->scenario, "commands") && strcmp(a->scenario, "game") && fault_index(a->scenario) < 0) {
         fprintf(stderr, "m3_hil: scenario %s is not in the C tool yet\n", a->scenario);
         return false;
     }
+    if (!strcmp(a->scenario, "game") && a->duration < HIL_GAME_DURATION_S)
+        a->duration = HIL_GAME_DURATION_S; /* the whole script */
     return a->duration > 0.0;
 }
 
 /* ---------------- one run */
 
-static void run(const args_t *a, result_t *res, FILE *csv, hil_op_t *op, hil_level_t *m4)
+static void run(const args_t *a, result_t *res, FILE *csv, hil_op_t *op, hil_level_t *m4, hil_game_t *gb)
 {
     clock_t t_start = clock();
     bool step = !strcmp(a->scenario, "step");
@@ -174,6 +178,8 @@ static void run(const args_t *a, result_t *res, FILE *csv, hil_op_t *op, hil_lev
         hil_op_schedule(op, a->settle + 1.0, "set", "\"param\":\"kp\",\"value\":999");          /* out of range */
         hil_op_schedule(op, a->settle + 1.5, "mode", "\"mode\":\"game\"");                         /* flying */
     }
+    bool game = !strcmp(a->scenario, "game"), game_start_due = game;
+    if (game) hil_game_init(gb, op, a->target);
     n_status_log = 0;
 
     int fi = fault_index(a->scenario);
@@ -240,18 +246,32 @@ static void run(const args_t *a, result_t *res, FILE *csv, hil_op_t *op, hil_lev
         }
         hil_rig_step(&rig, now, 0.001, from_board, from_board_n, usb, &usb_n, m1, &m1_n);
 
+        if (game_start_due && now >= HIL_GAME_START_AT_S) { /* after Stop and mode game */
+            game_start_due = false;
+            hil_op_restart(op, now);
+        }
         hil_dgrams_t dg = {.n = 0};
         hil_op_step(op, now, &dg);
         if (step || targets) hil_level_step(m4, now, &dg);
         for (unsigned i = 0; i < dg.n; i++) vb_rx_udp(&board, dg.d[i], dg.len[i], ms);
         if (usb_n) vb_rx_usb(&board, usb, usb_n, ms);
         if (m1_n) vb_rx_m1(&board, m1, m1_n, ms);
+        uint8_t game_frame[CT_MAX_FRAME];
+        if (game) {
+            size_t n = hil_game_out(gb, now, game_frame);
+            if (n) vb_rx_game(&board, game_frame, n, ms);
+        }
         vb_tick(&board, ms);
+        if (game && hil_game_in_due(gb, now)) {
+            size_t n = vb_game_in(&board, ms, game_frame);
+            hil_game_on_bytes(gb, now, game_frame, n, rig.plant.h_mm);
+        }
         ct_frame_t f; /* the board's Serial2 in this millisecond: when are the blowers commanded off? */
         for (size_t i = 0; i < board.serial_len; i++)
             for (bool got = ct_decoder_feed(&out_dec, board.serial[i], &f); got; got = ct_decoder_poll(&out_dec, &f)) {
                 ct_fan_cmd_t c;
                 if (f.type != CT_FAN_CMD || !ct_unpack_fan_cmd(f.payload, f.len, &c)) continue;
+                if (game) hil_game_on_fan_cmd(gb, now, &c);
                 if (!fault || res->pre_fault_running != 1 || now >= restart_at) continue;
                 if (!have_off && !(c.flags & CT_FCMD_ENABLE)) {
                     have_off = true;
@@ -268,6 +288,7 @@ static void run(const args_t *a, result_t *res, FILE *csv, hil_op_t *op, hil_lev
         unsigned n_status_before = op->n_status;
         hil_op_receive(op, now, board.udp, board.udp_len);
         vb_clear_out(&board);
+        if (game && op->n_status != n_status_before) hil_game_on_status(gb, now, op->status, op->status_len);
         if (op->n_status != n_status_before && n_status_log < STATUS_LOG) {
             status_log[n_status_log].rx = now;
             status_log[n_status_log].t = op->status_t_s;
@@ -299,7 +320,7 @@ static void run(const args_t *a, result_t *res, FILE *csv, hil_op_t *op, hil_lev
                 if (h < lo) lo = h;
                 if (h > hi) hi = h;
             }
-        } else if (!step && !fault && now >= a->settle) {
+        } else if (!step && !fault && !game && now >= a->settle) {
             sum_err += fabs(h - ref);
             n_err++;
             if (h < lo) lo = h;
@@ -378,13 +399,15 @@ typedef struct {
     bool pass;
 } check_t;
 
-static unsigned checks(const args_t *a, const result_t *r, const hil_op_t *op, const hil_level_t *m4, check_t *c)
+static unsigned checks(const args_t *a, const result_t *r, const hil_op_t *op, const hil_level_t *m4,
+                       const hil_game_t *g, check_t *c)
 {
     unsigned n = 0;
 #define CHECK(ok, ...) (snprintf(c[n].text, sizeof c[n].text, __VA_ARGS__), c[n].pass = (ok), n++)
     double run_s = a->duration - (r->started ? r->started_at : a->duration);
     CHECK(r->started, "Reset then Start accepted (at %.3f s)", r->started_at);
-    CHECK(!strcmp(r->final_state, "Run") && r->m1_state == M1_RUN, "still flying at the end: board %s, M1 %u",
+    if (strcmp(a->scenario, "game")) /* the game ends with a Stop, checked below */
+        CHECK(!strcmp(r->final_state, "Run") && r->m1_state == M1_RUN, "still flying at the end: board %s, M1 %u",
           r->final_state, r->m1_state);
     CHECK(r->crc_errors == 0, "no CRC errors on the M1 line: %u", r->crc_errors);
     CHECK(op->bad_json == 0, "every datagram from the board is JSON: %u bad", op->bad_json);
@@ -448,6 +471,37 @@ static unsigned checks(const args_t *a, const result_t *r, const hil_op_t *op, c
         bool lim = op->n_acks == 6 && !strcmp(k[3].param, "abs_max_rpm") && !k[3].ok && k[3].have_applied &&
                    k[3].applied == 6000.0;
         CHECK(lim, "R3.10 abs_max_rpm read-only, still 6000");
+    } else if (!strcmp(a->scenario, "game")) {
+        double rate = g->n_rate > 1 ? (g->n_rate - 1) / (g->last_rate_s - g->first_rate_s) : 0.0;
+        CHECK(rate >= 27.0 && rate <= 33.0 && g->max_gap_s <= 0.060 && g->seq_gaps == 0,
+              "game_in at 30 Hz: %.2f Hz, max gap %.1f ms, seq gaps %u", rate, g->max_gap_s * 1000.0, g->seq_gaps);
+        CHECK(g->n_in && g->range_lo == 100 && g->range_hi == 850, "game_in range %d-%d mm", g->range_lo, g->range_hi);
+        double ball = g->n_ball ? g->ball_err_sum / g->n_ball : 0.0;
+        CHECK(g->n_ball && ball <= 15.0 && g->ball_err_max <= 50.0,
+              "game_in ball height vs true: mean %.2f mm <= 15, max %.2f mm <= 50", ball, g->ball_err_max);
+        CHECK(g->n_flying && !g->n_flying_off && !g->enabled_in_hold && !g->enabled_after_stop,
+              "game_in enabled only while flying in game mode");
+        CHECK(g->n_hold && !g->hold_bad && g->hold_target_dev <= 1.0,
+              "T3.10 game_out in hold mode ignored: target moved %.2f mm", g->hold_target_dev);
+        CHECK(g->n_game && !g->game_bad, "game mode: Run from Start to Stop");
+        for (unsigned i = 0; i < HIL_GAME_WINDOWS; i++) {
+            const hil_game_window_t *w = &g->win[i];
+            CHECK(w->cmds && !w->wrong, "knob %u at %.1f s: fan_cmd %u-%u rpm, want %u", w->knob_pm, w->from_s,
+                  w->lo_rpm, w->hi_rpm, w->want_rpm);
+        }
+        CHECK(g->low_rpm_cmds == 0, "CR-M1-03 never 1-799 rpm while enabled: %u", g->low_rpm_cmds);
+        CHECK(g->n_silent && !g->silent_bad, "game board silent: still Run");
+        CHECK(g->have_late && g->late_phase == CT_GAME_PHASE_PLAYING && g->late_score > 0.0,
+              "status echoes phase %.0f and score %.0f", g->late_phase, g->late_score);
+        CHECK(g->n_over && !g->over_bad, "game over is reported, not a Stop");
+        CHECK(g->n_stopped && !g->stopped_bad && !strcmp(r->final_state, "Idle"), "operator Stop ends the game: %s",
+              r->final_state);
+        bool stop = false, mode = false;
+        for (unsigned i = 0; i < op->n_acks && i < HIL_OP_ACK_LOG; i++) {
+            stop = stop || (op->ack_log[i].ok && !strcmp(op->ack_log[i].cmd, "stop"));
+            mode = mode || (op->ack_log[i].ok && !strcmp(op->ack_log[i].cmd, "mode"));
+        }
+        CHECK(stop && mode, "Stop and mode game accepted");
     } else if (!strcmp(a->scenario, "hold")) {
         /* R3.9 limits: they hold for the bad-data run (5 mm noise, 5 %% drops) and any better one */
         CHECK(r->have_err && r->mean_err <= 30.0, "R3.9 mean error %.2f mm <= 30", r->mean_err);
@@ -552,13 +606,14 @@ int main(int argc, char **argv)
     }
     static hil_op_t op;
     static hil_level_t m4;
+    static hil_game_t game;
     result_t r;
     memset(&r, 0, sizeof r);
-    run(&a, &r, csv, &op, &m4);
+    run(&a, &r, csv, &op, &m4, &game);
     fclose(csv);
 
-    check_t c[24];
-    unsigned nc = checks(&a, &r, &op, &m4, c);
+    check_t c[32];
+    unsigned nc = checks(&a, &r, &op, &m4, &game, c);
     bool pass = true;
     for (unsigned i = 0; i < nc; i++) {
         pass = pass && c[i].pass;

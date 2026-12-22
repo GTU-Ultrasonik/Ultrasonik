@@ -37,8 +37,8 @@ add_executable(vboard standins/vboard/vboard.c)
 target_link_libraries(vboard PRIVATE vboard_core)
 target_compile_options(vboard PRIVATE ${M3_WARNINGS})
 
-# ---- the HIL simulator in C (virtual board; every scenario but game and manual so far), see standins/hil/m3_hil.c
-add_executable(m3_hil standins/hil/m3_hil.c standins/hil/hil_rig.c standins/hil/hil_op.c)
+# ---- the HIL simulator in C (virtual board; every scenario but manual so far), see standins/hil/m3_hil.c
+add_executable(m3_hil standins/hil/m3_hil.c standins/hil/hil_rig.c standins/hil/hil_op.c standins/hil/hil_game.c)
 target_include_directories(m3_hil PRIVATE standins/hil standins/m2)
 target_link_libraries(m3_hil PRIVATE vboard_core)
 target_compile_options(m3_hil PRIVATE ${M3_WARNINGS})
@@ -87,6 +87,8 @@ add_test(NAME hil_targets COMMAND m3_hil --scenario targets --duration 40 --sett
   --seed 10 --output-dir ${M3_HIL_OUT})
 add_test(NAME hil_commands COMMAND m3_hil --scenario commands --duration 18 --settle 15 --seed 11
   --output-dir ${M3_HIL_OUT})
+# the game board played by a script (contract Section 8, T3.10)
+add_test(NAME hil_game COMMAND m3_hil --scenario game --seed 21 --output-dir ${M3_HIL_OUT})
 # failures at 10 s, cause cleared at 11 s, Reset and Start at 12 s (R3.2, R3.5, R3.6, R3.11)
 foreach(sc camera_loss bridged_only repeated_frame m2_restart m1_fault estop fan_state_lost)
   add_test(NAME hil_${sc} COMMAND m3_hil --scenario ${sc} --duration 16 --fault-at 10 --seed 12
