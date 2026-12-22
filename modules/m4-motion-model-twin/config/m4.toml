@@ -30,6 +30,10 @@ horizon_ms = 200
 point_interval_ms = 20
 # Shortest duration of a smooth step of the centre height.
 centre_step_min_s = 1.0
+# The same while the centre is still moving to an earlier height: someone drags it, e.g. the phone
+# app's slider or the hand tracking. The ball then follows within a few tenths of a second. The
+# model's limits still apply, so a step the ball cannot follow takes longer.
+follow_step_min_s = 0.3
 # Shortest duration of a frequency change.
 frequency_ramp_min_s = 0.5
 # Shortest duration of the smooth stop of a wave.

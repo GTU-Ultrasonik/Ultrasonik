@@ -52,7 +52,8 @@ struct Config {
     std::string trajectory_host, model_host, control_board_host, gateway_host;
     int trajectory_port = 0, model_port = 0, control_board_port = 0, gateway_port = 0;
     // [trajectory]
-    double send_rate_hz = 0, centre_step_min_s = 0, frequency_ramp_min_s = 0, wave_stop_min_s = 0;
+    double send_rate_hz = 0, centre_step_min_s = 0, follow_step_min_s = 0;
+    double frequency_ramp_min_s = 0, wave_stop_min_s = 0;
     int horizon_ms = 0, point_interval_ms = 0;
     Settings defaults;  // [defaults]
     // [limits]
