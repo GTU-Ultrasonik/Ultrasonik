@@ -78,21 +78,21 @@ else()
   message(WARNING "clang not found: the browser dashboard (WebAssembly) is not built. Install LLVM/clang.")
 endif()
 
-# M4's 3D twin in the dashboard's twin box: M4's TypeScript sources built as one module,
-# <build>/web/twin/twin.js (Node.js 22.12+). Not part of ALL: run it once before a demo,
+# M4's 3D twin in the dashboard's twin box: M4's own build of its browser twin (C++ -> WebAssembly,
+# target m4_twin_web), copied to <build>/web/twin, where dashboard.js looks for twin.js. M4 builds on
+# its own, so it gets its own build folder. X11 is hidden from it: without X11 M4 skips its desktop
+# window, and raylib is not downloaded on Linux. Not part of ALL: run it once before a demo,
 #   cmake --build build --target twin
-set(M5_TWIN_SRC ${CMAKE_SOURCE_DIR}/modules/m4-motion-model-twin/twin)
-find_program(M5_NPM NAMES npm npm.cmd)
-find_program(M5_NPX NAMES npx npx.cmd)
-if(M5_NPM AND M5_NPX AND EXISTS ${M5_TWIN_SRC}/package-lock.json)
-  add_custom_target(twin
-    COMMAND ${M5_NPM} ci --no-audit --no-fund
-    COMMAND ${CMAKE_COMMAND} -E env M5_TWIN_OUT=${M5_WEB_DIR}/twin
-            ${M5_NPX} vite build --config ${M5_DIR}/src/dashboard/twin/vite.twin.mjs
-    WORKING_DIRECTORY ${M5_TWIN_SRC}
-    COMMENT "Building M4's twin into ${M5_WEB_DIR}/twin"
-    VERBATIM)
-endif()
+set(M5_M4_DIR ${CMAKE_SOURCE_DIR}/modules/m4-motion-model-twin)
+set(M5_M4_BUILD ${CMAKE_BINARY_DIR}/m4_twin)
+add_custom_target(twin
+  COMMAND ${CMAKE_COMMAND} -S ${M5_M4_DIR} -B ${M5_M4_BUILD} -G ${CMAKE_GENERATOR}
+          -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_X11=ON
+  COMMAND ${CMAKE_COMMAND} --build ${M5_M4_BUILD} --config Release --target m4_twin_web
+  COMMAND ${CMAKE_COMMAND} -E rm -rf ${M5_WEB_DIR}/twin
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${M5_M4_BUILD}/web/twin ${M5_WEB_DIR}/twin
+  COMMENT "Building M4's twin into ${M5_WEB_DIR}/twin"
+  VERBATIM)
 
 # ---- tests (CTest); every measured requirement goes to ${M5_RESULTS} for the report
 add_executable(test_gateway tests/test_gateway.c)

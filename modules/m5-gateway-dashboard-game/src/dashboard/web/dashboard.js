@@ -74,47 +74,13 @@
   requestAnimationFrame(frame);
 
   // M4's twin mounts into its own box; any error there stays there. M4 builds it as
-  // twin/twin.js (cmake --build build --target twin) exporting mountTwin(el) -> { push(msg) },
-  // where msg is one rig message with its gateway receive time: { type, ..., rx }.
+  // twin/twin.js (cmake --build build --target twin) exporting mount(el, { subscribe }), and
+  // reads the gateway's WebSocket frames as they are.
   try {
     const url = new URL("twin/twin.js", location.href).href;
     if ((await fetch(url, { method: "HEAD" })).ok) {
       const mod = await import(url);
-      const box = document.getElementById("twin");
-      if (mod.mountTwin) {
-        const twin = mod.mountTwin(box, {});
-        twinListeners.push((f) => {
-          if (f.ws === "data" && Array.isArray(f.items)) for (const it of f.items) pushTwin(twin, it.msg, it.rx);
-          else if (f.ws === "event" && f.msg) pushTwin(twin, f.msg, f.rx);
-        });
-        twin.setLink?.("open");
-      } else {
-        mod.mount?.(box, { subscribe: (fn) => twinListeners.push(fn) });
-      }
+      await mod.mount(document.getElementById("twin"), { subscribe: (fn) => twinListeners.push(fn) });
     }
   } catch (err) { console.warn("twin unavailable:", err); }
-
-  // The twin (M4) reads its own field names; this turns the contract's messages into them.
-  // Contract names: shared/contract/protocol.md section 3. Twin names: M4's twin/src/wire.ts.
-  function pushTwin(twin, m, rx) {
-    const PHASES = ["waiting", "countdown", "playing", "paused", "over"];
-    const FAULTS = ["none", "power_up", "no_height", "fan_state_lost", "m1_fault", "estop", "launch_failed"];
-    let t = null;
-    if (m.type === "height") {
-      t = { type: "height", rx, filtered: m.filt_mm, valid: m.filt_valid === true, raw: m.raw_mm, raw_valid: m.raw_valid === true };
-    } else if (m.type === "status") {
-      const fi = FAULTS.indexOf(m.fault);
-      t = { type: "status", rx, state: m.state, mode: m.mode, target: m.target_valid === false ? null : m.target_mm,
-        height: m.h_used_mm, bottom_rpm: m.rpm, bottom_power: m.bottom_power_pm, top_power: m.top_power_pm,
-        game_phase: typeof m.game_phase === "number" ? PHASES[m.game_phase] : m.game_phase, game_score: m.game_score,
-        game_zone: m.game_zone, game_in_zone: m.game_in_zone, fault: fi > 0 ? fi : 0 };
-    } else if (m.type === "model_height") {
-      t = { type: "model_height", rx, height: m.valid === false ? null : m.h_mm };
-    } else if (m.type === "marker") {
-      t = { type: "command", rx, req: m.request_id, param: m.param || m.label, value: m.value };
-    } else if (m.type === "ack") {
-      t = { type: "ack", rx, req: m.request_id, result: m.ok ? "ok" : "refused", applied: m.applied, reason: m.reason };
-    }
-    if (t) twin.push(t);
-  }
 })();
