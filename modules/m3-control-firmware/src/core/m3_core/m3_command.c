@@ -154,8 +154,15 @@ void m3_build_game_in(
         c->game_height_valid &&
         !m3_hgate_timed_out(&c->hgate, now_ms);
 
+    /* The ball rests on the grille at 0 mm. When it lands, a filtered height can run on
+     * below the grille for a few frames (the filter's speed carries it); the game board
+     * gets the ball's real floor instead. */
+    float h = c->h_used_mm;
+    if (h < 0.0f) h = 0.0f;
+    if (h > (float)INT16_MAX) h = (float)INT16_MAX;
+
     out->ball_mm = valid
-        ? (int16_t)c->h_used_mm
+        ? (int16_t)h
         : INT16_MIN;
 
     out->range_lo_mm =

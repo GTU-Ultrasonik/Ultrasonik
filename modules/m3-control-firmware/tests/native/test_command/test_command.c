@@ -332,6 +332,31 @@ void test_game_in_valid_height(void)
     TEST_ASSERT_EQUAL_UINT8(5, out.obstacle_speed);
 }
 
+/* A landing ball: the filtered height runs on below the grille; game_in never goes below 0. */
+void test_game_in_height_never_below_grille(void)
+{
+    C.game_height_valid = true;
+    C.hgate.ever_real = true;
+    C.hgate.last_real_ms = 100;
+    ct_game_in_t out;
+
+    C.h_used_mm = -130.0f;
+    m3_build_game_in(&C, 110, &out);
+    TEST_ASSERT_EQUAL_INT16(0, out.ball_mm);
+
+    C.h_used_mm = -0.4f;
+    m3_build_game_in(&C, 110, &out);
+    TEST_ASSERT_EQUAL_INT16(0, out.ball_mm);
+
+    C.h_used_mm = 40000.0f; /* never wraps to a negative int16 */
+    m3_build_game_in(&C, 110, &out);
+    TEST_ASSERT_EQUAL_INT16(INT16_MAX, out.ball_mm);
+
+    C.h_used_mm = 35.0f;
+    m3_build_game_in(&C, 110, &out);
+    TEST_ASSERT_EQUAL_INT16(35, out.ball_mm);
+}
+
 void test_game_in_invalid_height(void)
 {
     C.game_height_valid = false;
@@ -486,6 +511,7 @@ int main(void)
     RUN_TEST(test_CR_M3_02_knob_to_rpm);
     RUN_TEST(test_CR_M3_02_mode_change_forgets_the_old_game);
     RUN_TEST(test_game_in_valid_height);
+    RUN_TEST(test_game_in_height_never_below_grille);
     RUN_TEST(test_game_in_invalid_height);
     RUN_TEST(test_game_in_height_timeout);
     RUN_TEST(test_game_in_enabled_only_during_game_flight);
