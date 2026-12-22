@@ -2,6 +2,8 @@
 
 Ölçütler [proje dokümanı §6.3–6.6, özellikle s. 25–26](../../docs/project-documentation/Ultrasonik_Project_and_Module_Documentation.pdf#page=25) esas alınarak eşleştirildi. **Native** kanıt ortak C çekirdeğinden, **sanal** kanıt aynı çekirdeğin sanal kart ve stand-in girdileriyle çalışmasından gelir. **ESP32 HIL** gerçek kontrol kartını ve seri/ağ bağlantılarını kullanır, top ve blower modelde kalır. **Rig** gerçek top ve tesisattır.
 
+> **22 Aralık 2026:** Bilgisayar tarafındaki araçlar C'ye geçti: `m3_hil`, `m3_verify`, `m3_panel` ([README](README.md#run-and-test-windows-and-linux)). Aşağıdaki W, S, P, A, B ve L kanıtları önceki Python araçlarıyla üretildi. Güncel rapor `cmake --workflow --preset default` ile `build/reports/` altına yazılır. C araçlarıyla gerçek ESP32 koşusu henüz yapılmadı.
+
 ## Kanıtlar
 
 - **W** · Son manuel Windows yazılım koşusu (1 Aralık 2026, 21:51; `9f0082e` tabanlı yerel değişiklikli çalışma ağacı): 2 firmware derlemesi, 112 native C testi, 25 Python testi ve 24 Verification Center testi geçti. Yerel rapor: `reports/generated/report_windows_2026-12-01_21-51-20_d29e477b.md`; JSON aynı adla `.json` uzantılı. Sayılar son terminal çıktısına dayanır.
@@ -21,9 +23,9 @@
 | ID | Kabul ölçütü | Uygulama ve test referansı | Kanıt ve durum |
 |---|---|---|---|
 | R3.1 | Elle hesaplanan PID değerlerine %0,1 toleransla uyum. Değişken/geçersiz dt, anti-windup, çıkış ve hız sınırı, kazanç geçişi. | `m3_pid.c` · [test_pid](tests/native/test_pid/test_main.c) | **Native geçti (W).** |
-| R3.2 | Geçiş tablosu ve ret nedenleri. Fault'tan çıkmak için Reset ve M1 armed, çalışmak için ayrıca Start. | `m3_fsm.c` · [test_fsm](tests/native/test_fsm/test_main.c) · [canlı operatör regresyonu](tests/python/test_hil_virtual.py) | **Native ve sanal geçti (W/S/A).** A ayrıca Launch sırasında Stop, game hit ve dört arıza nedeni ile Idle'da eksik `fan_state` ret nedenini denetler. Güncel kartta HIL bekliyor. |
-| R3.3 | Wi-Fi trafiğiyle 600 s, her yeni yükseklikten `fan_cmd` yazımına ≤5 ms ve kayıp yok. | `src/firmware/main.cpp` sayaçları · [r33_latency](standins/hil/run_board_hil.py) | **Güncel ESP32 bekliyor.** B'de 2,08 ms azami, 35.997 kullanılmış yükseklik, sıfır kayıp. A'da kısa/boş/yüksüz kanıtı reddeden yazılım kontrolleri geçti. |
-| R3.4 | Nominal 10 ms yayın. T3.4'te 600 s boyunca, yükseklik akışı kesildiğinde de aralık ≤12 ms ve her sıra farkı +1. | `m3_ctrl.c` · `test_R3_4_fan_cmd_every_10ms_with_new_sequence` · [performans `timing` koşusu](verification_ui/verification.py) | **Native ve sanal geçti (W/A).** A ve P koşularında kamera kesintili 600 s testte 71.983 çerçeve, azami yaklaşık 10 ms, sıra/CRC hatası sıfır. Bu yaklaşık 120 komut/s ortalamadır; kabul ölçütü tam 100 komut/s değil, en uzun aralık ve ardışık sıra numarasıdır. Fiziksel seri bağlantı kanıtı değildir. Güncel fiziksel UART zamanlaması bekliyor. B yalnızca toplam çerçeve hızını gösterir. |
+| R3.2 | Geçiş tablosu ve ret nedenleri. Fault'tan çıkmak için Reset ve M1 armed, çalışmak için ayrıca Start. | `m3_fsm.c` · [test_fsm](tests/native/test_fsm/test_main.c) · [canlı operatör regresyonu](tests/host/test_hil/test_hil.c) | **Native ve sanal geçti (W/S/A).** A ayrıca Launch sırasında Stop, game hit ve dört arıza nedeni ile Idle'da eksik `fan_state` ret nedenini denetler. Güncel kartta HIL bekliyor. |
+| R3.3 | Wi-Fi trafiğiyle 600 s, her yeni yükseklikten `fan_cmd` yazımına ≤5 ms ve kayıp yok. | `src/firmware/main.cpp` sayaçları · [`m3_verify board --r33 600`](standins/hil/m3_verify.c) | **Güncel ESP32 bekliyor.** B'de 2,08 ms azami, 35.997 kullanılmış yükseklik, sıfır kayıp. A'da kısa/boş/yüksüz kanıtı reddeden yazılım kontrolleri geçti. |
+| R3.4 | Nominal 10 ms yayın. T3.4'te 600 s boyunca, yükseklik akışı kesildiğinde de aralık ≤12 ms ve her sıra farkı +1. | `m3_ctrl.c` · `test_R3_4_fan_cmd_every_10ms_with_new_sequence` · [performans `timing` koşusu](standins/hil/m3_verify.c) | **Native ve sanal geçti (W/A).** A ve P koşularında kamera kesintili 600 s testte 71.983 çerçeve, azami yaklaşık 10 ms, sıra/CRC hatası sıfır. Bu yaklaşık 120 komut/s ortalamadır; kabul ölçütü tam 100 komut/s değil, en uzun aralık ve ardışık sıra numarasıdır. Fiziksel seri bağlantı kanıtı değildir. Güncel fiziksel UART zamanlaması bekliyor. B yalnızca toplam çerçeve hızını gösterir. |
 | R3.5 | Kamera kesilmesi, bridged-only ve tekrar için 20'şer koşu. Son geçerli ölçümden ≤200 ms içinde Fault ve sıfır/devre dışı çıkış. Yeni M2 oturumu kabul edilir, Fault Reset'e kadar kalır. | `m3_height_gate.c`, `m3_ctrl.c` · [test_height_gate](tests/native/test_height_gate/test_main.c) · `camera_loss`, `bridged_only`, `repeated_frame`, `m2_restart` | **Native ve sanal geçti (W/S/A).** S'de her senaryo 20/20, son geçerli yükseklikten azami 200 ms. Fiziksel enerji kesme M1/entegrasyon kapsamıdır. |
 | R3.6 | Filtreli yükseklik geçersizse ham değerle devam, komut hız sınırını aşmaz. Ardışık 10 bridged çerçevenin yalnızca ilk 5'i kullanılır. | `m3_height_gate.c` · `test_R3_6_filtered_height_lost_during_hold_control_continues` · `test_R3_6_only_five_bridged_in_a_row_used` | **Native geçti (W/A).** A ilk beşin kabulünü ve son beşin reddini tek tek doğrular. Bridged-only timeout sanal S'de geçti. Güncel fiziksel HIL bekliyor. |
 | R3.7 | 150 ms'ye kadar rastgele ağ gecikmesinde oynatılan hedef yollanan dalgadan en çok 5 mm sapar. | `m3_target_buffer.c` · [test_target_buffer](tests/native/test_target_buffer/test_target_buffer.c) · sanal `targets` | **Native ve sanal geçti (W/P).** P azami hedef hatası 2,11 mm. Güncel Wi-Fi HIL bekliyor. |
@@ -32,7 +34,7 @@
 | R3.10 | Geçersiz ve güvenlik limitini değiştiren komutlar nedenli ret alır. Game mesajı yalnızca game modunda etkili olur. | `m3_command.c`, `m3_cmd_check.c`, `m3_net.c` · [test_command](tests/native/test_command/test_command.c), [test_net](tests/native/test_net/test_net.c), sanal `commands` ve oyun çerçevesi testi | **Native ve sanal geçti (W/P).** Gerçek Game UART ve paylaşılan protokol entegrasyonu bekliyor. |
 | R3.11 | M1 fault, E-stop ve `fan_state` kaybı için 10'ar koşuda ≤100 ms. Takılmada 3,5 s içinde yalnız uyarı, üstte sabit tutuşta uyarı yok. | `m3_stuck.c` · [test_stuck](tests/native/test_stuck/test_stuck.c), `test_ctrl` ve sanal fault serisi | **Kısmi kabul:** Native ve sanal arıza testleri ile koşullu stuck-warning testleri geçti (W/S). Takılma süresi ekip yorumuyla tüm koşullar (özellikle ≥%90 istenen RPM) sağlandığında başlar. T3.11b için ilk takılma anından itibaren 3,5 s gösterilmedi; zaman başlangıcı öğretim elemanı/ekip ile netleştirilmelidir. B'deki 100,1 ms katı sınırı aşar. Güncel ESP32 HIL bekliyor. |
 | R3.12 | Gerçek top üç yükseklikte 60'ar s. Hedef yaklaşık 20 mm ve ±30 mm. Kabul tabanı 30 mm ve ±50 mm. | Rig ölçümü | **Çalıştırılmadı.** Rig ve ölçüm kaydı bekleniyor. |
-| R3.13 | Windows ve Linux'ta temiz klondan tek komutla firmware, native ve kapalı çevrim testleri ve rapor. HIL ve CI iki platformda çalışır. | [run_all.py](tests/run_all.py) · [M3 CI](../../.github/workflows/m3-control-firmware.yml) | **Kısmi.** Mevcut yerel Windows çalışma ağacı W’de geçti (112 C, 25 Python, iki firmware hedefi). L eski Windows/Linux kanıtıdır. Güncel temiz klon ve iki platformlu CI bekliyor. |
+| R3.13 | Windows ve Linux'ta temiz klondan tek komutla firmware, native ve kapalı çevrim testleri ve rapor. HIL ve CI iki platformda çalışır. | [CMakeLists.txt](CMakeLists.txt) (`cmake --workflow --preset default`) · [M3 CI](../../.github/workflows/m3-control-firmware.yml) | **Kısmi.** Mevcut yerel Windows çalışma ağacı W’de geçti (112 C, 25 Python, iki firmware hedefi). L eski Windows/Linux kanıtıdır. Güncel temiz klon ve iki platformlu CI bekliyor. |
 
 ## Son manuel ölçüm özeti (1 Aralık 2026)
 
@@ -54,18 +56,11 @@ Sınırda kalan 200 ms / 100 ms sonuçları fiziksel kartta ayrıca doğrulanaca
 - T3.4'ün mevcut 600 s sanal koşusuna kamera kesintisi ve kayıtlı güvenlik tepkisi eklendi. Launch geçişleri ve bridged çerçevelerin sırası için hedefli test kapsamı eklendi. `hold_bad_data` gereksinim görünümünde yalnız R3.9'a bağlandı.
 - Aynı `.venv` içinden `C:\MinGW\bin\gcc.exe --version` Codex sandbox'ında `WinError 623`, sandbox dışında MinGW GCC 6.3.0 ve çıkış kodu 0 verdi. Bu Windows kurulumunda hata sandbox bağlamında tekrarlandı. GCC ve Windows güvenlik ayarları değiştirilmedi.
 
-## Son manuel regresyon (normal Windows PowerShell)
+## Regresyon
 
 ```powershell
-Set-Location 'C:\Projelerim\Ultrasonik\modules\m3-control-firmware'
-$M3Python = '.\.venv\Scripts\python.exe'
-Get-Command gcc
-& $M3Python -c "import subprocess; subprocess.run(['gcc', '--version'], check=True)"
-& $M3Python -m compileall -q verification_ui standins tests
-& $M3Python -m unittest discover -s verification_ui -p 'test_*.py'
-& $M3Python tests/run_all.py
-& $M3Python verification_ui/verification.py safety .pio/vboard/vboard.exe
-& $M3Python verification_ui/verification.py performance .pio/vboard/vboard.exe
+cmake --workflow --preset default
+pio run -e esp32 -e esp32_simball
 ```
 
-Her test komutundan sonra `$LASTEXITCODE` değerini kontrol edin. Sanal seriler, `tests/run_all.py` tarafından derlenen kartı kullanır. GUI provası için `& $M3Python .\verification_ui\app.py` komutuyla **Virtual board** seçin.
+İlk komut her şeyi derler, testleri ve bütün sanal serileri çalıştırır. Bir kontrol geçmezse çıkış kodu sıfırdan farklıdır.
