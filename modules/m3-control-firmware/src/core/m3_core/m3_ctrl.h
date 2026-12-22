@@ -29,6 +29,9 @@ extern "C" {
 #endif
 
 #define M3_FAN_CMD_PERIOD_MS 10u
+/* M1 counts the bottom blower as on only from 800 rpm (CR-M1-03): off is 0 rpm,
+ * on is at least 800 rpm, and 1-799 rpm is never sent. */
+#define M3_BLOWER_ON_MIN_RPM 800u
 
 typedef struct {
     m3_pid_cfg_t pid;

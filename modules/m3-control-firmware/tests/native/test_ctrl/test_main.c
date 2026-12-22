@@ -45,6 +45,9 @@ typedef struct {
     bool filt_off;       /* filtered height invalid (R3.6 raw fallback) */
     /* receive times a few ms ahead of the next message's, as two rx tasks on the board give */
     uint32_t fs_ahead_ms, h_ahead_ms;
+    /* CR-M1-03: enabled fan_cmd with 1-799 rpm, and the lowest enabled rpm above 0 */
+    int low_rpm_cmds;
+    uint16_t min_on_rpm;
 } sim_t;
 
 static sim_t S;
@@ -53,6 +56,10 @@ static void on_cmd(const ct_fan_cmd_t *cmd, uint32_t seq)
 {
     if (S.cmds_sent && seq != S.last_seq + 1) S.seq_ok = false;
     if (S.cmds_sent && S.t_ms - S.last_cmd_ms > S.max_gap_ms) S.max_gap_ms = S.t_ms - S.last_cmd_ms;
+    if ((cmd->flags & CT_FCMD_ENABLE) && cmd->bottom_rpm > 0) {
+        if (cmd->bottom_rpm < M3_BLOWER_ON_MIN_RPM) S.low_rpm_cmds++;
+        if (cmd->bottom_rpm < S.min_on_rpm) S.min_on_rpm = cmd->bottom_rpm;
+    }
     S.last_cmd = *cmd;
     S.last_seq = seq;
     S.last_cmd_ms = S.t_ms;
@@ -93,6 +100,8 @@ static void sim_init_model(float target, const m3_plant_params_t *truth)
     m2si_init(&S.m2f);
     S.filt_off = false;
     S.fs_ahead_ms = S.h_ahead_ms = 0;
+    S.low_rpm_cmds = 0;
+    S.min_on_rpm = 0xFFFF;
     for (int i = 0; i < 64; i++) S.delayed_h[i] = 0.0f;
 }
 
@@ -496,6 +505,29 @@ void test_R3_9_dropped_frames_really_dropped(void)
     TEST_ASSERT_TRUE(r.run);
 }
 
+/* CR-M1-03: the ball is held far above its target (a hand on it), so the PID asks for
+ * the lowest speed it can. While running, M3 never sends 1-799 rpm: it stays at n_min. */
+void test_CR_M1_03_ball_held_above_target_never_1_to_799_rpm(void)
+{
+    sim_init(300);
+    TEST_ASSERT_EQUAL_FLOAT((float)M3_BLOWER_ON_MIN_RPM, S.ctl.pid.cfg.n_min);
+    reset_and_start();
+    run_ms(4000);
+    TEST_ASSERT_EQUAL(ST_RUN, S.ctl.fsm.state);
+    S.stuck_mm = 850.0f; /* 550 mm above the target */
+    run_ms(8000);
+    TEST_ASSERT_EQUAL(ST_RUN, S.ctl.fsm.state);
+    TEST_ASSERT_EQUAL_INT(0, S.low_rpm_cmds);
+    /* the output sits on the floor (anti-windup stops I a few rpm above it) */
+    TEST_ASSERT_UINT16_WITHIN(10, M3_BLOWER_ON_MIN_RPM + 10, S.min_on_rpm);
+    TEST_ASSERT_UINT16_WITHIN(10, M3_BLOWER_ON_MIN_RPM + 10, S.last_cmd.bottom_rpm);
+    TEST_ASSERT_TRUE(S.last_cmd.flags & CT_FCMD_ENABLE);
+    m3_ctrl_event(&S.ctl, EV_STOP, S.t_ms); /* off is still 0 rpm with enable cleared */
+    run_ms(20);
+    TEST_ASSERT_FALSE(S.last_cmd.flags & CT_FCMD_ENABLE);
+    TEST_ASSERT_EQUAL_UINT16(0, S.last_cmd.bottom_rpm);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -513,5 +545,6 @@ int main(void)
     RUN_TEST(test_R3_11_fan_state_lost_10_times_fault_within_100ms);
     RUN_TEST(test_R3_11_stuck_ball_warning_within_3500ms_no_fault);
     RUN_TEST(test_R3_11_steady_hold_near_top_no_warning);
+    RUN_TEST(test_CR_M1_03_ball_held_above_target_never_1_to_799_rpm);
     return UNITY_END();
 }
