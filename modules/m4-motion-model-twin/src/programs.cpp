@@ -16,15 +16,18 @@ TrajectoryProgram::TrajectoryProgram(const Config& config)
     : config_(config),
       model_(load_model_or_builtin(config.model_file, model_found_)),
       trajectory_(config, model_),
-      socket_(config.trajectory_host, config.trajectory_port) {}
+      socket_(config.trajectory_host, config.trajectory_port),
+      board_host_(config.control_board_host == "auto" ? "" : config.control_board_host) {}
 
 void TrajectoryProgram::run(const std::atomic<bool>& stop) {
-    log("INFO", format("trajectory program: listening on port %d, targets to %s:%d", port(),
-                       config_.control_board_host.c_str(), config_.control_board_port));
+    log("INFO",
+        format("trajectory program: listening on port %d, targets to %s port %d", port(),
+               board_host_.empty() ? "the address of the board's status," : board_host_.c_str(),
+               config_.control_board_port));
     const auto start = Clock::now();
     const double period = 1000 / config_.send_rate_hz;
     double next = 0;  // time of the next message (ms)
-    std::string datagram;
+    std::string datagram, sender;
     while (!stop) {
         double now = ms_since(start);
         if (now >= next) {
@@ -32,9 +35,9 @@ void TrajectoryProgram::run(const std::atomic<bool>& stop) {
             next += period;
             if (now > next + period)
                 next = now;  // the computer was asleep: do not send a burst
-        } else if (socket_.receive(datagram, next - now)) {
+        } else if (socket_.receive(datagram, next - now, &sender)) {
             // sleeps until a command or the next message
-            answer(datagram, ms_since(start) / 1000);
+            answer(datagram, sender, ms_since(start) / 1000);
         }
     }
     log("INFO",
@@ -49,7 +52,8 @@ void TrajectoryProgram::send_targets(long long t_ms) {
         points.back().t_ms = t_ms + ahead;
     }
     const std::string message = write_target_points(session_, t_ms, points);
-    socket_.send(message, config_.control_board_host, config_.control_board_port);
+    if (!board_host_.empty())
+        socket_.send(message, board_host_, config_.control_board_port);
     socket_.send(message, config_.gateway_host, config_.gateway_port);  // the dashboard draws them
     ++sent;
     trajectory_.forget_before(t_ms / 1000.0 - 5);
@@ -64,13 +68,22 @@ Decision carry_out(Trajectory& trajectory, double now_s, const Command& command)
     return decision;
 }
 
-void TrajectoryProgram::answer(const std::string& datagram, double now_s) {
+void TrajectoryProgram::answer(const std::string& datagram, const std::string& sender,
+                               double now_s) {
     try {
         const Json message(datagram);
-        // The control board's status comes here too. M4 needs nothing from it: while a game is
+        // The control board's status comes here too. M4 only takes its address from it, when the
+        // board's address is "auto": the board gets it from the network's DHCP. While a game is
         // played the board does not use the targets, so they simply go on.
-        if (read_header(message).type == "status")
+        const Header header = read_header(message);
+        if (header.type == "status") {
+            if (config_.control_board_host == "auto" && header.src == "m3" &&
+                sender != board_host_) {
+                log("INFO", "control board at " + sender + ": targets go there now");
+                board_host_ = sender;
+            }
             return;
+        }
         const Command command = read_command(message);
         const bool repeated = last_command_.header.session == command.header.session &&
                               last_command_.request_id == command.request_id &&
