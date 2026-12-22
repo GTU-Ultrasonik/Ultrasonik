@@ -90,39 +90,73 @@ std::vector<Part> build_app_rig(const Sheet& sheet) {
 
 class Slider {
 public:
-    // Returns the height when the finger lets go. `height` is where the handle stands now.
+    // While the finger moves the handle, at most 10 heights a second, each one at least 5 mm from
+    // the last one sent; and the height where it lets go. `height` is where the handle stands now.
+    static constexpr double SEND_EVERY_S = 0.1, SEND_FROM_MM = 5;
+
     std::optional<double> follow(const Screen& screen, const Camera3D& camera, double height,
                                  bool possible) {
         const double pointed = height_under(screen, camera);
         const Vector2 place = GetWorldToScreenEx({SLIDER, float(height), FRONT_SIDE}, camera,
                                                  int(WIDTH), int(screen.height));
         if (screen.touched && possible && std::fabs(screen.finger.x - place.x) < 48 &&
-            std::fabs(screen.finger.y - place.y) < 48)
+            std::fabs(screen.finger.y - place.y) < 48) {
             held_by_ = height - pointed;
+            sent_ = held_ = height;
+        }
         if (!possible)
             held_by_.reset();
         if (!held_by_)
             return {};
-        if (screen.down) {
-            held_ = std::clamp(pointed + *held_by_, Remote::lowest(), Remote::highest());
-            return {};
+        if (!screen.down) {
+            held_by_.reset();
+            return send_if(std::fabs(held_ - sent_) >= 0.5);  // a height the ball has not got yet
         }
-        held_by_.reset();
-        return held_;
+        held_ = std::clamp(pointed + *held_by_, Remote::lowest(), Remote::highest());
+        return send_if(GetTime() - sent_at_ >= SEND_EVERY_S &&
+                       std::fabs(held_ - sent_) >= SEND_FROM_MM);
     }
     bool is_held() const { return held_by_.has_value(); }
     double held() const { return held_; }
 
 private:
-    // The height (mm) on the slider's front at which the finger points.
+    std::optional<double> send_if(bool now) {
+        if (!now)
+            return {};
+        sent_ = held_;
+        sent_at_ = GetTime();
+        return held_;
+    }
+
+    // The height (mm) on the slider's front at which the finger points. Worked out here from the
+    // camera: raylib's GetScreenToWorldRay assumes everything within 1 m, and with the camera 3 m
+    // away its answer jumps by a centimetre from one picture to the next.
     static double height_under(const Screen& screen, const Camera3D& camera) {
-        const Ray ray =
-            GetScreenToWorldRayEx(screen.finger, camera, int(WIDTH), int(screen.height));
-        return ray.position.y + (FRONT_SIDE - ray.position.z) / ray.direction.z * ray.direction.y;
+        const Vector3 eye = camera.position;
+        double forward[3] = {camera.target.x - eye.x, camera.target.y - eye.y,
+                             camera.target.z - eye.z};
+        const double length = std::hypot(forward[0], forward[1], forward[2]);
+        for (double& f : forward)
+            f /= length;
+        // right = forward x up, then up = right x forward; up is (0, 1, 0)
+        double right[3] = {-forward[2], 0, forward[0]};
+        const double across = std::hypot(right[0], right[2]);
+        right[0] /= across;
+        right[2] /= across;
+        const double up[3] = {right[1] * forward[2] - right[2] * forward[1],
+                              right[2] * forward[0] - right[0] * forward[2],
+                              right[0] * forward[1] - right[1] * forward[0]};
+        const double half = std::tan(camera.fovy / 2 * DEG2RAD);
+        const double x = (2 * screen.finger.x / WIDTH - 1) * half * WIDTH / screen.height;
+        const double y = (1 - 2 * screen.finger.y / screen.height) * half;
+        double ray[3];
+        for (int i = 0; i < 3; ++i)
+            ray[i] = forward[i] + x * right[i] + y * up[i];
+        return eye.y + (FRONT_SIDE - eye.z) / ray[2] * ray[1];
     }
 
     std::optional<double> held_by_;  // from the finger to the middle of the handle, while held
-    double held_ = 0;
+    double held_ = 0, sent_ = 0, sent_at_ = 0;
 };
 
 Camera3D camera_for(const Screen& screen) {
