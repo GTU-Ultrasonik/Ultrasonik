@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <iostream>
 
+#include "delay.hpp"
 #include "tools.hpp"
 
 namespace m2 {
@@ -65,8 +66,7 @@ int bench_fps(const Config& c, double seconds) {
     text += format("- Pictures: %d\n", static_cast<int>(times.size()));
     for (const auto& [reason, count] : core.invalid_reasons())
         text += format("  - raw height invalid, %s: %d\n", reason.c_str(), count);
-    text += "- Camera delay (LED test): not measured by this tool.\n\n```\n" + camera.summary() +
-            "```\n";
+    text += "- Camera delay: measured by `m2 bench delay`.\n\n```\n" + camera.summary() + "```\n";
     report("fps", text);
     return ok ? 0 : 1;
 }
@@ -137,6 +137,50 @@ int bench_rod(const Config& c) {
 int bench_hand(const Config& c, double) {
     return compare_heights(c, "hand", "M2 bench: height of a hand beside the tube",
                            "middle of the hand at which height", 5, 30, true);
+}
+
+int bench_delay(const Config& c, const std::string& port, int repetitions) {
+    constexpr int PHASES = 8;
+    LedBoard board(port);
+    CameraSource camera(c);
+    std::printf("%slooking for the LED ...\n", camera.summary().c_str());
+    std::fflush(stdout);
+    const DelayResult r = measure_delay(
+        camera, [&](bool on) { return board.set(on); }, repetitions, PHASES,
+        [&](int n, double ms) {
+            std::printf("  %2d of %d: %.1f ms\n", n, repetitions, ms);
+            std::fflush(stdout);
+        });
+    board.set(false);
+    const Band& strip = c.geometry.ball_strip;
+    const bool on_tube = r.led.y > strip.y0 - 40 && r.led.y < strip.y1 + 40;
+    const bool ok = repetitions >= 20 && r.largest_deviation_ms <= 5 && on_tube && r.missed == 0;
+    std::string text = format("# M2 bench T2.1: camera delay, %d repetitions\n\n", repetitions);
+    text += format(
+        "- **Camera delay %.1f ms**, largest deviation of one repetition %.1f ms (<= 5): **%s**\n",
+        r.mean_ms, r.largest_deviation_ms, verdict(ok));
+    text += format(
+        "- Each repetition: LED switched on and off at %d moments between two pictures; missed: "
+        "%d\n",
+        PHASES, r.missed);
+    text += format("- LED at column %d, row %d, %.0f grey levels brighter when on%s\n", r.led.x,
+                   r.led.y, r.contrast,
+                   on_tube ? ""
+                           : "; **not where the tube is**: put it into the green box, the rows are "
+                             "read one after the other");
+    text += format("- Time between two pictures %.2f ms; slowest answer of the LED board %.1f ms\n",
+                   r.period_ms, board.slowest_answer_s() * 1000);
+    text += "- Repetitions, ms:";
+    for (double d : r.delays_ms)
+        text += format(" %.1f", d);
+    text += "\n\n```\n" + camera.summary() + "```\n";
+    report("delay", text);
+    if (ok)
+        std::printf(
+            "\nput this into config/m2_config.json, next to what is there:\n  \"estimator\": "
+            "{\"camera_delay_ms\": %.1f}\n",
+            r.mean_ms);
+    return ok ? 0 : 1;
 }
 
 }  // namespace m2

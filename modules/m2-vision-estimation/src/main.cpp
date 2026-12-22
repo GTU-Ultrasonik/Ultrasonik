@@ -34,6 +34,8 @@ const char* const HELP =
     "m2 supervise [run options]    runs `m2 run` and starts it again within 2 s if it ever stops\n"
     "m2 calibrate                  calibrates the camera from the marks and saves it\n"
     "m2 bench fps [--seconds S]    T2.1: 60 fps on average, no second below 55 (300 s)\n"
+    "m2 bench delay --port PORT    T2.1: camera delay, with an LED on a spare ESP32 "
+    "(firmware/led_delay)\n"
     "m2 bench rod                  T2.3: ball on the calibration rod\n"
     "m2 bench hand                 height of a hand beside the tube\n"
     "m2 synth [SCENARIO] [--out F] lists the scenarios, or writes a video F.avi and its truth "
@@ -244,15 +246,22 @@ int synth(Arguments args) {
 int bench(Arguments args) {
     const Config config = Config::load(args.value("--config").value_or(""));
     const double seconds = args.number("--seconds", 300);
+    const std::string port = args.value("--port").value_or("");
+    const int repetitions = static_cast<int>(args.number("--repetitions", 20));
     const std::string test = args.word();
     args.done();
+    if (test == "delay") {
+        if (port.empty())
+            throw Error("which port? for example: m2 bench delay --port /dev/ttyUSB0");
+        return bench_delay(config, port, repetitions);
+    }
     if (test == "fps")
         return bench_fps(config, seconds);
     if (test == "rod")
         return bench_rod(config);
     if (test == "hand")
         return bench_hand(config, seconds);
-    throw Error("m2 bench fps, m2 bench rod or m2 bench hand");
+    throw Error("m2 bench fps, delay, rod or hand");
 }
 
 int receive(Arguments args) {

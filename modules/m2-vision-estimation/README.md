@@ -49,6 +49,7 @@ differ from `config/m2_config.example.json`.
 build/m2 run --view                                look at the picture: tube inside the green box, marks inside the yellow one
 build/m2 calibrate                                 11 marks must be found; saves config/calibration.json
 build/m2 bench fps --seconds 300                   T2.1: average at least 60 fps, no second below 55
+build/m2 bench delay --port /dev/ttyUSB0           T2.1: camera delay, see below
 build/m2 bench rod                                 T2.3: ball on the calibration rod, ten heights
 build/m2 bench hand                                hand beside a ruler, five heights
 ```
@@ -61,6 +62,19 @@ ended; other programs get the automatic ones back with
 
 Turn the camera by 90 degrees and the lens to the blue dot (wide). It is turned the right way when the picture in M2's
 window stands upright.
+
+### Camera delay (LED test, T2.1)
+
+Needs a spare ESP32, an LED and a resistor of 220 to 330 ohm: GPIO 4, resistor, long leg of the LED; short leg to GND.
+
+```
+cd firmware/led_delay && pio run -t upload         once, with the board on USB
+build/m2 bench delay --port /dev/ttyUSB0           about a minute; nothing may move
+```
+
+Put the LED where the tube is (inside the green box of the window), because the camera reads its rows one after the
+other. The test finds the LED by itself, switches it 320 times and passes when 20 repetitions agree within 5 ms. It
+prints the line for `config/m2_config.json`.
 
 ## How it works
 
@@ -120,6 +134,7 @@ Read the files in this order; each header starts with what the part does.
 | `src/view` | the window |
 | `src/main`, `src/bench` | the commands of the program, the tests with the camera |
 | `standins/` | plays M2's partners: M3, M4, M5 |
+| `src/delay`, `firmware/led_delay/` | the LED test of the camera delay and its ESP32 program |
 | `contract/` | the contract's C library, copied from M5 |
 | `tests/` | `test_m2.cpp`: one group per requirement; `report.cpp`: the report |
 
@@ -136,7 +151,7 @@ marks are looked for every second instead of every minute; the live window is Op
 
 | Req | Level | State |
 |---|---|---|
-| R2.1 60 fps, camera delay | B | frame rate **pass**: 60.02 fps over 300 s, fewest in one second 59; camera delay **not run**: the LED test is not written, 30 ms is assumed |
+| R2.1 60 fps, camera delay | B | frame rate **pass**: 60.02 fps over 300 s, fewest in one second 59; camera delay **not run** (`m2 bench delay` is ready, tested with a simulated camera), 30 ms is assumed |
 | R2.2 newest frame, < 10 ms | S | pass, 0.11 ms |
 | R2.3 rod, 10 mm | B | **not run** (camera): `m2 bench rod` |
 | R2.4 moving ball < 5 mm RMS | S | pass, wave 1.4 mm, step 0.5 mm |

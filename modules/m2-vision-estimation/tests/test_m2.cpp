@@ -7,6 +7,7 @@
 #include <set>
 #include <sstream>
 
+#include "delay.hpp"
 #include "report.hpp"
 #include "ultrasonik_contract.h"
 #ifndef _WIN32
@@ -595,6 +596,87 @@ void live_camera() {
           "no picture of the wanted size");
 }
 
+// The LED test of the camera delay with a simulated camera whose delay is known, and a stand-in for
+// the ESP32 behind a pseudo terminal.
+void led_delay_tool() {
+#ifdef _WIN32
+    skip("needs a pseudo terminal");
+#else
+    const int wire = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
+    check(wire >= 0 && grantpt(wire) == 0 && unlockpt(wire) == 0, "no pseudo terminal");
+    std::mutex lock;
+    std::vector<std::pair<double, bool>> switched = {{-1e9, false}};
+    std::atomic<bool> stop{false};
+    std::thread board([&] {
+        while (!stop) {
+            char c;
+            if (::read(wire, &c, 1) != 1) {
+                sleep_until(now_s() + 0.0003);
+                continue;
+            }
+            if (c == '0' || c == '1') {
+                std::lock_guard<std::mutex> guard(lock);
+                switched.emplace_back(now_s(), c == '1');
+            }
+            const char answer = c == '?' ? 'r' : c;
+            if (::write(wire, &answer, 1) != 1)
+                break;
+        }
+    });
+
+    struct Camera : Source {  // the LED saturates the picture at 40 % of its light
+        std::mutex& lock;
+        const std::vector<std::pair<double, bool>>& switched;
+        double delay, t0 = now_s();
+        uint32_t n = 0;
+        Camera(std::mutex& l, const std::vector<std::pair<double, bool>>& s, double d)
+            : lock(l), switched(s), delay(d) {}
+        std::optional<Frame> read() override {
+            Frame f;
+            const double t = t0 + ++n / 60.0;
+            sleep_until(t);
+            double light = 0;
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                for (int i = 0; i < 40; ++i) {  // exposure of 8 ms around the moment that is shown
+                    const double at = t - delay + 0.008 * ((i + 0.5) / 40 - 0.5);
+                    bool on = false;
+                    for (const auto& [when, state] : switched)
+                        if (when <= at)
+                            on = state;
+                    light += on / 40.0;
+                }
+            }
+            f.image = cv::Mat(480, 640, CV_8UC3, cv::Scalar::all(20));
+            f.image(cv::Rect(300, 236, 9, 9)) =
+                cv::Scalar::all(20 + 230 * std::min(1.0, light / 0.4));
+            f.frame_no = n;
+            f.t_s = t;
+            return f;
+        }
+    };
+    try {
+        LedBoard led(ptsname(wire));
+        for (double delay : {0.022, 0.041}) {
+            Camera camera(lock, switched, delay);
+            const DelayResult r = measure_delay(camera, [&](bool on) { return led.set(on); }, 3, 8);
+            measured(
+                format("LED test, simulated camera with a delay of %.0f ms: error", delay * 1000),
+                std::fabs(r.mean_ms - delay * 1000), "<", 1.5, "ms");
+            measured("LED test, largest deviation of one repetition", r.largest_deviation_ms,
+                     "<=", 5, "ms");
+            check(r.missed == 0 && std::abs(r.led.x - 304) <= 3 && std::abs(r.led.y - 240) <= 3,
+                  "the LED was not found where it is");
+        }
+    } catch (const std::exception& error) {
+        check(false, error.what());
+    }
+    stop = true;
+    board.join();
+    ::close(wire);
+#endif
+}
+
 std::vector<std::pair<std::string, HeightMsg>> golden_messages() {
     HeightMsg good, bridged, invalid;
     good.frame_no = 1234, good.capture_us = 20583333, good.raw_mm = 512.4, good.raw_valid = true;
@@ -854,6 +936,7 @@ int main(int argc, char** argv) {
     add("Contract", "height frames are the golden bytes", golden_bytes);
     add("Contract", "JSON messages fit the contract's tables", json_messages);
     add("Contract", "estimator gives the Python version's numbers", same_as_python);
+    add("Bench", "LED test of the camera delay, simulated camera", led_delay_tool);
     add("R2.2", "only the newest frame, in time", newest_frame_only);
     add("R2.4", "moving ball, wave", [] { moving_ball("wave", wave_path()); });
     add("R2.4", "moving ball, step", [] { moving_ball("step", step_path()); });

@@ -12,6 +12,8 @@ extern volatile std::sig_atomic_t interrupted;  // set by Ctrl+C
 int bench_fps(const Config& config, double seconds);  // T2.1
 int bench_rod(const Config& config);                  // T2.3
 int bench_hand(const Config& config, double seconds);
+int bench_delay(const Config& config, const std::string& port,
+                int repetitions);  // T2.1, second half
 
 // Stand-ins for the partners.
 int receive_udp(int port, double seconds);                              // plays M5 or M4
