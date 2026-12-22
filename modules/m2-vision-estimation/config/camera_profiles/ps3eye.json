@@ -1,10 +1,10 @@
 {
-  "_comment": "Sony PS3 Eye on Linux (kernel driver gspca_ov534). It sends YUYV, not MJPG, and at 640x480 at most 60 fps. auto_exposure 1 = manual. exposure 0-255 and gain 0-63 are the driver's own units, not time. Exposure and gain are start values: confirm them with the real camera and light (T2.1).",
+  "_comment": "Sony PS3 Eye on Linux (kernel driver gspca_ov534). It sends YUYV, not MJPG, and at 640x480 at most 60 fps. auto_exposure 1 = manual. auto_white_balance must stay 1: the driver has no manual white balance, and 0 switches the correction off altogether, so white turns yellow and the ball is not found. exposure 0-255 and gain 0-63 are the driver's own units, not time. Exposure and gain are start values: confirm them with the real camera and light (T2.1).",
   "backends": ["V4L2"],
   "fourcc": "YUYV",
   "auto_gain": 0,
   "auto_exposure": 1,
-  "auto_white_balance": 0,
+  "auto_white_balance": 1,
   "gain": 20,
   "exposure": 120
 }

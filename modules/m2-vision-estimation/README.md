@@ -54,6 +54,12 @@ build/m2 bench hand                                hand beside a ruler, five hei
 
 The PS3 Eye is found by its Linux driver (`ov534`) and gets its own profile, `config/camera_profiles/ps3eye.json`. The
 driver offers YUYV and at most 60 fps at 640 x 480. Exposure and gain in the profile are start values.
+Its white balance stays automatic, because the driver has no manual one. The camera keeps the settings after M2 has
+ended; other programs get the automatic ones back with
+`v4l2-ctl -d /dev/video2 -c auto_exposure=0,gain_automatic=1` (or after unplugging it).
+
+Turn the camera by 90 degrees and the lens to the blue dot (wide). It is turned the right way when the picture in M2's
+window stands upright.
 
 ## How it works
 
