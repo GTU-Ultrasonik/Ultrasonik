@@ -66,15 +66,14 @@ CameraSource::CameraSource(const Config& config) {
 
     std::string settings;
     for (const auto& [key, value] : profile.settings) {
-        if (key == "auto_gain") {  // OpenCV has no name for it
-            const bool ok = set_camera_auto_gain(cam.index, value != 0);
-            settings += format("  auto_gain: wanted %g, %s\n", value, ok ? "set" : "NOT SET");
-            continue;
-        }
-        const int property = PROPERTIES.at(key);
-        const bool ok = cap_.set(property, value);
-        settings += format("  %s: wanted %g, %s, reads back %g\n", key.c_str(), value,
-                           ok ? "set" : "NOT SET", cap_.get(property));
+        const auto property = PROPERTIES.find(key);  // OpenCV has no name for auto_gain
+        std::optional<double> now;
+        if (property != PROPERTIES.end() && cap_.set(property->second, value))
+            now = cap_.get(property->second);
+        else if (key == "auto_gain" || key == "exposure")
+            now = set_camera_control(cam.index, key, value);
+        settings += format("  %s: wanted %g, ", key.c_str(), value) +
+                    (now ? format("set, reads back %g\n", *now) : "NOT SET\n");
     }
     summary_ =
         format("camera %d through %s, profile '%s': %g x %g, %s, %g fps\n", cam.index,

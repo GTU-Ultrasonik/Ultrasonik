@@ -1,6 +1,7 @@
 // What differs between Linux, macOS and Windows: UDP, serial ports, child programs.
 #pragma once
 #include <cstdint>
+#include <optional>
 
 #include "common.hpp"
 
@@ -9,7 +10,9 @@ namespace m2 {
 uint32_t random_session();                    // from the operating system, never 0
 int find_camera(const std::string& driver);   // its index, -1 when there is none; V4L2 only
 std::string camera_driver(int camera_index);  // "" when unknown
-bool set_camera_auto_gain(int camera_index, bool on);  // V4L2 only; false when it was not possible
+// Writes a setting that OpenCV cannot write for this camera ("auto_gain" or "exposure") straight to
+// the driver. Returns the value the driver then has, or nothing when it did not take it. V4L2 only.
+std::optional<double> set_camera_control(int camera_index, const std::string& name, double value);
 
 struct Peer {
     uint32_t address = 0;

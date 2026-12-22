@@ -8,8 +8,9 @@ M2 finds the ball in the camera's picture and sends its height 60 times a second
 finds a hand beside the tube, and the ball goes to the height of the hand.
 
 **Status:** all tests of level S pass on synthetic videos (Ubuntu 24.04, [report](reports/2026-12-22_cpp/test_report.md)).
-**Not run yet:** everything that needs the camera, R2.1 (60 fps, camera delay), R2.3 (calibration rod) and hand mode
-with a real hand. The Windows build is prepared but has not been run.
+The real camera (PS3 Eye, Ubuntu) gives 60.02 fps over 5 minutes, no second
+below 59 ([report](reports/2026-12-22_camera/bench_fps_300s.md)).
+**Not run yet:** the camera delay (second half of R2.1), R2.3 (calibration rod) and hand mode with a real hand. The Windows build is prepared but has not been run.
 
 ## Build and test
 
@@ -135,7 +136,7 @@ marks are looked for every second instead of every minute; the live window is Op
 
 | Req | Level | State |
 |---|---|---|
-| R2.1 60 fps, camera delay | B | **not run** (camera): `m2 bench fps`; the LED test of the delay is not written, 30 ms is assumed |
+| R2.1 60 fps, camera delay | B | frame rate **pass**: 60.02 fps over 300 s, fewest in one second 59; camera delay **not run**: the LED test is not written, 30 ms is assumed |
 | R2.2 newest frame, < 10 ms | S | pass, 0.11 ms |
 | R2.3 rod, 10 mm | B | **not run** (camera): `m2 bench rod` |
 | R2.4 moving ball < 5 mm RMS | S | pass, wave 1.4 mm, step 0.5 mm |
@@ -147,5 +148,5 @@ marks are looked for every second instead of every minute; the live window is Op
 | R2.10 delay compensated | S | pass, 0.25 ms |
 | R2.11 live settings, ack | S | pass, 15 ms |
 | R2.12 failures, restart | S | pass, 0.3 s |
-| R2.13 runs alone | S | pass on Ubuntu 24.04; Windows and the live camera not run |
+| R2.13 runs alone | S | pass on Ubuntu 24.04; the camera opens with its profile; Windows not run |
 | Hand mode (new) | S | pass on synthetic hands, error at most 2 mm; **not run** with a real hand |

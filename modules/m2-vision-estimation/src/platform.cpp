@@ -56,21 +56,24 @@ int find_camera(const std::string& driver) {
     return -1;
 }
 
-bool set_camera_auto_gain(int camera_index, bool on) {
+std::optional<double> set_camera_control(int camera_index, const std::string& name, double value) {
 #ifdef __linux__
     const int fd = ::open(format("/dev/video%d", camera_index).c_str(), O_RDWR);
     if (fd < 0)
-        return false;
+        return std::nullopt;
     v4l2_control control{};
-    control.id = V4L2_CID_AUTOGAIN;
-    control.value = on;
-    const bool ok = ::ioctl(fd, VIDIOC_S_CTRL, &control) == 0;
+    // OpenCV writes EXPOSURE_ABSOLUTE, which only UVC cameras have; the PS3 Eye has EXPOSURE.
+    control.id = name == "exposure" ? V4L2_CID_EXPOSURE : V4L2_CID_AUTOGAIN;
+    control.value = static_cast<int>(std::lround(value));
+    const bool ok =
+        ::ioctl(fd, VIDIOC_S_CTRL, &control) == 0 && ::ioctl(fd, VIDIOC_G_CTRL, &control) == 0;
     ::close(fd);
-    return ok;
+    return ok ? std::optional<double>(control.value) : std::nullopt;
 #else
     (void)camera_index;
-    (void)on;
-    return false;
+    (void)name;
+    (void)value;
+    return std::nullopt;
 #endif
 }
 
