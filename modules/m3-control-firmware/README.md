@@ -143,8 +143,10 @@ board sees, the connection attempts and the disconnect reasons on its USB serial
 - out: `status` at 30 Hz to the gateway (5010) and M4 (5006), broadcast by default
 - a repeated `request_id` is answered with the same ack and not applied twice
 - the `target_mm` parameter (hold target by command) is a test convenience added by M3; in the
-  documented flow the target comes from M4's `target_points` (hold and wave) or the game board. The
-  HIL scenarios and the panel use `target_points`.
+  documented flow the target comes from M4's `target_points` (hold and wave). In game mode there is
+  no target: Start goes straight to Run and the game board's knob sets the bottom blower (0 rpm, or
+  800 + knob × (n_max − 800) / 1000; 0 rpm when not playing or after 200 ms without `game_out`).
+  The HIL scenarios and the panel use `target_points`.
 - JSON is parsed on core 0; only structs reach the control task (R3.3)
 - `status.diag`: `lat_max_us` (height received → fan_cmd written, worst case), `lat_over_5ms`,
   `heights_lost`, `net_bad` — the R3.3 measurement uses these on the real board

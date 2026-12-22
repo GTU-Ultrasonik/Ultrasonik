@@ -5,6 +5,7 @@
  * must leave every setting exactly as it was.
  */
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 #include <unity.h>
 
@@ -143,7 +144,7 @@ void test_R3_10_unknown_parameter_or_command_refused(void)
 
 void test_R3_10_inconsistent_limits_refused(void)
 {
-    snap_t s = snap(); /* defaults: n 0..5800, hover 3000 */
+    snap_t s = snap(); /* defaults: n 800..5800, hover 3000 */
     TEST_ASSERT_EQUAL_FLOAT(5800.0f, C.pid.cfg.n_max);
     TEST_ASSERT_EQUAL_STRING("conflict", set("n_max_rpm", 2500.0f, 0).reason); /* below hover */
     TEST_ASSERT_EQUAL_STRING("conflict", set("n_min_rpm", 3000.0f, 0).reason); /* = hover */
@@ -151,6 +152,24 @@ void test_R3_10_inconsistent_limits_refused(void)
     assert_unchanged(&s, "conflict");
     TEST_ASSERT_TRUE(set("n_max_rpm", 5950.0f, 0).ok);
     TEST_ASSERT_TRUE(set("hover_rpm", 5900.0f, 0).ok);
+}
+
+/* CR-M1-03: M1 counts < 800 rpm as off, so n_min starts at 800 and cannot go lower. */
+void test_CR_M1_03_n_min_is_800_and_lower_refused(void)
+{
+    float v;
+    TEST_ASSERT_TRUE(m3_param_get(&C, "n_min_rpm", &v));
+    TEST_ASSERT_EQUAL_FLOAT(800.0f, v);
+    snap_t s = snap();
+    m3_ack_t a = set("n_min_rpm", 799.0f, 0);
+    TEST_ASSERT_FALSE(a.ok);
+    TEST_ASSERT_EQUAL_STRING("out_of_range", a.reason);
+    TEST_ASSERT_EQUAL_FLOAT(800.0f, a.applied);
+    TEST_ASSERT_EQUAL_STRING("out_of_range", set("n_min_rpm", 0.0f, 0).reason);
+    assert_unchanged(&s, "n_min below 800");
+    a = set("n_min_rpm", 900.0f, 0);
+    TEST_ASSERT_TRUE(a.ok);
+    TEST_ASSERT_EQUAL_FLOAT(900.0f, C.pid.cfg.n_min);
 }
 
 void test_R3_10_target_outside_usable_range_refused(void)
@@ -212,42 +231,79 @@ void test_R3_10_game_out_outside_game_mode_ignored(void)
 {
     TEST_ASSERT_TRUE(set("target_mm", 400.0f, 0).ok);
     C.fsm.state = ST_RUN;
-    ct_game_out_t g = {7, 1, 2, 55}; /* top level + hit */
+    ct_game_out_t g = {5, 1, CT_GAME_PHASE_PLAYING, 55, 1000}; /* top zone, knob at full */
     TEST_ASSERT_EQUAL(GAME_IGNORED_NOT_GAME, m3_command_game_out(&C, 9, 1, &g, 0));
-    TEST_ASSERT_EQUAL(ST_RUN, C.fsm.state);                /* hit did not stop the ball */
+    TEST_ASSERT_EQUAL(ST_RUN, C.fsm.state);
     TEST_ASSERT_EQUAL_FLOAT(400.0f, C.tbuf.out.target_mm); /* target unchanged */
     TEST_ASSERT_EQUAL_UINT16(0, C.game_score);
+    TEST_ASSERT_EQUAL_UINT16(0, C.game_knob_pm);
     TEST_ASSERT_EQUAL_UINT32(1, C.n_game_ignored);
 }
 
-void test_R3_10_game_out_in_game_mode_sets_target_and_hit_stops(void)
+void test_R3_10_game_out_in_game_mode_is_stored_and_moves_nothing(void)
 {
+    TEST_ASSERT_TRUE(set("target_mm", 400.0f, 0).ok);
     TEST_ASSERT_TRUE(cmd(CMDK_MODE, MODE_GAME).ok);
-    ct_game_out_t g = {0, 0, 1, 10};
+    C.fsm.state = ST_RUN;
+    ct_game_out_t g = {3, 1, CT_GAME_PHASE_PLAYING, 10, 487};
     TEST_ASSERT_EQUAL(GAME_APPLIED, m3_command_game_out(&C, 9, 1, &g, 0));
-    TEST_ASSERT_EQUAL_FLOAT(C.cfg.range_lo_mm, C.tbuf.out.target_mm);
-    g.target_level = 7;
-    TEST_ASSERT_EQUAL(GAME_APPLIED, m3_command_game_out(&C, 9, 2, &g, 0));
-    TEST_ASSERT_EQUAL_FLOAT(C.cfg.range_hi_mm, C.tbuf.out.target_mm);
+    TEST_ASSERT_EQUAL_UINT8(3, C.game_zone);
+    TEST_ASSERT_TRUE(C.game_in_zone);
+    TEST_ASSERT_EQUAL_UINT8(CT_GAME_PHASE_PLAYING, C.game_phase);
     TEST_ASSERT_EQUAL_UINT16(10, C.game_score);
+    TEST_ASSERT_EQUAL_UINT16(487, C.game_knob_pm);
+    /* the old obstacle game moved the target and stopped on a hit: neither is left */
+    TEST_ASSERT_EQUAL_FLOAT(400.0f, C.tbuf.out.target_mm);
+    TEST_ASSERT_EQUAL(ST_RUN, C.fsm.state);
 
-    g.target_level = 8;
-    TEST_ASSERT_EQUAL(GAME_BAD_LEVEL, m3_command_game_out(&C, 9, 3, &g, 0));
-    TEST_ASSERT_EQUAL_FLOAT(C.cfg.range_hi_mm, C.tbuf.out.target_mm);
+    g.zone = 0;
+    g.in_zone = 0;
+    g.phase = CT_GAME_PHASE_OVER;
+    g.knob_pm = 0;
+    TEST_ASSERT_EQUAL(GAME_APPLIED, m3_command_game_out(&C, 9, 2, &g, 0));
+    TEST_ASSERT_EQUAL(ST_RUN, C.fsm.state); /* game over is not a Stop either */
+    TEST_ASSERT_FALSE(C.game_in_zone);
+    TEST_ASSERT_EQUAL_UINT16(0, C.game_knob_pm);
 
-    g.target_level = 3;
+    g.knob_pm = 900;
     TEST_ASSERT_EQUAL(GAME_OLD, m3_command_game_out(&C, 9, 2, &g, 0)); /* repeated sequence */
-    TEST_ASSERT_EQUAL_FLOAT(C.cfg.range_hi_mm, C.tbuf.out.target_mm);
+    TEST_ASSERT_EQUAL_UINT16(0, C.game_knob_pm);
+    C.fsm.state = ST_IDLE;
 
     /* operator target and M4 targets are not the source in game mode */
     TEST_ASSERT_EQUAL_STRING("wrong_mode", set("target_mm", 400.0f, 0).reason);
     m3_tpoint_t p[2] = {{0, 300, 0, 0}, {200, 300, 0, 0}};
     TEST_ASSERT_EQUAL(TB_IGNORED, m3_ctrl_on_target_points(&C, 5, 0, p, 2, 0));
 
-    C.fsm.state = ST_RUN;
-    g.hit = 1;
-    TEST_ASSERT_EQUAL(GAME_APPLIED, m3_command_game_out(&C, 9, 4, &g, 0));
-    TEST_ASSERT_EQUAL(ST_IDLE, C.fsm.state); /* a hit acts like Stop */
+}
+
+void test_CR_M3_02_knob_to_rpm(void)
+{
+    /* contract Section 8: 0 -> 0, otherwise 800 + knob x (n_max - 800) / 1000 */
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, m3_game_knob_rpm(&C, 0));
+    TEST_ASSERT_EQUAL_FLOAT(805.0f, m3_game_knob_rpm(&C, 1));
+    TEST_ASSERT_EQUAL_FLOAT(3300.0f, m3_game_knob_rpm(&C, 500));
+    TEST_ASSERT_EQUAL_FLOAT(5800.0f, m3_game_knob_rpm(&C, 1000));
+    TEST_ASSERT_TRUE(set("n_max_rpm", 4000.0f, 0).ok);
+    TEST_ASSERT_EQUAL_FLOAT(2400.0f, m3_game_knob_rpm(&C, 500));
+    TEST_ASSERT_EQUAL_FLOAT(4000.0f, m3_game_knob_rpm(&C, 1000));
+    TEST_ASSERT_TRUE(set("n_min_rpm", 1500.0f, 0).ok); /* the usual limits still apply */
+    TEST_ASSERT_EQUAL_FLOAT(1500.0f, m3_game_knob_rpm(&C, 1));
+}
+
+void test_CR_M3_02_mode_change_forgets_the_old_game(void)
+{
+    TEST_ASSERT_TRUE(cmd(CMDK_MODE, MODE_GAME).ok);
+    ct_game_out_t g = {4, 1, CT_GAME_PHASE_PLAYING, 9, 700};
+    TEST_ASSERT_EQUAL(GAME_APPLIED, m3_command_game_out(&C, 9, 1, &g, 50));
+    TEST_ASSERT_TRUE(C.have_game);
+    TEST_ASSERT_EQUAL_UINT32(50, C.game_rx_ms);
+    TEST_ASSERT_TRUE(cmd(CMDK_MODE, MODE_GAME).ok);
+    TEST_ASSERT_FALSE(C.have_game);
+    TEST_ASSERT_EQUAL_UINT16(0, C.game_knob_pm);
+    TEST_ASSERT_EQUAL_UINT8(0, C.game_zone);
+    TEST_ASSERT_FALSE(C.game_in_zone);
+    TEST_ASSERT_EQUAL_UINT16(0, C.game_score);
 }
 
 void test_game_in_valid_height(void)
@@ -330,57 +386,87 @@ void test_game_in_enabled_only_during_game_flight(void)
     m3_build_game_in(&C, 100, &out);
     TEST_ASSERT_EQUAL_UINT8(0, out.game_enabled);
 }
-void test_mock_game_board_hit(void)
+/* Feeds hex bytes through the frame decoder; true when exactly one frame came out. */
+static bool feed_hex(const char *hex, ct_frame_t *frame)
 {
-    const uint8_t bytes[] = {
-        0xA5, 0x5A, 0x21, 0x05,
-        0x09, 0x00, 0x00, 0x00,
-        0x01, 0x00, 0x00, 0x00,
-        0x07, 0x01, 0x02, 0x37,
-        0x00, 0xF7, 0xBD};
-
-    ct_decoder_t decoder;
-    ct_decoder_init(&decoder);
-
-    ct_frame_t frame;
-    ct_game_out_t msg;
-
-    bool received = false;
-
-    for (size_t i = 0; i < sizeof(bytes); i++)
-    {
-        if (ct_decoder_feed(
-                &decoder, bytes[i], &frame))
-            received = true;
+    ct_decoder_t d;
+    ct_decoder_init(&d);
+    int frames = 0;
+    for (size_t i = 0; hex[i] && hex[i + 1]; i += 2) {
+        unsigned byte = 0;
+        sscanf(&hex[i], "%2x", &byte);
+        if (ct_decoder_feed(&d, (uint8_t)byte, frame)) frames++;
     }
-
-    TEST_ASSERT_TRUE(received);
-    TEST_ASSERT_TRUE(
-        m3_decode_game_out(&frame, &msg));
-
-    TEST_ASSERT_EQUAL_UINT8(7, msg.target_level);
-    TEST_ASSERT_EQUAL_UINT8(1, msg.hit);
-    TEST_ASSERT_EQUAL_UINT16(55, msg.score);
-
-    C.game_mode = true;
-    C.fsm.state = ST_RUN;
-
-    TEST_ASSERT_EQUAL(
-        GAME_APPLIED,
-        m3_command_game_out(
-            &C, frame.session,
-            frame.seq, &msg, 100));
-
-    TEST_ASSERT_EQUAL(ST_IDLE, C.fsm.state);
-    TEST_ASSERT_EQUAL_UINT16(55, C.game_score);
-
-    // Repeated message must be ignored.
-    TEST_ASSERT_EQUAL(
-        GAME_OLD,
-        m3_command_game_out(
-            &C, frame.session,
-            frame.seq, &msg, 110));
+    return frames == 1;
 }
+
+void test_contract_1_2_game_out_vectors_decode(void)
+{
+    /* shared/contract/test_vectors/vectors.json, contract 1.2.0, the three game_out frames */
+    static const struct {
+        const char *hex;
+        uint32_t seq;
+        ct_game_out_t want;
+    } v[] = {
+        {"a55a2107bebafeca14000000050102ffffe803a68f", 20, {5, 1, 2, 65535, 1000}},
+        {"a55a2107bebafeca1500000000000000000000d302", 21, {0, 0, 0, 0, 0}},
+        {"a55a2107bebafeca160000000300030c00e7014f9a", 22, {3, 0, 3, 12, 487}},
+    };
+    for (size_t i = 0; i < sizeof v / sizeof v[0]; i++) {
+        ct_frame_t f;
+        ct_game_out_t m;
+        TEST_ASSERT_TRUE(feed_hex(v[i].hex, &f));
+        TEST_ASSERT_EQUAL_UINT32(0xCAFEBABEu, f.session);
+        TEST_ASSERT_EQUAL_UINT32(v[i].seq, f.seq);
+        TEST_ASSERT_TRUE(m3_decode_game_out(&f, &m));
+        TEST_ASSERT_EQUAL_UINT8(v[i].want.zone, m.zone);
+        TEST_ASSERT_EQUAL_UINT8(v[i].want.in_zone, m.in_zone);
+        TEST_ASSERT_EQUAL_UINT8(v[i].want.phase, m.phase);
+        TEST_ASSERT_EQUAL_UINT16(v[i].want.score, m.score);
+        TEST_ASSERT_EQUAL_UINT16(v[i].want.knob_pm, m.knob_pm);
+    }
+}
+
+static bool decode_payload(const uint8_t *p, uint8_t len, ct_game_out_t *m)
+{
+    uint8_t buf[CT_MAX_FRAME];
+    size_t n = ct_encode_frame(buf, CT_GAME_OUT, 9, 1, p, len);
+    TEST_ASSERT_TRUE(n > 0);
+    ct_decoder_t d;
+    ct_decoder_init(&d);
+    ct_frame_t f;
+    bool got = false;
+    for (size_t i = 0; i < n; i++)
+        if (ct_decoder_feed(&d, buf[i], &f)) got = true;
+    TEST_ASSERT_TRUE(got);
+    return m3_decode_game_out(&f, m);
+}
+
+void test_contract_1_2_game_out_old_length_or_bad_field_dropped(void)
+{
+    ct_game_out_t m;
+    const uint8_t old5[5] = {7, 1, 2, 55, 0}; /* the obstacle game's 5-byte game_out */
+    TEST_ASSERT_FALSE(decode_payload(old5, sizeof old5, &m));
+
+    const uint8_t good[7] = {5, 1, 4, 0x34, 0x12, 0xE8, 0x03}; /* zone 5, over, knob 1000 */
+    TEST_ASSERT_TRUE(decode_payload(good, sizeof good, &m));
+    TEST_ASSERT_EQUAL_UINT16(0x1234, m.score);
+
+    uint8_t bad[7];
+    memcpy(bad, good, sizeof bad);
+    bad[0] = 6; /* zone 6 */
+    TEST_ASSERT_FALSE(decode_payload(bad, sizeof bad, &m));
+    memcpy(bad, good, sizeof bad);
+    bad[1] = 2; /* in_zone 2 */
+    TEST_ASSERT_FALSE(decode_payload(bad, sizeof bad, &m));
+    memcpy(bad, good, sizeof bad);
+    bad[2] = 5; /* phase 5 */
+    TEST_ASSERT_FALSE(decode_payload(bad, sizeof bad, &m));
+    memcpy(bad, good, sizeof bad);
+    bad[5] = 0xE9; /* knob 1001 */
+    TEST_ASSERT_FALSE(decode_payload(bad, sizeof bad, &m));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -391,15 +477,19 @@ int main(void)
     RUN_TEST(test_R3_10_unknown_parameter_or_command_refused);
     RUN_TEST(test_R3_10_inconsistent_limits_refused);
     RUN_TEST(test_R3_10_target_outside_usable_range_refused);
+    RUN_TEST(test_CR_M1_03_n_min_is_800_and_lower_refused);
     RUN_TEST(test_R3_10_twenty_bad_commands_change_nothing);
     RUN_TEST(test_R3_10_refused_start_has_reason);
     RUN_TEST(test_R3_10_mode_change_refused_while_flying);
     RUN_TEST(test_R3_10_game_out_outside_game_mode_ignored);
-    RUN_TEST(test_R3_10_game_out_in_game_mode_sets_target_and_hit_stops);
+    RUN_TEST(test_R3_10_game_out_in_game_mode_is_stored_and_moves_nothing);
+    RUN_TEST(test_CR_M3_02_knob_to_rpm);
+    RUN_TEST(test_CR_M3_02_mode_change_forgets_the_old_game);
     RUN_TEST(test_game_in_valid_height);
     RUN_TEST(test_game_in_invalid_height);
     RUN_TEST(test_game_in_height_timeout);
     RUN_TEST(test_game_in_enabled_only_during_game_flight);
-    RUN_TEST(test_mock_game_board_hit);
+    RUN_TEST(test_contract_1_2_game_out_vectors_decode);
+    RUN_TEST(test_contract_1_2_game_out_old_length_or_bad_field_dropped);
     return UNITY_END();
 }

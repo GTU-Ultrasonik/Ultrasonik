@@ -35,8 +35,7 @@ typedef enum {
 typedef enum {
     EV_START = 0,
     EV_STOP,
-    EV_RESET,
-    EV_GAME_HIT
+    EV_RESET
 } m3_event_t;
 
 typedef enum {
@@ -48,8 +47,7 @@ typedef enum {
     RES_REFUSED_M1_FAULT,
     RES_REFUSED_ESTOP,
     RES_REFUSED_NO_TARGET,
-    RES_REFUSED_NO_FAN_STATE,
-    RES_REFUSED_NOT_GAME
+    RES_REFUSED_NO_FAN_STATE
 } m3_result_t;
 
 /* Conditions sampled by the caller at the moment of the call. */
@@ -60,7 +58,7 @@ typedef struct {
     bool m1_fault;         /* fan_state.state == FAULT */
     bool estop;            /* fan_state.state == ESTOP */
     bool target_valid;
-    bool game_mode;
+    bool game_mode;        /* Start goes straight to Run, no target needed */
     float ball_mm;         /* height used for control */
 } m3_cond_t;
 
