@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HIL = ROOT / 'standins' / 'hil'
 PARAMS = {'kp': (0,200,'rpm/mm'), 'ki': (0,200,'rpm/(mm·s)'), 'kd': (0,50,'rpm·s/mm'),
           'hover_rpm': (500,6000,'rpm'), 'rate_rpm_s': (100,20000,'rpm/s'),
-          'n_min_rpm': (0,3000,'rpm'), 'n_max_rpm': (1000,6000,'rpm')}
+          'n_min_rpm': (800,3000,'rpm'), 'n_max_rpm': (1000,6000,'rpm')}
 READONLY = {'height_timeout_ms':200,'fan_state_timeout_ms':100,'abs_max_rpm':6000,'max_power_pm':900,'launch_push_ms':1500}
 
 def validate(name, value):
