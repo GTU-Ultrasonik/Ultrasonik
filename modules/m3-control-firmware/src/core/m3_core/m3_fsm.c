@@ -38,13 +38,12 @@ m3_result_t m3_fsm_event(m3_fsm_t *f, m3_event_t ev, const m3_cond_t *c, uint32_
         if (c->m1_fault) return RES_REFUSED_M1_FAULT;
         if (!c->m1_armed) return RES_REFUSED_M1_NOT_ARMED;
         if (!c->height_fresh) return RES_REFUSED_NO_HEIGHT;
-        if (!c->target_valid) return RES_REFUSED_NO_TARGET;
-        enter(f, ST_LAUNCH, CAUSE_NONE, now);
+        if (!c->game_mode && !c->target_valid) return RES_REFUSED_NO_TARGET;
+        /* Game mode (contract Section 8): the player's knob lifts the ball from the grille;
+         * there is no target and no launch, so Start goes straight to Run. */
+        enter(f, c->game_mode ? ST_RUN : ST_LAUNCH, CAUSE_NONE, now);
         return RES_OK;
 
-    case EV_GAME_HIT:
-        if (!c->game_mode) return RES_REFUSED_NOT_GAME;
-        return m3_fsm_event(f, EV_STOP, c, now); /* a hit acts like Stop */
     case EV_STOP:
         if (f->state == ST_LAUNCH || f->state == ST_RUN) {
             enter(f, ST_IDLE, CAUSE_NONE, now);
@@ -120,6 +119,6 @@ const char *m3_result_name(m3_result_t r)
 {
     static const char *n[] = {"ok", "pending", "refused_state", "refused_no_height",
                               "refused_m1_not_armed", "refused_m1_fault", "refused_estop",
-                              "refused_no_target", "refused_no_fan_state", "refused_not_game"};
-    return (unsigned)r < 10u ? n[r] : "?";
+                              "refused_no_target", "refused_no_fan_state"};
+    return (unsigned)r < 9u ? n[r] : "?";
 }

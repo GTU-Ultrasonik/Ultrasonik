@@ -36,7 +36,7 @@ The essential real-time chain is M2 → M3 → M1. Network loss should not inter
 | [M1](modules/m1-blower-control/) | Blower speed loop, limits, faults, characterization | C++, PlatformIO, Python | Efe, Ümit, Ömer, Hamdi |
 | [M2](modules/m2-vision-estimation/) | Detection, calibration, height and velocity estimation | Python, OpenCV, NumPy | Ömer, Hamdi, Rüya, Yusuf Batuhan |
 | [M3](modules/m3-control-firmware/) | Height PID, state machine, target buffer, HIL | C++, PlatformIO, Python | Rüya, Yusuf Batuhan, Adem, Umutcan |
-| [M4](modules/m4-motion-model-twin/) | Trajectories, plant fitting, digital twin | Python, SciPy, TypeScript, Three.js | Adem, Umutcan, Mustafa, Mert |
+| [M4](modules/m4-motion-model-twin/) | Trajectories, plant fitting, digital twin | C++, raylib, WebAssembly | Adem, Umutcan, Mustafa, Mert |
 | [M5](modules/m5-gateway-dashboard-game/) | Message contract, gateway, logging, dashboard, game | Python, TypeScript, C++, uPlot | Mustafa, Mert, Efe, Ümit |
 
 ## Repository guide

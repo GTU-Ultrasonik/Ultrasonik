@@ -1,11 +1,11 @@
 # Easy demo scenario: edit this file and save it. Nothing has to be typed in a terminal.
 #
-# `python scripts/run_scenario.py --watch` flies it again every time it (or its model file)
-# is saved; the twin page (press "Scenario") shows each new flight by itself. The answer to
+# `m4 scenario --watch` flies it again every time it (or its model file)
+# is saved; the twin (m4_twin) shows each new flight by itself. The answer to
 # every command is printed and written to data/scenario_result.txt.
 #
 # The ball starts on the bottom grille, is launched after 1 s and floats at the default
-# settings (hold, centre 500 mm, amplitudes 100 mm, 0.1 Hz) until the first command.
+# settings (hold, centre 500 mm, amplitudes 150 mm, 0.2 Hz) until the first command.
 
 duration_s = 60                              # length of the flight, 5 to 600 s
 model_file = "demo/model_parameters.json"    # model of the trajectory program and ghost ball
@@ -20,9 +20,9 @@ noise_mm = 1.0                               # camera noise (mm)
 #   centre           mm; the wave must stay between 50 and 950 mm
 #   upper_amplitude  mm above the centre
 #   lower_amplitude  mm below the centre (asymmetric mode only; sine uses the upper one)
-#   frequency        Hz, 0.02 to 0.5
-#   rise_fall_ratio  rise time / fall time, 0.1 to 10 (asymmetric mode only)
-#   top_assist       0 to 3
+#   frequency        Hz, 0.05 to 0.5
+#   rise_fall_ratio  rise time / fall time, 0.2 to 1 (asymmetric mode only)
+#   top_assist       how much the top blower may help, 0 (never) to 1000 (fully)
 #
 # A value the rig cannot fly is refused with a reason, as on the real system; the ball
 # keeps the previous settings.
@@ -30,7 +30,7 @@ noise_mm = 1.0                               # camera noise (mm)
 [[command]]
 at_s = 5
 mode = "sine"
-frequency = 0.2
+upper_amplitude = 100
 
 [[command]]
 at_s = 15
@@ -47,7 +47,7 @@ centre = 900                                 # refused: the wave would go above 
 [[command]]
 at_s = 35
 mode = "asymmetric"
-rise_fall_ratio = 3
+rise_fall_ratio = 0.4
 
 [[command]]
 at_s = 48

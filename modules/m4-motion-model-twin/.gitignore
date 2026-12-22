@@ -1,21 +1,12 @@
-# M4 module-local ignores (the repository .gitignore already covers __pycache__/, .venv,
-# node_modules/, dist/, coverage/, .pytest_cache/ and .ruff_cache/).
+# M4 module-local ignores (the repository .gitignore already covers build/).
 
-# Made by scripts/make_demo_data.py: synthetic dataset, fitted model file, synthetic session.
+# Made by m4 demo-data: synthetic dataset, fitted model file, synthetic session.
 data/
 
-# Made by scripts/run_tests.py. Curated copies go to reports/archive/ (run_tests.py --archive).
+# Made by the tests.
 reports/*
 !reports/.gitkeep
 !reports/archive/
 
-# Browser-test output and build cache of the twin.
-twin/playwright-report/
-twin/test-results/
-twin/.vite/
-
-# Made by scripts/run_scenario.py (the flight of a demo scenario).
-twin/public/scenario_session.jsonl
-twin/public/follow_test_session.jsonl
-twin/public/command_test_session.jsonl
+# Made by m4 scenario (the flight of a demo scenario).
 demo/sessions/last_scenario.jsonl

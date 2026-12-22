@@ -211,9 +211,10 @@ uint8_t ct_pack_game_in(uint8_t *p, const ct_game_in_t *m)
 bool ct_unpack_game_out(const uint8_t *p, uint8_t len, ct_game_out_t *m)
 {
     if (len != CT_GAME_OUT_LEN) return false;
-    m->target_level = p[0];
-    m->hit = p[1];
+    m->zone = p[0];
+    m->in_zone = p[1];
     m->phase = p[2];
     m->score = get16(&p[3]);
+    m->knob_pm = get16(&p[5]);
     return true;
 }
