@@ -124,7 +124,7 @@ Do not connect the adapters' 3.3 V/5 V pins; the board is powered from its USB.
 3. First check, simulated ball inside the board:
    ```
    python -m platformio run -e esp32_simball -t upload --upload-port COM9
-   python standins/hil/board_console.py      # status once per second; type reset, start, set ..., stop
+   build/Release/m3_console                  # (Linux: build/m3_console; build: cmake --workflow --preset default) status once per second; type reset, start, set ..., stop
    ```
 4. HIL: `python -m platformio run -e esp32 -t upload --upload-port COM9`, then
    ```

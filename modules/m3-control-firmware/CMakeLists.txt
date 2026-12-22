@@ -46,6 +46,19 @@ if(MINGW) # MinGW's default printf (msvcrt) has no %lld; this one has
   target_compile_definitions(m3_hil PRIVATE __USE_MINGW_ANSI_STDIO=1)
 endif()
 
+# ---- UDP console for the real board: status, commands and acks, see standins/hil/m3_console.c
+add_executable(m3_console standins/hil/m3_console.c standins/hil/console_cmd.c standins/hil/hil_op.c
+  standins/hil/hil_rig.c standins/common/udp.c)
+target_include_directories(m3_console PRIVATE standins/hil standins/m2 standins/common)
+target_link_libraries(m3_console PRIVATE m3_core)
+target_compile_options(m3_console PRIVATE ${M3_WARNINGS})
+if(WIN32)
+  target_link_libraries(m3_console PRIVATE ws2_32)
+else()
+  find_package(Threads REQUIRED)
+  target_link_libraries(m3_console PRIVATE Threads::Threads)
+endif()
+
 # ---- gain tuning over +-30 % plant models (R3.9), prints the table
 add_executable(m3_tune standins/tuning/tune_gains.c)
 target_include_directories(m3_tune PRIVATE standins/m2)
@@ -74,6 +87,14 @@ foreach(dir IN LISTS M3_TEST_DIRS)
   target_compile_options(${name} PRIVATE ${M3_WARNINGS})
   add_test(NAME ${name} COMMAND ${name})
 endforeach()
+
+# ---- tests of the computer-side tools (not on the ESP32, so not in tests/native)
+add_executable(test_console tests/host/test_console/test_console.c standins/hil/console_cmd.c
+  standins/hil/hil_op.c standins/hil/hil_rig.c)
+target_include_directories(test_console PRIVATE standins/hil standins/m2)
+target_link_libraries(test_console PRIVATE m3_core unity)
+target_compile_options(test_console PRIVATE ${M3_WARNINGS})
+add_test(NAME test_console COMMAND test_console)
 
 # ---- HIL runs on the virtual board, the same inputs as the Python tests (tests/python/test_hil_virtual.py)
 set(M3_HIL_OUT ${CMAKE_CURRENT_BINARY_DIR}/hil)
