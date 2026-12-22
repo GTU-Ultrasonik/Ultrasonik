@@ -239,11 +239,11 @@ void test_python_reference(const fs::path& file) {
 
 void test_dragged_centre() {
     UT_CASE("a dragged centre follows within a few tenths of a second") {
-        // A finger moves the slider from 500 to 700 mm in 1 s; the app sends 10 heights a second.
+        // A finger moves the slider from 500 to 700 mm in 1 s; the app sends 20 heights a second.
         Trajectory trajectory = running({});
         const double start = 12;
-        for (int i = 1; i <= 10; ++i) {
-            Decision d = trajectory.request(start + 0.1 * i, "centre", 500.0 + 20 * i);
+        for (int i = 1; i <= 20; ++i) {
+            Decision d = trajectory.request(start + 0.05 * i, "centre", 500.0 + 10 * i);
             UT_CHECKF(d.accepted, "%s", d.reason.c_str());
         }
         double lag_at_end = 700 - trajectory.sample(start + 1).position, arrived = 0;
