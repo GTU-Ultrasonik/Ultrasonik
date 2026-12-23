@@ -4,7 +4,8 @@ namespace m4 {
 namespace {
 
 const double PI = std::acos(-1.0);
-constexpr double LONGEST_STEP_S = 300, STRETCH = 1.15;
+constexpr double STRETCH = 1.15;
+constexpr double LONGEST_STOP_S = 30, STOP_SEARCH_S = 0.01;
 // Largest velocity and acceleration of a smooth step over distance 1 in time 1, and the largest
 // slope of the frequency ramp.
 const double STEP_VELOCITY = 1.875, STEP_ACCELERATION = 5.7735, RAMP_SLOPE = 1.5;
@@ -77,6 +78,21 @@ Curve samples_of(const SmoothStep& step) {
     for (int i = 0; i < SAMPLES; ++i)
         curve[i] = step.at(step.start + step.duration * i / (SAMPLES - 1));
     return curve;
+}
+
+// Lowest and highest height of a step from time t on. Steps are planned and checked to this much.
+constexpr double SPAN_ACCURACY = 0.1;  // mm
+struct Span {
+    double low, high;
+};
+Span span_from(const SmoothStep& step, double t) {
+    Span span{step.target, step.target};
+    const double first = std::max(t, step.start);
+    for (int i = 0; i < SAMPLES && first < step.end(); ++i) {
+        double h = step.at(first + (step.end() - first) * i / (SAMPLES - 1)).position;
+        span = {std::min(span.low, h), std::max(span.high, h)};
+    }
+    return span;
 }
 
 // Velocity and acceleration limits of an extra motion on top of a wave that may use `share` of the
@@ -346,10 +362,10 @@ std::string Trajectory::problem(const Settings& wanted, double from) const {
     if (shapes.empty() || shapes.back() != wave_shape(wanted))
         shapes.push_back(wave_shape(wanted));
 
-    double centre_now = active_at(centre_, from).at(from).position;
-    double centre_next = centre_.back().target;
-    double centre_low = std::min({centre_now, centre_next, wanted.centre});
-    double centre_high = std::max({centre_now, centre_next, wanted.centre});
+    const Span centre_now = span_from(active_at(centre_, from), from);
+    const double centre_next = centre_.back().target;
+    double centre_low = std::min({centre_now.low, centre_next, wanted.centre});
+    double centre_high = std::max({centre_now.high, centre_next, wanted.centre});
     Window window = speed_window(model_, config_.steady_share, wanted.top_assist);
 
     for (size_t i = 0; i < shapes.size(); ++i) {
@@ -357,13 +373,13 @@ std::string Trajectory::problem(const Settings& wanted, double from) const {
         double peak = centre_high + s.upper;
         double trough = centre_low - s.lower;
         double height = s.upper + s.lower;
-        if (peak > highest) {
+        if (peak > highest + SPAN_ACCURACY) {
             return format(
                 "peak %g mm (centre %g mm + upper amplitude %g mm) is above the usable maximum %g "
                 "mm",
                 peak, centre_high, s.upper, highest);
         }
-        if (trough < lowest) {
+        if (trough < lowest - SPAN_ACCURACY) {
             return format(
                 "trough %g mm (centre %g mm - lower amplitude %g mm) is below the usable minimum "
                 "%g mm",
@@ -445,20 +461,30 @@ void Trajectory::start_wave(const WaveShape& shape, double frequency, double fro
 }
 
 void Trajectory::stop_wave(double from) {
-    Motion now = wave_.back().at(from);
-    Window window = speed_window(model_, 1 - config_.centre_step_share);
+    const WavePiece& wave = wave_.back();
+    const Window window = speed_window(model_, 1 - config_.centre_step_share);
     WavePiece piece;
     piece.kind = WavePiece::STOP;
-    piece.start = from;
-    for (double duration = config_.wave_stop_min_s;; duration *= STRETCH) {
-        piece.stop = SmoothStep::to_rest(from, duration, now, 0);
-        if (duration > LONGEST_STEP_S ||
-            cannot_follow(model_, window, samples_of(piece.stop)).empty()) {
-            break;
+    // Where the wave moves too fast to stop, a longer stop only swings further out. The wave itself
+    // is a motion the ball can follow, so it runs on to the first moment from which a stop fits and
+    // stays between the heights the wave visits; at a peak or trough, where it stands, one does.
+    for (piece.start = from;; piece.start += STOP_SEARCH_S) {
+        const Motion now = wave.at(piece.start);
+        const auto cycle = static_cast<long long>(
+            std::floor(active_at(wave.phase, piece.start).at(piece.start).cycles));
+        const WaveShape before = wave.shape_of(cycle - 1), shape = wave.shape_of(cycle);
+        const double low = -std::max(before.lower, shape.lower), high = shape.upper;
+        for (double d = config_.wave_stop_min_s; d <= LONGEST_STOP_S; d *= STRETCH) {
+            piece.stop = SmoothStep::to_rest(piece.start, d, now, 0);
+            const Span span = span_from(piece.stop, piece.start);
+            if (span.low >= low - SPAN_ACCURACY && span.high <= high + SPAN_ACCURACY &&
+                cannot_follow(model_, window, samples_of(piece.stop)).empty()) {
+                events_.push_back(piece.stop.end());
+                wave_.push_back(std::move(piece));
+                return;
+            }
         }
     }
-    events_.push_back(piece.stop.end());
-    wave_.push_back(std::move(piece));
 }
 
 // Duration of a frequency change, long enough to keep its extra acceleration small.
@@ -479,9 +505,9 @@ double Trajectory::frequency_ramp(const WavePiece& wave, double cycles, double c
     return std::max(config_.frequency_ramp_min_s, RAMP_SLOPE * change * worst * (PI / 2) / limit);
 }
 
-void Trajectory::move_centre(double target, double from) {
+Trajectory::CentreStep Trajectory::centre_step(double target, double from) const {
     Motion now = active_at(centre_, from).at(from);
-    WavePiece& wave = wave_.back();
+    const WavePiece& wave = wave_.back();
     const bool wave_busy =
         wave.kind == WavePiece::RUN || (wave.kind == WavePiece::STOP && wave.stop.end() > from);
     const Limits limits = gentle_limits(model_, config_.centre_step_share);
@@ -505,14 +531,44 @@ void Trajectory::move_centre(double target, double from) {
         duration = std::max({duration, STEP_VELOCITY * distance / limits.velocity,
                              std::sqrt(STEP_ACCELERATION * distance / limits.acceleration)});
     }
-    SmoothStep step = SmoothStep::to_rest(from, duration, now, target);
-    while (!fits(step) && duration <= LONGEST_STEP_S)
-        step = SmoothStep::to_rest(from, duration *= STRETCH, now, target);
+    // A step that starts fast swings past its target, and the ball may be able to follow it far out
+    // of the tube. So a new step stays between the heights the present one still visits and the new
+    // target: by that, the centre never leaves the heights that were asked for.
+    const SmoothStep& current = active_at(centre_, from);
+    Span allowed = span_from(current, from);
+    allowed = {std::min(allowed.low, target), std::max(allowed.high, target)};
+    auto stays = [&](const SmoothStep& step) {
+        const Span span = span_from(step, step.start);
+        return span.low >= allowed.low - SPAN_ACCURACY && span.high <= allowed.high + SPAN_ACCURACY;
+    };
+    // One way always works: the present step fits and ends at rest, and from rest a long enough
+    // step fits. The other is to turn at once; it may be impossible while the target moves fast (a
+    // finger whipping the slider sent it kilometres out of the tube in the first test with M3's
+    // board). The way that arrives first is taken.
+    const double rest = std::max(from, current.end());
+    double d = duration;
+    SmoothStep later = SmoothStep::to_rest(rest, d, current.at(rest), target);
+    while (!fits(later))
+        later = SmoothStep::to_rest(rest, d *= STRETCH, current.at(rest), target);
+    for (d = duration; from + d <= later.end(); d *= STRETCH) {
+        const SmoothStep turn = SmoothStep::to_rest(from, d, now, target);
+        if (stays(turn) && fits(turn))
+            return {turn, gentle, false};
+    }
+    return {later, gentle, rest > from};
+}
+
+void Trajectory::move_centre(double target, double from) {
+    const auto [step, gentle, waited] = centre_step(target, from);
+    centre_waited_ = waited;
+    while (centre_.size() > 1 && centre_.back().start > step.start)  // a waiting step is replaced
+        centre_.pop_back();
     centre_.push_back(step);
     events_.push_back(step.end());
     if (gentle)
         return;
     centre_busy_until_ = step.end();
+    WavePiece& wave = wave_.back();
     if (wave.kind == WavePiece::RUN && wave.start > from) {  // a planned wave waits for the step
         wave.start = wave.phase[0].start = std::max(wave.start, step.end());
         events_.push_back(wave.start);
