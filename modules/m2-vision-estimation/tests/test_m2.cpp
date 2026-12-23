@@ -857,6 +857,17 @@ void background_learned() {
     check(d.count > 200, "the hand was missed");
 }
 
+void hand_beside_a_wall() {
+    Scenario s = scenario(hold_path(), 4, 36);
+    s.patch_level =
+        150;  // as bright as the hand and much bigger, like the floor in the first real test
+    s.hand.path = wave_path(700, 80, 0.3);
+    const Run r = process_hand(s);
+    const Difference d = difference(r.t, r.hand, r.hand_truth, 0.5);
+    measured("height of the hand beside a big bright object", d.largest, "<", 15, "mm");
+    measured("pictures with the hand, of 210", d.count, ">=", 205, "frames");
+}
+
 void follower_rules() {
     const Config::Hand s = settings().hand;
     auto hand = [](double h) {
@@ -989,6 +1000,7 @@ int main(int argc, char** argv) {
     add("Hand", "the hand does not disturb the ball", hand_and_ball_together);
     add("Hand", "other things are not taken for a hand", not_a_hand);
     add("Hand", "background that is not black", background_learned);
+    add("Hand", "a bright floor or wall beside the hand", hand_beside_a_wall);
     add("Hand", "rules for the target", follower_rules);
     add("Hand", "the ball goes to the hand, whole program", ball_goes_to_the_hand);
     return run_all(argc > 1 ? argv[1] : "");

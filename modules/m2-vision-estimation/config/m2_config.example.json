@@ -25,7 +25,7 @@
   },
 
   "detection": {
-    "threshold": 170,
+    "threshold": 130,
     "mark_threshold": 120,
     "open_kernel_px": 5,
     "area_min_ratio": 0.5,

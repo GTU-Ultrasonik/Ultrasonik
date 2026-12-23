@@ -29,6 +29,8 @@ public:
     double expected_diameter_px = 22;
 
 private:
+    Detection search(const cv::Mat& white, int level) const;
+
     Band strip_;
     double area_min_, area_max_, circularity_min_;
     cv::Mat kernel_;

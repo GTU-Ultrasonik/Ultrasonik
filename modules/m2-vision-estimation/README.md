@@ -10,6 +10,7 @@ finds a hand beside the tube, and the ball goes to the height of the hand.
 **Status:** all tests of level S pass on synthetic videos (Ubuntu 24.04, [report](reports/2026-12-22_cpp/test_report.md)).
 The real camera (PS3 Eye, Ubuntu) gives 60.02 fps over 5 minutes, no second
 below 59 ([report](reports/2026-12-22_camera/bench_fps_300s.md)).
+It finds the real ball in the real tube ([first run](reports/2026-12-23_first_ball/bench_ball.md)).
 **Not run yet:** the camera delay (second half of R2.1), R2.3 (calibration rod) and hand mode with a real hand. The Windows build is prepared but has not been run.
 
 ## Build and test

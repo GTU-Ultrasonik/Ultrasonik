@@ -12,6 +12,7 @@ namespace m2 {
 
 namespace {
 constexpr int LEARN_FRAMES = 30;
+constexpr double LENGTH_TO_THICKNESS = 1.5;  // of the hand and arm inside the zone
 constexpr int LOST_FRAMES = 6;  // the hand may be missed for a moment without starting again
 }  // namespace
 
@@ -64,26 +65,32 @@ Hand HandDetector::detect(const cv::Mat& image, const Calibration& cal) const {
     const double px_per_mm = cal.ball_px_per_mm(cal.principal_col);
     std::vector<std::vector<cv::Point>> contours;
     cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
-    int best = -1;
+    // Every bright thing that is long enough is looked at: the biggest one may be the floor or a
+    // wall. The answer is the biggest that has the thickness of a hand; when none has, the biggest
+    // one, with the reason why it was not taken.
+    Hand best;
+    best.reason = "no hand";
     double best_area = 0;
     for (size_t i = 0; i < contours.size(); ++i) {
         const double area = cv::contourArea(contours[i]);
-        if (cv::boundingRect(contours[i]).height >= s_.width_min_mm * px_per_mm &&
-            area > best_area) {
-            best = static_cast<int>(i);
+        if (cv::boundingRect(contours[i]).height < s_.width_min_mm * px_per_mm)
+            continue;
+        const Hand hand = measure(contours, static_cast<int>(i), cal, px_per_mm);
+        if (hand.valid > best.valid || (hand.valid == best.valid && area > best_area)) {
+            best = hand;
             best_area = area;
         }
     }
-    Hand hand;
-    if (best < 0) {
-        hand.reason = "no hand";
-        return hand;
-    }
+    return best;
+}
 
+Hand HandDetector::measure(const std::vector<std::vector<cv::Point>>& contours, int which,
+                           const Calibration& cal, double px_per_mm) const {
+    Hand hand;
     // The rows nearest to the tube are the fingers: the middle of each row's bright part.
-    const cv::Rect box = cv::boundingRect(contours[static_cast<size_t>(best)]);
+    const cv::Rect box = cv::boundingRect(contours[static_cast<size_t>(which)]);
     cv::Mat shape = cv::Mat::zeros(box.size(), CV_8U);
-    cv::drawContours(shape, contours, best, 255, cv::FILLED, cv::LINE_8, cv::noArray(), INT_MAX,
+    cv::drawContours(shape, contours, which, 255, cv::FILLED, cv::LINE_8, cv::noArray(), INT_MAX,
                      -box.tl());
     const int rows =
         std::min(box.height, std::max(3, static_cast<int>(std::lround(s_.tip_mm * px_per_mm))));
@@ -108,6 +115,8 @@ Hand HandDetector::detect(const cv::Mat& image, const Calibration& cal) const {
         hand.reason = "too thin for a hand";
     else if (hand.thickness_mm > s_.thickness_max_mm)
         hand.reason = "too thick: hold the hand flat, palm down";
+    else if (box.height < box.width || box.height < LENGTH_TO_THICKNESS * median(widths))
+        hand.reason = "not long and flat like a hand";  // rows are the hand's length
     else
         hand.valid = true;
     return hand;
