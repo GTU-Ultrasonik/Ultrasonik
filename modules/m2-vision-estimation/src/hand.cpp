@@ -115,7 +115,9 @@ Hand HandDetector::measure(const std::vector<std::vector<cv::Point>>& contours, 
         hand.reason = "too thin for a hand";
     else if (hand.thickness_mm > s_.thickness_max_mm)
         hand.reason = "too thick: hold the hand flat, palm down";
-    else if (box.height < box.width || box.height < LENGTH_TO_THICKNESS * median(widths))
+    else if (box.x <= 1 || box.x + box.width >= s_.zone.x1 - s_.zone.x0 - 1)
+        hand.reason = "floor or wall: reaches the end of the zone";
+    else if (box.height < LENGTH_TO_THICKNESS * median(widths))
         hand.reason = "not long and flat like a hand";  // rows are the hand's length
     else
         hand.valid = true;

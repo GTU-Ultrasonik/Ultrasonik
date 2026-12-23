@@ -100,6 +100,8 @@ The hand is held flat, **palm down**, beside the tube on the side **without the 
 The camera sees it from its edge, as a bright bar. M2 takes the 60 mm nearest to the tube (the fingers) and measures the
 middle of the bar there, so a sloping arm does not matter. No trained model is needed.
 
+- Bright shapes that reach the upper or lower end of the zone (floor, wall) are never taken for a hand. Still, everything
+  behind and under the hand should be matte black: a hand in front of a bright wall cannot be told from it.
 - The ball starts to follow after the hand has been seen for 15 frames (a quarter of a second).
 - When the hand goes away, the ball stays at the last height.
 - The target stays between 100 and 900 mm and changes at most 10 times a second.

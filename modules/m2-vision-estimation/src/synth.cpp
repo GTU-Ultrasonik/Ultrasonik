@@ -92,6 +92,8 @@ Synth::Synth(Scenario scenario) : sc_(std::move(scenario)), rng_(sc_.seed * 7919
     paint(row0_ - 2, row0_, 10, 630, 55);  // the walls
     paint(row1_, row1_ + 2, 10, 630, 55);
     paint(row0_ - 30, row0_ - 24, 10, 630, 20);
+    if (sc_.floor_level > 0)
+        paint(270, 480, 0, 68, sc_.floor_level);
     if (sc_.patch_level > 0)
         paint(330, 480, 150, 330, sc_.patch_level);
     if (sc_.glare) {

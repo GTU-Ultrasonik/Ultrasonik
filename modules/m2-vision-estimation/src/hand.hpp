@@ -23,6 +23,7 @@ namespace m2 {
 
 struct Hand {
     bool valid = false;
+    bool seen = false;  // a hand in the picture, but without a calibration, so not valid
     double height_mm = NaN;
     double col = NaN;           // middle of the fingers, column of the whole picture
     double thickness_mm = NaN;  // of the fingers

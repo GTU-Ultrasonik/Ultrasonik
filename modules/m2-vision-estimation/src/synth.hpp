@@ -65,6 +65,7 @@ struct Scenario {
     double ball_level = 235;
     int jpeg_quality = 85;   // 0 = off
     double patch_level = 0;  // a grey thing in the background beside the tube; 0 = none
+    double floor_level = 0;  // a bright floor below the tube; 0 = none
     SynthCamera camera;
     SynthHand hand;
     bool ball_follows = false;  // the ball flies to the target that hand mode sends (no rig needed)

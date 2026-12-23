@@ -137,6 +137,7 @@ Measurement VisionCore::measure(const Frame& f) {
             m.hand = hand_.detect(f.image, *cal_);
         else {  // only to show it in the window; it never gives a target
             m.hand = hand_.detect(f.image, Calibration::rough(c_));
+            m.hand.seen = m.hand.valid;
             m.hand.reason = m.hand.valid ? "hand seen, not calibrated" : m.hand.reason;
             m.hand.valid = false;
         }

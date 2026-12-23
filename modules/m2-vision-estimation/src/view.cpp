@@ -134,8 +134,8 @@ cv::Mat View::draw(const VisionCore& core) const {
     if (m.raw_valid)
         across(m.col, strip.y0 - 8, strip.y1 + 8, GREEN);
     if (msg.hand_mode && m.hand.box.area() > 0) {
-        cv::rectangle(picture, m.hand.box, m.hand.valid ? VIOLET : RED, 2);
-        if (m.hand.valid)
+        cv::rectangle(picture, m.hand.box, m.hand.valid || m.hand.seen ? VIOLET : RED, 2);
+        if (m.hand.valid || m.hand.seen)
             across(m.hand.col, strip.y1, m.hand.box.y + 40, VIOLET);
     }
     if (msg.hand_mode && std::isfinite(msg.hand_target_mm) && core.calibration())
@@ -160,8 +160,8 @@ cv::Mat View::draw(const VisionCore& core) const {
           2);
     if (msg.hand_mode) {
         write(window, msg.hand_valid ? format("hand %.0f mm", msg.hand_mm) : msg.hand_reason,
-              {x + 400, 50}, msg.hand_valid ? 1.0 : 0.6, msg.hand_valid ? VIOLET : RED,
-              msg.hand_valid ? 2 : 1);
+              {x + 400, 50}, msg.hand_valid ? 1.0 : 0.6,
+              msg.hand_valid || m.hand.seen ? VIOLET : RED, msg.hand_valid ? 2 : 1);
     } else {
         write(window, "hand mode off", {x + 400, 50}, 0.6, GREY);
     }

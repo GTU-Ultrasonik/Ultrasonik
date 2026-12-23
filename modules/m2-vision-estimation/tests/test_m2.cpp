@@ -868,6 +868,23 @@ void hand_beside_a_wall() {
     measured("pictures with the hand, of 210", d.count, ">=", 205, "frames");
 }
 
+// The floor in front of the rig is flat and long too, as in the second real test: without a hand it
+// must not be taken for one, and with a hand it must not win against it.
+void hand_above_a_bright_floor() {
+    Scenario s = scenario(hold_path(), 4, 37);
+    s.floor_level = 150;
+    const Run empty = process_hand(s);
+    int taken = 0;
+    for (double h : empty.hand)
+        taken += std::isfinite(h);
+    measured("frames in which a bright floor was taken for a hand", taken, "==", 0, "frames");
+    s.hand.path = wave_path(600, 200, 0.3);
+    const Run r = process_hand(s);
+    const Difference d = difference(r.t, r.hand, r.hand_truth, 0.5);
+    measured("height of the hand above a bright floor", d.largest, "<", 15, "mm");
+    measured("pictures with the hand above a bright floor, of 210", d.count, ">=", 205, "frames");
+}
+
 void follower_rules() {
     const Config::Hand s = settings().hand;
     auto hand = [](double h) {
@@ -1001,6 +1018,7 @@ int main(int argc, char** argv) {
     add("Hand", "other things are not taken for a hand", not_a_hand);
     add("Hand", "background that is not black", background_learned);
     add("Hand", "a bright floor or wall beside the hand", hand_beside_a_wall);
+    add("Hand", "a bright floor under the hand", hand_above_a_bright_floor);
     add("Hand", "rules for the target", follower_rules);
     add("Hand", "the ball goes to the hand, whole program", ball_goes_to_the_hand);
     return run_all(argc > 1 ? argv[1] : "");
