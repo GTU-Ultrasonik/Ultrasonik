@@ -30,8 +30,8 @@ FAN_CMD, FAN_CONFIG, FAN_STATE, SIM_CTRL = 0x10, 0x11, 0x12, 0x7F
 FCMD_ENABLE, FCMD_REARM, FCMD_BENCH = 0x01, 0x02, 0x04
 SIM_ESTOP, SIM_NO_SIGNAL, SIM_STALL, SIM_FREEZE = 0x01, 0x02, 0x04, 0x08
 STATES = {0: "off", 1: "armed", 2: "run", 3: "fault", 4: "estop"}
-FAULTS = {0: "none", 1: "no speed at start", 2: "speed lost", 3: "link lost", 4: "E-stop", 5: "self-check",
-          6: "new M3 session"}
+FAULTS = {0: "none", 1: "link lost", 2: "no speed at start", 3: "speed lost", 4: "E-stop", 5: "power-up",
+          6: "self-check", 7: "new M3 session"}          # contract 1.2.0
 RPM_MAX = 6000
 POWER_MAX_PM = 900
 
