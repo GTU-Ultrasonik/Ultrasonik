@@ -46,6 +46,10 @@ private:
     long long requests_ = 0;
     bool asked_ = false, steers_ = false;
     std::optional<double> begin_at_;  // where the ball stays when the steering begins
+    // Steering asks for hold mode only when the rig is in another one, and a board that is flying
+    // refuses a mode change: that refusal is no reason for a note, M4 holds all the same.
+    bool needs_hold_ = false;
+    long long hold_request_ = -1;
     std::optional<double>
         confirmed_;  // unknown while nobody has set a height since the gateway's start
     double wanted_ = START_MM;
