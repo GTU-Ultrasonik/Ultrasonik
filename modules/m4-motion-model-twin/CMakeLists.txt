@@ -18,6 +18,11 @@ endif()
 
 set(M4_APP_SOURCES app/app.cpp app/remote.cpp twin/scene.cpp twin/text.cpp twin/rig.cpp src/net.cpp
   src/messages.cpp src/config.cpp src/model.cpp)
+# raylib for the twin and the phone app: the release archive (42 MB) instead of a git clone, which
+# fetches about 260 MB even when shallow. The hash makes sure it is that release.
+set(M4_RAYLIB_ARCHIVE https://github.com/raysan5/raylib/archive/refs/tags/5.5.tar.gz)
+set(M4_RAYLIB_SHA256 aea98ecf5bc5c5e0b789a76de0083a21a70457050ea4cc2aec7566935f5e258e)
+
 if(ANDROID)  # only the phone app; the desktop build is the rest of this file
   include(app/android/android.cmake)
   return()
@@ -75,7 +80,8 @@ if(M4_CAN_DRAW)
   include(FetchContent)
   set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
   set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
-  FetchContent_Declare(raylib GIT_REPOSITORY https://github.com/raysan5/raylib GIT_TAG 5.5 GIT_SHALLOW TRUE SYSTEM)
+  FetchContent_Declare(raylib URL ${M4_RAYLIB_ARCHIVE} URL_HASH SHA256=${M4_RAYLIB_SHA256}
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE SYSTEM)
   FetchContent_MakeAvailable(raylib)
   if(NOT MSVC)  # raylib's own warnings are not ours to fix
     target_compile_options(raylib PRIVATE -w)
