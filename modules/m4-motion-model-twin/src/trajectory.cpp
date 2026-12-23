@@ -205,16 +205,22 @@ Trajectory::Trajectory(const Config& config, const Model& model)
 
 Motion Trajectory::sample(double t) {
     sampled_until_ = std::max(sampled_until_, t);
+    return planned(t);
+}
+
+Motion Trajectory::planned(double t) const {
     Motion a = active_at(centre_, t).at(t), b = active_at(wave_, t).at(t);
     return {a.position + b.position, a.velocity + b.velocity, a.acceleration + b.acceleration};
 }
 
-double Trajectory::needed_rpm(double t) {
-    Motion m = sample(t);
+double Trajectory::needed_rpm(double t) const {
+    Motion m = planned(t);
     return model_.required_rpm(m.acceleration, m.velocity);
 }
 
-// The feed-forward is read ahead by the blower's lag, so the blower speed arrives on time.
+// The feed-forward is read ahead by the blower's lag, so the blower speed arrives on time. Only the
+// height is handed out for good: a later change may start inside the part read ahead, and the next
+// message then carries the new feed-forward for the same times (the board takes the newest).
 TargetPoint Trajectory::point(double t) {
     TargetPoint point;
     point.height = sample(t).position;
