@@ -59,7 +59,7 @@ struct Scenario {
     double exposure_s = 0.004;
     double delay_s = 0.030;  // the image shows the scene this long before the capture time
     double jitter_s = 0.0005;
-    bool glare = false, flicker = false, no_ball = false;
+    bool glare = false, flicker = false, no_ball = false, no_marks = false;
     std::vector<std::pair<int, int>> drops;  // first frame and number of frames without a ball
     double shift_x = 0, shift_y = 0, shift_from_s = 0;  // the camera is moved by so many px
     double ball_level = 235;

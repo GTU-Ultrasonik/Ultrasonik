@@ -47,6 +47,7 @@ differ from `config/m2_config.example.json`.
 
 ```
 build/m2 run --view                                look at the picture: tube inside the green box, marks inside the yellow one
+build/m2 bench ball                                without any marks: is the ball seen? (orange circle in the window)
 build/m2 calibrate                                 11 marks must be found; saves config/calibration.json
 build/m2 bench fps --seconds 300                   T2.1: average at least 60 fps, no second below 55
 build/m2 bench delay --port /dev/ttyUSB0           T2.1: camera delay, see below

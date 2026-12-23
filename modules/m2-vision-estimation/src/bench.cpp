@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <iostream>
+#include <map>
 
 #include "delay.hpp"
 #include "tools.hpp"
@@ -181,6 +182,57 @@ int bench_delay(const Config& c, const std::string& port, int repetitions) {
             "{\"camera_delay_ms\": %.1f}\n",
             r.mean_ms);
     return ok ? 0 : 1;
+}
+
+int bench_ball(const Config& c, double seconds) {
+    CameraSource camera(c);
+    std::printf("%swatching for %.0f s ...\n", camera.summary().c_str(), seconds);
+    const BallDetector detector(c);
+    int pictures = 0, longest_miss = 0, miss = 0;
+    std::map<std::string, int> reasons;
+    std::vector<double> columns, sizes, steps;
+    double last = NaN;
+    for (const double end = now_s() + seconds; now_s() < end && !interrupted; ++pictures) {
+        const std::optional<Frame> f = camera.read();
+        if (!f)
+            break;
+        const Detection d = detector.detect(f->image);
+        miss = d.valid ? 0 : miss + 1;
+        longest_miss = std::max(longest_miss, miss);
+        if (!d.valid)
+            ++reasons[d.reason];
+        else {
+            columns.push_back(d.col);
+            sizes.push_back(d.diameter_px);
+            if (std::isfinite(last))
+                steps.push_back(std::fabs(d.col - last));
+        }
+        last = d.valid ? d.col : NaN;
+    }
+    if (pictures == 0)
+        throw Error("the camera sends no pictures");
+    const double found = 100.0 * static_cast<double>(columns.size()) / pictures;
+    std::string text = format("# M2 bench: is the ball seen? %.0f s, no marks needed\n\n", seconds);
+    text +=
+        format("- **Ball found in %.1f %% of %d pictures**, longest time without it %d pictures\n",
+               found, pictures, longest_miss);
+    for (const auto& [reason, count] : reasons)
+        text += format("  - %s: %d\n", reason.c_str(), count);
+    if (!columns.empty()) {
+        const double size = median(sizes);
+        text += format(
+            "- Size of the ball %.0f px (about 22 wanted; bigger = move the camera away)\n", size);
+        text += format(
+            "- Moved over %.0f px, about %.0f mm; change from picture to picture (median) %.2f "
+            "px\n",
+            percentile(columns, 100) - percentile(columns, 0),
+            (percentile(columns, 100) - percentile(columns, 0)) * c.geometry.ball_diameter_mm /
+                size,
+            median(steps));
+    }
+    text += format("- Threshold %d\n\n```\n", c.detection.threshold) + camera.summary() + "```\n";
+    report("ball", text);
+    return found >= 95 ? 0 : 1;
 }
 
 }  // namespace m2

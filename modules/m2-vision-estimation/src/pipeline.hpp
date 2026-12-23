@@ -31,6 +31,7 @@ struct Measurement {
     double fps = 0;
     bool trusted = false;  // calibration and frame rate are fine
     double col = NaN;
+    Detection seen;  // the ball in the picture, also without a calibration (then it has no height)
     double proc_ms = 0;
     bool hand_mode = false;
     Hand hand;

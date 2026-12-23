@@ -353,6 +353,30 @@ void no_ball_or_slow_camera() {
     measured("valid outputs at 30, 45 and 52 fps (floor: 55)", valid, "==", 0, "frames");
 }
 
+void seen_without_marks() {
+    Scenario s = scenario(wave_path(), 4, 41);
+    s.no_marks = true;
+    s.hand.path = hold_path(500);
+    VisionCore core(settings());
+    core.set_hand_mode(true);
+    Synth video(s);
+    int seen = 0, valid = 0;
+    for (int i = 0; i < video.frames(); ++i) {
+        const SynthFrame v = video.next();
+        Frame f;
+        f.image = v.image;
+        f.frame_no = static_cast<uint32_t>(i);
+        f.t_s = v.t_s;
+        const Measurement m = core.measure(f);
+        const HeightMsg msg = core.estimate(m);
+        seen += m.seen.valid && std::fabs(m.seen.col - s.camera.col_of_ball(v.seen_mm)) < 2;
+        valid += msg.raw_valid || msg.filt_valid || msg.hand_valid;
+    }
+    measured("ball seen in the picture without any marks", 100.0 * seen / video.frames(), ">=", 99,
+             "%");
+    measured("valid outputs without any marks", valid, "==", 0, "frames");
+}
+
 // --- R2.10 ---------------------------------------------------------------------------------------
 
 void delay_compensated() {
@@ -952,6 +976,7 @@ int main(int argc, char** argv) {
     add("R2.8", "gaps, slow ball", [=] { gaps("slow", slow, 5); });
     add("R2.8", "gaps, wave", [] { gaps("wave", wave_path(), 15); });
     add("R2.9", "camera was moved", moved_camera);
+    add("R2.9", "no marks: the ball is only shown", seen_without_marks);
     add("R2.9", "no ball, slow camera", no_ball_or_slow_camera);
     add("R2.10", "camera delay is compensated", delay_compensated);
     add("R2.11", "live settings and acks", live_settings);
