@@ -97,7 +97,10 @@ mount(element, { subscribe: (listener) => { /* call listener(frame) for every pa
 the handle stands as high as the ball it moves.
 
 - **Steer from this phone** takes control from the gateway. The ball stays where it is (a wave ends), and
-  the slider's line lights up. Drag the handle; the ball is sent there when the finger lets go.
+  the slider's line lights up. Drag the handle and the ball follows it: the app sends up to 20
+  heights a second while the finger moves (each at least 5 mm from the last), what is left once the
+  finger rests for 0.1 s, and the height where it lets go. While the centre is still moving, M4 takes a shorter step (`follow_step_min_s`), so the
+  target stays a few tenths of a second behind the finger.
 - Without the switch the dashboard steers, and the handle follows its target by itself.
 - **Stop**, **Start** and **Reset** also work without the switch, unless the dashboard holds control: then
   the gateway refuses them and the app says so. Stop is not an emergency stop, it needs the Wi-Fi.
@@ -177,7 +180,10 @@ place that translates. A command is checked against the contract's range first, 
 ball can follow (`infeasible`). The session log, the dataset and the model file are the contract's too; a
 test runs the contract's validators over everything M4 writes.
 
-On the rig, set `control_board_host` in `config/m4.toml` to the board's address.
+The board gets its address from the network, so `control_board_host = "auto"` in `config/m4.toml`
+sends the targets to the address its `status` comes from (the board sends it to M4's ports). Until the
+first one arrives no targets go to the board; `m4 receive` sends a status of its own for that. A fixed
+address works too.
 
 ## Requirements
 

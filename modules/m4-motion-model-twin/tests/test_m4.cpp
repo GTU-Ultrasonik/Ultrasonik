@@ -99,16 +99,18 @@ struct Running {
     std::thread thread;
     int requests = 0;
 
-    explicit Running(const fs::path& model_file)
-        : program(with_ports(model_file)), thread([this] { program.run(stop); }) {}
+    // board_host "auto": the program learns the board's address from its status.
+    explicit Running(const fs::path& model_file, const std::string& board_host = "127.0.0.1")
+        : program(with_ports(model_file, board_host)), thread([this] { program.run(stop); }) {}
     ~Running() { finish(); }
     void finish() {
         stop = true;
         if (thread.joinable())
             thread.join();
     }
-    Config with_ports(const fs::path& model_file) {
+    Config with_ports(const fs::path& model_file, const std::string& board_host) {
         Config c = CONFIG;
+        c.control_board_host = board_host;
         c.trajectory_port = c.model_port = 0;
         c.gateway_port = gateway.port();
         c.control_board_port = board.port();
@@ -185,9 +187,12 @@ double worst_error(const Model& fitted) {
 // --- The same answers as the Python code this replaces -------------------------------------------
 
 // The file holds what the Python code answered to random commands: accepted or refused, the reason
-// word for word, and the target points after it.
+// word for word, and the target points after it. The Python code had no shorter step for a dragged
+// centre, so it is compared with that step as long as the normal one.
 void test_python_reference(const fs::path& file) {
     UT_CASE("same answers as the Python version") {
+        Config config = CONFIG;
+        config.follow_step_min_s = config.centre_step_min_s;
         std::istringstream lines(read_file(file));
         std::optional<Trajectory> trajectory;
         int requests = 0, points = 0, different = 0;
@@ -197,7 +202,7 @@ void test_python_reference(const fs::path& file) {
             auto r = json.root();
             const std::string op = r["op"].text();
             if (op == "new") {
-                trajectory.emplace(CONFIG,
+                trajectory.emplace(config,
                                    std::get<bool>(r["rig"].value()) ? SYNTHETIC_RIG : Model{});
             }
             if (op == "prune")
@@ -226,6 +231,35 @@ void test_python_reference(const fs::path& file) {
             "difference %.1e mm\n",
             requests, points, different, worst);
         UT_CHECK(requests > 100 && different == 0 && worst < 1e-6);
+    }
+}
+
+// --- A dragged centre keeps up (the phone app's slider, the hand tracking)
+// ------------------------
+
+void test_dragged_centre() {
+    UT_CASE("a dragged centre follows within a few tenths of a second") {
+        // A finger moves the slider from 500 to 700 mm in 1 s; the app sends 20 heights a second.
+        Trajectory trajectory = running({});
+        const double start = 12;
+        for (int i = 1; i <= 20; ++i) {
+            Decision d = trajectory.request(start + 0.05 * i, "centre", 500.0 + 10 * i);
+            UT_CHECKF(d.accepted, "%s", d.reason.c_str());
+        }
+        double lag_at_end = 700 - trajectory.sample(start + 1).position, arrived = 0;
+        for (double t = start + 1; t < start + 5; t += 0.001) {
+            if (std::fabs(trajectory.sample(t).position - 700) < 2) {
+                arrived = t - (start + 1);
+                break;
+            }
+        }
+        printf("    when the finger stops: %.0f mm behind; within 2 mm %.2f s later\n", lag_at_end,
+               arrived);
+        UT_CHECK(arrived > 0 && arrived < 0.6);
+        // A single change still takes the normal step.
+        Trajectory single = running({});
+        single.request(start, "centre", 700.0);
+        UT_CHECK(single.events().back() - start >= CONFIG.centre_step_min_s - 1e-9);
     }
 }
 
@@ -296,6 +330,13 @@ void test_setting_changes() {
         const std::vector<std::pair<Commands, std::vector<Change>>> cases{
             {{}, {{0, "centre", 700.0}}},
             {{}, {{0, "centre", 800.0}, {0.4, "centre", 300.0}}},
+            {{},
+             {{0, "centre", 540.0},
+              {0.1, "centre", 580.0},
+              {0.2, "centre", 620.0},
+              {0.3, "centre", 660.0},
+              {0.4, "centre", 640.0},
+              {0.5, "centre", 560.0}}},
             {{}, {{0, "mode", text("sine")}}},
             {{}, {{0, "mode", text("asymmetric")}}},
             {{}, {{0, "centre", 650.0}, {0.3, "mode", text("sine")}}},
@@ -437,6 +478,23 @@ void test_refusals() {
 }
 
 // --- R4.4: steady target stream ------------------------------------------------------------------
+
+void test_board_address() {
+    UT_CASE("the targets go to the address the board's status comes from") {
+        // On the rig the board gets its address from DHCP: control_board_host = "auto".
+        Running<TrajectoryProgram> live(TEMP / "missing.json", "auto");
+        auto targets = [&] {
+            std::vector<Arrival> arrivals;
+            collect(live.board, arrivals, 300);
+            return std::count_if(arrivals.begin(), arrivals.end(), [](const Arrival& a) {
+                return read_header(Json(a.datagram)).type == "target_points";
+            });
+        };
+        UT_CHECK(targets() == 0);  // nobody knows where the board is yet
+        live.board.send(write_status(Status{}), "127.0.0.1", live.program.port());
+        UT_CHECK(targets() >= 7);  // 30 a second
+    }
+}
 
 void test_target_stream() {
     UT_CASE("R4.4 targets are sent steadily and far enough ahead") {
@@ -1455,8 +1513,10 @@ int main(int count, char** values) {
     test_scenarios();
     test_formulas();
     test_setting_changes();
+    test_dragged_centre();
     test_refusals();
     test_target_stream();
+    test_board_address();
     test_fit();
     test_feed_forward();
     test_missing_model_file();
