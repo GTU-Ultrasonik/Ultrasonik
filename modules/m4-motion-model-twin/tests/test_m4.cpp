@@ -1391,12 +1391,11 @@ void test_remote() {
         UT_CHECK(remote.take() == Frames{TAKE} && !remote.steers());
         remote.receive(MINE);
         UT_CHECK(remote.steers());
-        UT_CHECK(remote.take() ==
-                 Frames{R"({"ws":"cmd","client_req":1,"cmd":"mode","mode":"hold"})"});
-        remote.move_to(5000);  // above the contract's range
+        UT_CHECK(remote.take().empty());  // already in hold: no mode change
+        remote.move_to(5000);             // above the contract's range
         UT_CHECK(
             remote.take() ==
-            Frames{R"({"ws":"cmd","client_req":2,"cmd":"set","param":"centre_mm","value":900})"});
+            Frames{R"({"ws":"cmd","client_req":1,"cmd":"set","param":"centre_mm","value":900})"});
         remote.steer(false, flying("hold", 900));
         UT_CHECK(remote.take() == Frames{RELEASE} && !remote.steers());
     }
@@ -1406,7 +1405,12 @@ void test_remote() {
         remote.steer(true, flying("wave", 612.4));
         remote.receive(MINE);
         const Frames sent = remote.take();
-        UT_CHECK(sent.size() == 3 && contains(sent[2], "\"centre_mm\",\"value\":612"));
+        UT_CHECK(sent.size() == 3 && contains(sent[1], "\"cmd\":\"mode\",\"mode\":\"hold\"") &&
+                 contains(sent[2], "\"centre_mm\",\"value\":612"));
+        // A flying board keeps its mode; M4 holds all the same, so that is no reason for a note.
+        remote.receive(R"({"ws":"cmd_state","client_req":1,"client":7,"cmd":"mode","mode":"hold",)"
+                       R"("state":"refused","reason":"wrong_state"})");
+        UT_CHECK(remote.steers() && remote.note().empty());
         Remote player;
         player.receive(HELLO);
         player.steer(true, flying("game", 300));
@@ -1417,18 +1421,18 @@ void test_remote() {
         remote.receive(R"({"ws":"hello","client":7,"controller":null,"params":{}})");
         remote.steer(true, flying("hold", 314));
         remote.receive(MINE);
-        UT_CHECK(remote.wanted() == 314 && remote.take().size() == 2);
+        UT_CHECK(remote.wanted() == 314 && remote.take().size() == 1);  // take, no mode change
     }
     UT_CASE("the slider goes back after a refusal, but not for an answer to an older move") {
         Remote remote;
         remote.receive(HELLO);
         remote.steer(true, flying("hold", 420));
-        remote.receive(MINE);  // request 1
-        remote.move_to(600);   // request 2
-        remote.move_to(850);   // request 3
-        remote.receive(told(2, "confirmed", 600, "ok"));
+        remote.receive(MINE);
+        remote.move_to(600);  // request 1
+        remote.move_to(850);  // request 2
+        remote.receive(told(1, "confirmed", 600, "ok"));
         UT_CHECK(remote.wanted() == 850);
-        remote.receive(told(3, "refused", 600, "infeasible"));
+        remote.receive(told(2, "refused", 600, "infeasible"));
         UT_CHECK(remote.wanted() == 600 && !remote.note().empty());
         remote.receive(told(9, "confirmed", 300, "ok", 4));  // somebody else's
         UT_CHECK(remote.wanted() == 300);
