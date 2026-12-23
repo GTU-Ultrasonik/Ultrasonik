@@ -147,6 +147,32 @@ void test_R1_8g_pulse_stamped_after_the_tick_time_is_not_a_fault(void)
     }
 }
 
+/* fault_code on the wire: the numbers of contract 1.2.0. M3 passes them on unchanged (status.m1_fault_code),
+ * so a different number here shows the operator the wrong fault. */
+void test_R1_8h_fault_codes_are_the_contract_numbers(void)
+{
+    TEST_ASSERT_EQUAL(0, M1F_NONE);
+    TEST_ASSERT_EQUAL(1, M1F_LINK_LOST);
+    TEST_ASSERT_EQUAL(2, M1F_NO_SPEED_AT_START);
+    TEST_ASSERT_EQUAL(3, M1F_SPEED_LOST);
+    TEST_ASSERT_EQUAL(4, M1F_ESTOP);
+    TEST_ASSERT_EQUAL(5, M1F_POWER_UP);
+    TEST_ASSERT_EQUAL(6, M1F_INTERNAL);
+    TEST_ASSERT_EQUAL(7, M1F_NEW_SESSION);
+
+    bench_init(&b, 0xA1, 0xB1);
+    for (int ms = 0; ms < 30; ms++) bench_step_ms(&b);
+    TEST_ASSERT_EQUAL(M1_OFF, b.fs.state);
+    TEST_ASSERT_EQUAL(5, b.fs.fault_code);                     /* after power-up, until the first re-arm */
+    TEST_ASSERT_TRUE(bench_rearm(&b));
+    bench_run_cmd(&b, 3000, 0, 1000);
+    TEST_ASSERT_EQUAL(M1_RUN, b.fs.state);
+    TEST_ASSERT_EQUAL(0, b.fs.fault_code);
+    for (int ms = 0; ms < 150; ms++) bench_step_ms(&b);        /* M3 goes silent */
+    TEST_ASSERT_EQUAL(M1_OFF, b.fs.state);
+    TEST_ASSERT_EQUAL(1, b.fs.fault_code);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -158,5 +184,6 @@ int main(void)
     RUN_TEST(test_R1_8c_latched_until_rearmed);
     RUN_TEST(test_R1_8c_rearm_and_enable_in_one_frame_waits_for_a_later_enable);
     RUN_TEST(test_R1_8d_power_up_and_reset_outputs_off);
+    RUN_TEST(test_R1_8h_fault_codes_are_the_contract_numbers);
     return UNITY_END();
 }

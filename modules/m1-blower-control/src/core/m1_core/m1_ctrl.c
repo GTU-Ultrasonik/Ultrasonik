@@ -41,7 +41,7 @@ void m1_ctrl_init(m1_ctrl_t *c, uint32_t session, uint32_t now_us)
     c->rate_rpm_s = M1_RATE_DEFAULT_RPM_S;
     c->power_limit_pm = (float)M1_POWER_MAX_PM;
     c->state = M1_OFF;           /* power-up and reset: outputs off */
-    c->fault = M1F_NONE;
+    c->fault = M1F_POWER_UP;
     c->session = session;
     c->next_state_us = now_us;
     c->hb_last_us = now_us;
@@ -261,10 +261,10 @@ void m1_ctrl_tick(m1_ctrl_t *c, uint32_t now)
     /* self-check: the outputs never break the fixed limits */
     bool bad = c->out.bottom_pm > (float)M1_POWER_MAX_PM || c->out.bottom_pm > c->power_limit_pm + 0.5f ||
                c->out.bottom_pm < 0.0f || (c->state != M1_RUN && (c->out.bottom_enable || c->out.top_enable));
-    if (bad) latch(c, M1_FAULT, M1F_SELF_CHECK);
+    if (bad) latch(c, M1_FAULT, M1F_INTERNAL);
 
     /* heartbeat: edges only while new valid commands arrive and the checks pass */
-    bool healthy = link_fresh && c->fault != M1F_SELF_CHECK;
+    bool healthy = link_fresh && c->fault != M1F_INTERNAL;
     if (healthy && since(now, c->hb_last_us) >= (int32_t)M1_HEARTBEAT_HALF_US) {
         c->out.heartbeat = !c->out.heartbeat;
         c->hb_last_us = now;

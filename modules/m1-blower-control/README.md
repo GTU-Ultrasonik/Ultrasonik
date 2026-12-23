@@ -26,7 +26,7 @@ open points for whoever continues: [HANDOFF.md](HANDOFF.md).
 | bottom_rpm | uint16 | measured bottom speed |
 | bottom_power_pm, top_power_pm | uint16 | applied power, per mille |
 | state | uint8 | 0 off · 1 armed · 2 run · 3 fault · 4 E-stop |
-| fault_code | uint8 | 0 none · 1 no speed at start · 2 speed lost · 3 link lost · 4 E-stop · 5 self-check · 6 new M3 session |
+| fault_code | uint8 | contract 1.2.0: 0 none · 1 link lost · 2 no speed at start · 3 speed lost · 4 E-stop · 5 power-up (until the first re-arm) · 6 self-check · 7 new M3 session |
 | echo_seq | uint32 | sequence number of the last accepted `fan_cmd` |
 
 ## How it works

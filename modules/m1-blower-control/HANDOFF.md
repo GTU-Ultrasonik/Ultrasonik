@@ -44,7 +44,7 @@ older sequence numbers are ignored and refresh nothing (R1.4b).
 
 **New M3 session → off, even without a timeout.** The doc assumes a restart of M3 always first means a lost
 link. If M3 restarted faster than 98 ms that would not hold, so a new session while armed/running latches off
-(fault code 6). The first session after power-up is accepted normally.
+(fault code 7). The first session after power-up is accepted normally.
 
 **Re-arm and enable in the same frame does not start the blower.** The doc: after re-arm M1 "reports armed and
 waits for an enabling command". M3's reset sequence sends re-arm with the blowers disabled anyway.
@@ -78,7 +78,7 @@ recorded, not judged; T1.1 only names the upward step. **Retune on the real blow
 
 **Fixed limits** (`m1_limits.h`): 90 % power, 6000 rpm, power rise ≤ 4000 ‰/s. `fan_config` can only lower the
 power limit and the ramp rate; gains are clamped. A lower limit and a stop act at once (no rate limit on falls).
-A self-check in every tick latches fault 5 if an output ever breaks an invariant.
+A self-check in every tick latches fault 6 if an output ever breaks an invariant.
 
 **Heartbeat** toggles every 5 ms only while a new valid `fan_cmd` arrived within the timeout and the self-check
 passes; it is driven by the control loop itself, never by a timer/PWM peripheral, so a hung loop stops it.
