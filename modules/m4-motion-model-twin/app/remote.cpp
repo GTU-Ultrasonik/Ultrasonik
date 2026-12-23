@@ -83,6 +83,7 @@ void Remote::steer(bool on, const View& view) {
     }
     begin_at_.reset();
     const auto target = view.status ? view.status->target : std::nullopt;
+    needs_hold_ = !view.status || view.status->mode != "hold";
     if (view.status && view.status->mode != "hold")
         begin_at_ = target;
     wanted_ = confirmed_.value_or(target.value_or(START_MM));
@@ -100,7 +101,10 @@ void Remote::control_changed(const JsonNode& controller) {
         return;
     asked_ = false;
     steers_ = true;
-    send_command(R"("cmd":"mode","mode":"hold")");
+    if (needs_hold_) {
+        send_command(R"("cmd":"mode","mode":"hold")");
+        hold_request_ = requests_;
+    }
     if (begin_at_)
         move_to(*begin_at_);
 }
@@ -136,7 +140,10 @@ void Remote::answered(const JsonNode& frame) {
     if (is_height && !frame["applied"].is_null())
         confirmed_ = frame["applied"].number();
     const std::string reason = frame["reason"].text_or("");
-    if (mine && state != "confirmed" && reason != "not_controller")
+    const bool flying_board_keeps_mode = frame["cmd"].text_or("") == "mode" &&
+                                         frame["client_req"].whole() == hold_request_ &&
+                                         reason == "wrong_state";
+    if (mine && state != "confirmed" && reason != "not_controller" && !flying_board_keeps_mode)
         note_ = sentence(reason);
     // An answer to an earlier move must not pull the slider back from the latest one.
     if (is_height && confirmed_ && (!mine || frame["client_req"].whole() == requests_))

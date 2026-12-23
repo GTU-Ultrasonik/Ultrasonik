@@ -90,11 +90,9 @@ std::vector<Part> build_app_rig(const Sheet& sheet) {
 
 class Slider {
 public:
-    // While the finger moves the handle, at most 10 heights a second, each one at least 5 mm from
-    // the last one sent; and the height where it lets go. `height` is where the handle stands now.
-    // While held: at most 20 heights a second, each at least 5 mm from the last one sent. A finger
-    // that stays still for STILL_S also sends what is left, so the ball does not stop short of it.
-    static constexpr double SEND_EVERY_S = 0.05, SEND_FROM_MM = 5, STILL_S = 0.1;
+    // While the finger holds the handle, every new height (whole mm) is sent, at most 60 a second.
+    // `height` is where the handle stands now.
+    static constexpr double SEND_EVERY_S = 0.015;  // a little under a picture of a 60 Hz screen
 
     std::optional<double> follow(const Screen& screen, const Camera3D& camera, double height,
                                  bool possible) {
@@ -105,37 +103,28 @@ public:
             std::fabs(screen.finger.y - place.y) < 48) {
             held_by_ = height - pointed;
             sent_ = held_ = height;
-            moved_at_ = GetTime();
         }
         if (!possible)
             held_by_.reset();
         if (!held_by_)
             return {};
-        if (!screen.down) {
+        const bool let_go = !screen.down;
+        if (let_go)
             held_by_.reset();
-            return send_if(std::fabs(held_ - sent_) >= 0.5);  // a height the ball has not got yet
+        else
+            held_ = std::clamp(pointed + *held_by_, Remote::lowest(), Remote::highest());
+        if (std::round(held_) == std::round(sent_) ||
+            (!let_go && GetTime() - sent_at_ < SEND_EVERY_S)) {
+            return {};
         }
-        const double now = std::clamp(pointed + *held_by_, Remote::lowest(), Remote::highest());
-        if (std::fabs(now - held_) >= 0.5)
-            moved_at_ = GetTime();
-        held_ = now;
-        const double unsent = std::fabs(held_ - sent_);
-        return send_if(
-            GetTime() - sent_at_ >= SEND_EVERY_S &&
-            (unsent >= SEND_FROM_MM || (unsent >= 0.5 && GetTime() - moved_at_ >= STILL_S)));
+        sent_ = held_;
+        sent_at_ = GetTime();
+        return held_;
     }
     bool is_held() const { return held_by_.has_value(); }
     double held() const { return held_; }
 
 private:
-    std::optional<double> send_if(bool now) {
-        if (!now)
-            return {};
-        sent_ = held_;
-        sent_at_ = GetTime();
-        return held_;
-    }
-
     // The height (mm) on the slider's front at which the finger points. Worked out here from the
     // camera: raylib's GetScreenToWorldRay assumes everything within 1 m, and with the camera 3 m
     // away its answer jumps by a centimetre from one picture to the next.
@@ -164,7 +153,7 @@ private:
     }
 
     std::optional<double> held_by_;  // from the finger to the middle of the handle, while held
-    double held_ = 0, sent_ = 0, sent_at_ = 0, moved_at_ = 0;
+    double held_ = 0, sent_ = 0, sent_at_ = 0;
 };
 
 Camera3D camera_for(const Screen& screen) {
