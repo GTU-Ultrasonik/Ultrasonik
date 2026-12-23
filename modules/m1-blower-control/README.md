@@ -2,14 +2,16 @@
 
 **Team:** Efe Kaya, Ümit Gül, Ömer Faruk Gedikli, Hamdi Enes Taşınma
 
-**Stack:** C (hardware-free core) and C++ (ESP32 glue) with PlatformIO; Python for the characterization tool,
-the virtual board link, the demo and the report.
+**Stack:** C (hardware-free core) and C++ (ESP32 glue, computer-side tools). CMake builds everything that runs on a
+computer, PlatformIO the ESP32 firmware.
 
-**Status:** all S-level requirements (R1.1, R1.4, R1.6–R1.11, R1.13) pass against the simulated blower
-(`python tests/run_all.py`, macOS during development; CI runs the same command on Windows and Linux). Both
-firmware builds compile. **Not run:** the B tests R1.2, R1.3, R1.5, R1.4(d), R1.8(e) (driver board, blowers,
-pulse generator, oscilloscope) and the rig test R1.12. The firmware has not run on a board yet. Design notes and
-open points for whoever continues: [HANDOFF.md](HANDOFF.md).
+**Status:** all S-level requirements (R1.1, R1.4, R1.6–R1.11, R1.13) pass against the simulated blower. The
+`esp32_simblower` firmware ran on a DevKit on 3 December 2026 (`reports/2026-12-03_board_dataset`, measured with the
+earlier Python tools). The C++ tools give the same dataset as the Python ones on the virtual board, value for value;
+**they have not been run against a real ESP32 yet**, only over a pseudo serial port. The Python tools
+(`tools/*.py`, `tests/run_all.py`, `tests/python/`) stay until that is done and are not developed further.
+**Not run:** the B tests R1.2, R1.3, R1.5, R1.4(d), R1.8(e) (driver board, blowers, pulse generator, oscilloscope) and
+the rig test R1.12. Design notes and open points: [HANDOFF.md](HANDOFF.md).
 
 ## Interface
 - Inputs: `fan_cmd` (M3, serial 100 Hz), `fan_config` (M3, on change), bottom speed pulses, E-stop state.
@@ -53,37 +55,46 @@ a simulated blower; `src/firmware/main.cpp` only moves bytes, pulse times and pi
 | `src/core/contract/` | Serial frame codec (CRC-16/CCITT-FALSE, sessions, sequence numbers); payloads provisional, same as M3 |
 | `src/core/m1_bench/` | Simulation bench: the core against the simulated blower with a stand-in M3 (tests and virtual board only) |
 | `src/firmware/` | ESP32 glue: `main.cpp` (1 kHz control task on core 1, tach ISR), `m1_pins.h` (provisional wiring) |
+| `CMakeLists.txt` | The program `m1`, the native tests and the tool tests |
 | `tests/native/` | Unity tests, one folder per requirement; names carry the ID (`test_R1_4a_...`) |
-| `tests/python/` | The tool against the virtual board (R1.11), tool ↔ board frames (R1.13) |
-| `tests/run_all.py` | The single command (R1.13) |
-| `standins/vboard/` | Virtual board: the same core + simulated blower behind stdin/stdout, simulated time |
-| `tools/` | `characterize.py` (R1.11), `demo.py` (module demo), `m1link.py` (links + stand-in M3) |
+| `tests/tools/` | The tools against the virtual board and over a serial link (R1.11, R1.13) |
+| `standins/` | `sim_ball.hpp` (simulated ball, plays M2), `fake_board.hpp` (virtual board behind a pseudo serial port), `vboard/` (virtual board of the Python tools) |
+| `tools/` | The program `m1`: `characterize` + `dataset` (R1.11), `demo`, `manual`, `report` (R1.13), `link` (virtual and serial board, stand-in M3), `serial`, `plot` (SVG), `live` + `window` (raylib) |
 | `config/` | `m1_config.example.json` (ports; the limits are in the firmware, never in a config file) |
 | `reports/` | Curated reports; `reports/generated/` is local output and not committed |
 
-## Install, run and test (Windows and Linux)
-Requirements: Python 3.11+, `gcc` on PATH (MinGW-w64 on Windows). From this folder:
+## Build and test (Windows, Linux, macOS)
+Needs CMake 3.25+ and a C++17 compiler (gcc, clang, MinGW-w64 or Visual Studio). On Linux the live window also needs
+`sudo apt install libgl1-mesa-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev` (without them everything but
+the window is built); on macOS `xcode-select --install` and `brew install cmake`. In this folder:
 
 ```
-python -m pip install -r requirements.txt
-python tests/run_all.py                # firmware builds + native tests + tool tests + report
-python tests/run_all.py --no-firmware  # skip the ESP32 builds (no toolchain download)
+cmake --workflow --preset default      configures, builds, runs all tests and writes the report
 ```
 
-The report goes to `reports/generated/report_<os>_<time>.md`: commit and environment, every requirement with its
-tests and result, the measured values against their limits, the demo timeline and the dataset plots. CI:
-`.github/workflows/m1-blower-control.yml` runs the same command on `ubuntu-latest` and `windows-latest`.
+The program is `build/m1` (Visual Studio: `build\Release\m1`); `m1 help` lists every option. The report goes to
+`reports/generated/report_<system>_<time>.md`: commit and environment, every requirement with its tests and result, the
+measured values against their limits, the demo timeline and the dataset plots. `m1 report --firmware` also builds the
+ESP32 firmware. CI: `.github/workflows/m1-blower-control.yml` runs the same command and the firmware build on
+`ubuntu-latest` and `windows-latest`.
+
+The ESP32 firmware needs PlatformIO (`python -m pip install platformio==6.2.0`; it is itself a Python program):
+`pio run -e esp32 -e esp32_simblower`. `pio test -e native` runs the native tests without CMake.
 
 ### Characterization tool (R1.11)
 ```
-python tools/characterize.py                          # virtual board: blower plan, 3 repetitions, ~1 s
-python tools/characterize.py --port COM7              # real board (or the esp32_simblower build), real time
-python tools/characterize.py --port COM7 --heights 5011 --plan ball --out <blower dataset folder>
-                                                      # on the rig with M2's heights: ball tests, added to it
-python tools/characterize.py --validate reports/generated/dataset_<time>
+m1 characterize                          virtual board: blower plan, 3 repetitions, < 1 s
+m1 characterize --port COM7              real board (or the esp32_simblower build), real time, about 160 s
+m1 characterize --port COM7 --heights 5011 --plan ball --out <blower dataset folder>
+                                         on the rig with M2's heights: ball tests, added to it
+m1 characterize --validate reports/generated/dataset_<time>
 ```
+Ports: `COM7` (Windows), `/dev/ttyUSB0` (Linux), `/dev/cu.usbserial-0001` (macOS). The plan stops with an error when
+the controller switches off during a test (fault, E-stop, lost link).
+
 `--plan blower` (default) needs no ball. `--plan ball` needs the ball, M2's heights and the folder of a blower
 run; it adds its runs to that folder. `--plan all` runs both in one go.
+`--no-top` leaves out the tests of the top blower, for a rig without one (`top_levels`, `top_assist`).
 
 **Main output: `dataset.csv`** in the format of contract 1.2.0 (`shared/contract/protocol.md`), the file M4 fits
 its model from. One row per 10 ms sample, one test per run. Test names match the names M4 uses:
@@ -101,16 +112,19 @@ its model from. One row per 10 ms sample, one test per run. Test names match the
 
 The summary files (`speed_curve.csv`, `spinup.csv`, `steps.csv` + `step_traces.csv`, `top_levels.csv`,
 `hover.csv`), `meta.json` and the plots stay as before, for the report. The validator checks `dataset.csv`
-with the shared contract validator (`shared/contract/python`) and the summaries with the M1 checks.
+against the contract's rules and the summaries with the M1 checks. Datasets from before 7 December
+(`m1-dataset/0.1`, without `dataset.csv`) do not pass it.
 
-### Demo (December 4)
+### Demo and manual control
 ```
-python tools/demo.py                       # virtual board, live plots, paced in real time
-pio run -e esp32_simblower -t upload        # firmware with the simulated blower on the board, then:
-python tools/demo.py --port COM7           # the same scenes against the board (USB serial)
+m1 demo                                  virtual board, live window, in real time
+pio run -e esp32_simblower -t upload     firmware with the simulated blower on the board, then:
+m1 demo --port COM7                      the same scenes against the board (USB serial)
+m1 manual --port COM7                    play M3 by hand: speed 3000, limit 50, cut, estop, ... ('help' lists them)
 ```
-Scenes: power-up (off), re-arm, speed steps 30 → 70 → 50 → 30 %, link loss, commands again (still off),
-absurd limits, speed signal cut (fault), E-stop; each prints the expected and the reported state.
+Scenes of the demo: power-up (off), re-arm, speed steps 30 → 70 → 50 → 30 %, link loss, commands again (still off),
+absurd limits, speed signal cut (fault), E-stop; each prints the expected and the reported state. `--no-plot` uses the
+console only; `m1 manual --save plot.svg` saves the last 20 s.
 
 ### Real board
 `pio run -e esp32 -t upload`. Wiring in `src/firmware/m1_pins.h` (provisional): M3 link on UART2 GPIO16/17,
@@ -121,7 +135,7 @@ E-stop state GPIO35, heartbeat GPIO32. The USB serial prints one status line per
 | Req | Level | Tests | Issue | State |
 |---|---|---|---|---|
 | R1.1 speed step ≤ 500 ms, overshoot < 15 % | S | `test_step` | #2 | pass (210 ms, 2.1 %; ±20 % model error: ≤ 375 ms, ≤ 8 %) |
-| R1.2 real blower holds speed | B | `characterize.py --port` | #33 | not run (open-loop S part passes: 0.1 % on the nominal curve) |
+| R1.2 real blower holds speed | B | `m1 characterize --port` | #33 | not run (open-loop S part passes: 0.1 % on the nominal curve) |
 | R1.3 speed within 2 %, 0 rpm in 200 ms | B | pulse generator | #33 | not run (computation passes natively) |
 | R1.4 outputs off ≤ 100 ms without valid commands | S (+B d) | `test_link` | #3 | pass (98 ms; repeated frame; new session) |
 | R1.5 hardware watchdog | B | driver board | #4 | not run (heartbeat stops ≤ 95 ms natively) |
@@ -130,8 +144,8 @@ E-stop state GPIO35, heartbeat GPIO32. The USB serial prints one status line per
 | R1.8 faults, latched, safe start | S (+B e) | `test_faults` | #2 | pass (500 ms / 294 ms; no power rise on a cut wire) |
 | R1.9 E-stop ≤ 20 ms | S | `test_estop` | #5 | pass (10 ms) |
 | R1.10 fan_state 100 Hz, top level | S | `test_state` | #5 | pass (no gap > 21.3 ms with a jittering loop) |
-| R1.11 tool, valid dataset | S | `test_R1_11_characterization` | #6 | pass (virtual board) |
-| R1.12 rig dataset | R | `characterize.py --port --heights` | #35 | not run (rig) |
-| R1.13 Windows and Linux | S | `tests/run_all.py`, CI | #7 | pass on macOS; CI pending first run |
+| R1.11 tool, valid dataset | S | `test_tools` | #6 | pass (virtual board) |
+| R1.12 rig dataset | R | `m1 characterize --port --heights` | #35 | not run (rig) |
+| R1.13 Windows and Linux | S | `test_tools`, `m1 report`, CI | #7 | pass on Linux; Windows builds, its tests run in CI |
 
 Values from the development run; the report of each run is the evidence.
