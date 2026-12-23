@@ -2,6 +2,9 @@
 //
 //   M4_LONG=1            the durations of the documentation (10 min of targets) instead of 20 s
 //   M4_RIG_DATASET=FILE  also checks R4.6 on the dataset measured on the rig
+#include <random>
+#include <optional>
+#include <functional>
 #include <numeric>
 #include <sstream>
 #include <thread>
@@ -188,28 +191,43 @@ double worst_error(const Model& fitted) {
 
 // The file holds what the Python code answered to random commands: accepted or refused, the reason
 // word for word, and the target points after it. The Python code had no shorter step for a dragged
-// centre, so it is compared with that step as long as the normal one.
+// centre, so it is compared with that step as long as the normal one. It also took steps that swing
+// past the heights asked for, where C++ lets the present step end first; the rest of such a run is
+// not compared.
 void test_python_reference(const fs::path& file) {
     UT_CASE("same answers as the Python version") {
         Config config = CONFIG;
         config.follow_step_min_s = config.centre_step_min_s;
         std::istringstream lines(read_file(file));
         std::optional<Trajectory> trajectory;
-        int requests = 0, points = 0, different = 0;
+        int requests = 0, points = 0, different = 0, python_faults = 0;
         double worst = 0;
-        for (std::string line; std::getline(lines, line);) {
+        bool skip = false;  // the rest of a run after such a change
+        std::vector<std::string> all;
+        for (std::string line; std::getline(lines, line);)
+            all.push_back(line);
+        for (size_t i = 0; i < all.size(); ++i) {
+            const std::string& line = all[i];
             const Json json(line);
             auto r = json.root();
             const std::string op = r["op"].text();
             if (op == "new") {
                 trajectory.emplace(config,
                                    std::get<bool>(r["rig"].value()) ? SYNTHETIC_RIG : Model{});
+                skip = false;
             }
+            if (skip)
+                continue;
             if (op == "prune")
                 trajectory->forget_before(r["t"].number());
             if (op == "request") {
                 Decision d =
                     trajectory->request(r["t"].number(), r["param"].text(), r["value"].value());
+                if (d.accepted && r["param"].text() == "centre" && trajectory->centre_waited()) {
+                    ++python_faults;
+                    skip = true;
+                    continue;
+                }
                 bool same = Value(d.accepted) == r["ok"].value() &&
                             d.reason == r["reason"].text() && d.applied == r["applied"].value();
                 if (!same && different++ < 5)
@@ -218,6 +236,9 @@ void test_python_reference(const fs::path& file) {
             }
             if (op == "point") {
                 TargetPoint p = trajectory->point(r["t"].number());
+                // The Python code also kept the part it read ahead for the feed-forward.
+                const Model& model = trajectory->model();
+                trajectory->sample(r["t"].number() + std::max(model.tau_bottom, model.tau_top));
                 worst = std::max(worst, std::fabs(p.height - r["h"].number()));
                 bool same = std::abs(p.feed_forward - r["ff"].whole()) <= 1 &&
                             p.assist == r["assist"].whole();
@@ -228,9 +249,9 @@ void test_python_reference(const fs::path& file) {
         }
         printf(
             "    %d commands and %d target points compared, %d different, largest height "
-            "difference %.1e mm\n",
-            requests, points, different, worst);
-        UT_CHECK(requests > 100 && different == 0 && worst < 1e-6);
+            "difference %.1e mm; %d runs not compared after waiting for the step on its way\n",
+            requests, points, different, worst, python_faults);
+        UT_CHECK(requests > 100 && different == 0 && worst < 1e-6 && python_faults <= 3);
     }
 }
 
@@ -260,6 +281,201 @@ void test_dragged_centre() {
         Trajectory single = running({});
         single.request(start, "centre", 700.0);
         UT_CHECK(single.events().back() - start >= CONFIG.centre_step_min_s - 1e-9);
+    }
+}
+
+void test_whipped_centre() {
+    UT_CASE("a finger whipping the slider up and down never sends the target out of the tube") {
+        // As in the first test with M3's board: the app sends 20 heights a second, M4 hands out the
+        // targets 200 ms ahead. Up and down between nearly the ends, faster and faster.
+        Trajectory trajectory = running({});
+        const double start = 12, low = CONFIG.usable_min + 10, high = CONFIG.usable_max - 10;
+        double lowest = 1e9, highest = -1e9, next_send = start, next_hand_out = start;
+        double finger_lowest = 1e9, finger_highest = -1e9;
+        int refused = 0, sent = 0;
+        for (double t = start; t < start + 20; t += 0.001) {
+            if (t >= next_hand_out) {
+                trajectory.sample(t + CONFIG.horizon_ms / 1000.0);
+                next_hand_out += 1 / CONFIG.send_rate_hz;
+            }
+            if (t >= next_send && t < start + 18) {
+                double frequency = 0.3 + 0.12 * (t - start);  // up to 2.5 Hz
+                double finger = (low + high) / 2 +
+                                (high - low) / 2 * std::sin(2 * PI * frequency * (t - start));
+                refused += !trajectory.request(t, "centre", std::round(finger)).accepted;
+                finger_lowest = std::min(finger_lowest, std::round(finger));
+                finger_highest = std::max(finger_highest, std::round(finger));
+                ++sent;
+                next_send += 0.05;
+            }
+            double h = trajectory.sample(t).position;
+            lowest = std::min(lowest, h);
+            highest = std::max(highest, h);
+        }
+        printf(
+            "    target between %.0f and %.0f mm, finger between %.0f and %.0f mm; %d of %d "
+            "heights "
+            "refused\n",
+            lowest, highest, finger_lowest, finger_highest, refused, sent);
+        // The target goes no further than the finger did: it never swings past it.
+        UT_CHECK(lowest >= finger_lowest - 1 && highest <= finger_highest + 1);
+        UT_CHECK(refused == 0);
+    }
+}
+
+void test_hard_hand() {
+    // Heights as a camera's hand tracking may send them, 60 a second, handed out as the program
+    // does.
+    std::mt19937 random(1);
+    std::uniform_real_distribution<double> share(0, 1);
+    std::normal_distribution<double> shake(0, 8);
+    const double low = CONFIG.usable_min, high = CONFIG.usable_max;
+    auto anywhere = [&] {
+        return low + (high - low) * share(random);
+    };
+    auto inside = [&](double h) {
+        return std::clamp(h, low, high);
+    };
+    double held = 500;
+    using Hand = std::function<std::optional<double>(double)>;
+    const std::vector<std::pair<const char*, Hand>> hands{
+        {"a still hand that shakes",
+         [&](double) {
+             return inside(500 + shake(random));
+         }},
+        {"a hand whipped at 2 Hz",
+         [&](double t) {
+             return inside(500 + 430 * std::sin(4 * PI * t) + shake(random));
+         }},
+        {"a new height anywhere in every frame",
+         [&](double) {
+             return anywhere();
+         }},
+        {"end to end",
+         [&](double t) {
+             return std::fmod(t, 0.7) < 0.35 ? low : high;
+         }},
+        {"wrong detections now and then",
+         [&](double t) {
+             return share(random) < 0.05 ? anywhere() : 500 + 250 * std::sin(0.6 * PI * t);
+         }},
+        {"a hand that vanishes and comes back elsewhere",
+         [&](double) -> std::optional<double> {
+             if (share(random) < 0.08)
+                 held = anywhere();
+             return share(random) < 0.6 ? std::optional<double>(held) : std::nullopt;
+         }},
+    };
+    UT_CASE("no hand, however wild, sends the target past the heights it asked for") {
+        for (const Model& model : {Model{}, SYNTHETIC_RIG}) {
+            for (auto& [name, hand] : hands) {
+                Trajectory trajectory(CONFIG, model);
+                double lowest = 500, highest = 500, past = 0, beyond = 0, next = 0;
+                int refused = 0;
+                for (int ms = 0; ms < 60000; ++ms) {
+                    const double t = ms / 1000.0;
+                    if (t >= next) {
+                        for (int ahead = 0; ahead <= CONFIG.horizon_ms; ahead += 20)
+                            trajectory.point(t + ahead / 1000.0);
+                        next += 1 / CONFIG.send_rate_hz;
+                    }
+                    if (ms % 17 == 0) {
+                        if (std::optional<double> h = hand(t)) {
+                            refused += !trajectory.request(t, "centre", *h).accepted;
+                            lowest = std::min(lowest, *h);
+                            highest = std::max(highest, *h);
+                        }
+                    }
+                    const Motion m = trajectory.sample(t);
+                    past = std::max({past, lowest - m.position, m.position - highest});
+                    const double rpm = model.required_rpm(m.acceleration, m.velocity);
+                    beyond =
+                        std::max({beyond, rpm - model.bottom_max_rpm, model.bottom_min_rpm - rpm});
+                }
+                if (past > 1 || beyond > 0 || refused > 0)
+                    printf("    %s: %.0f mm past, %.0f rpm beyond the blower, %d refused\n", name,
+                           past, beyond, refused);
+                UT_CHECK(past <= 1 && beyond <= 0 && refused == 0);
+            }
+        }
+    }
+    UT_CASE("a wave up to the very end of the range is accepted at any moment of a centre change") {
+        int refused = 0;
+        for (int i = 0; i < 3000; ++i) {
+            const double centre = 700 + i % 150;
+            Trajectory trajectory =
+                running({{"centre", 400.0}, {"upper_amplitude", 100.0}, {"mode", text("sine")}});
+            trajectory.sample(12);
+            refused += !trajectory.request(12, "centre", centre).accepted;
+            const double t = 12 + 15 * share(random);
+            trajectory.sample(t);
+            refused += !trajectory.request(t, "upper_amplitude", high - centre).accepted;
+        }
+        UT_CHECKF(refused == 0, "%d refused", refused);
+    }
+    UT_CASE("waves started, changed and stopped under a moving hand stay in the usable range") {
+        const char* modes[] = {"hold", "sine", "asymmetric"};
+        double outside = 0;
+        for (int run = 0; run < 120; ++run) {
+            Trajectory trajectory(CONFIG, SYNTHETIC_RIG);
+            double next = 0;
+            for (int ms = 0; ms < 20000; ++ms) {
+                const double t = ms / 1000.0;
+                if (t >= next) {
+                    trajectory.point(t + CONFIG.horizon_ms / 1000.0);
+                    next += 1 / CONFIG.send_rate_hz;
+                }
+                if (ms % 50 == 0) {
+                    const double kind = share(random);
+                    if (kind < 0.75)
+                        trajectory.request(t, "centre", anywhere());
+                    else if (kind < 0.82)
+                        trajectory.request(t, "mode", std::string(modes[random() % 3]));
+                    else if (kind < 0.88)
+                        trajectory.request(t, "frequency", 0.02 + 0.48 * share(random));
+                    else
+                        trajectory.request(t, kind < 0.94 ? "upper_amplitude" : "lower_amplitude",
+                                           250 * share(random));
+                }
+                const double h = trajectory.sample(t).position;
+                outside = std::max({outside, low - h, h - high});
+            }
+        }
+        printf("    furthest outside the usable range: %.1f mm\n", outside);
+        UT_CHECK(outside <= 1);
+    }
+}
+
+void test_change_delay() {
+    UT_CASE("a change starts right after the targets already handed out") {
+        for (const Model& model : {Model{}, SYNTHETIC_RIG}) {
+            Trajectory trajectory(CONFIG, model);
+            const double horizon = CONFIG.horizon_ms / 1000.0, change = 10;
+            // The board plays the newest message for every moment; so does `played`.
+            std::map<long long, TargetPoint> played;
+            auto message = [&](long long ms) {
+                played.erase(played.lower_bound(ms), played.end());
+                for (int ahead = 0; ahead <= CONFIG.horizon_ms; ahead += CONFIG.point_interval_ms)
+                    played[ms + ahead] = trajectory.point((ms + ahead) / 1000.0);
+            };
+            for (int i = 0; i < 30; ++i)
+                message(std::llround(1000 * (change - (29 - i) / CONFIG.send_rate_hz)));
+            UT_CHECK(trajectory.request(change + 0.001, "centre", 700.0).accepted);
+            UT_CHECK(trajectory.events()[trajectory.events().size() - 2] <=
+                     change + horizon + 1e-9);
+            for (int i = 1; i < 60; ++i)
+                message(std::llround(1000 * (change + i / CONFIG.send_rate_hz)));
+            // The feed-forward the board plays is still the speed the motion needs, in time.
+            double worst = 0;
+            for (auto& [ms, point] : played) {
+                const Motion m = trajectory.sample(ms / 1000.0 + model.tau_bottom);
+                const double needed =
+                    model.required_rpm(m.acceleration, m.velocity) - model.hover_rpm;
+                worst = std::max(worst, std::fabs(point.feed_forward - needed));
+            }
+            printf("    feed-forward played within %.1f rpm of the speed needed\n", worst);
+            UT_CHECK(worst <= 0.51);  // whole rpm
+        }
     }
 }
 
@@ -1514,6 +1730,9 @@ int main(int count, char** values) {
     test_formulas();
     test_setting_changes();
     test_dragged_centre();
+    test_whipped_centre();
+    test_hard_hand();
+    test_change_delay();
     test_refusals();
     test_target_stream();
     test_board_address();
