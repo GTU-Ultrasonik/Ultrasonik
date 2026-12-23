@@ -39,6 +39,7 @@ void m1_ctrl_init(m1_ctrl_t *c, uint32_t session, uint32_t now_us)
     m1_pi_init(&c->pi, M1_KP_DEFAULT, M1_KI_DEFAULT);
     c->pi.out_max = (float)M1_POWER_MAX_PM;
     c->rate_rpm_s = M1_RATE_DEFAULT_RPM_S;
+    c->spinup_us = M1_SPINUP_US;
     c->power_limit_pm = (float)M1_POWER_MAX_PM;
     c->state = M1_OFF;           /* power-up and reset: outputs off */
     c->fault = M1F_POWER_UP;
@@ -105,6 +106,7 @@ static void update(m1_ctrl_t *c, uint32_t now)
             want = m1_pi_step(&c->pi, c->rpm_sp, m1_speed_last(&c->speed), dt);
         else
             want = m1_curve_power(&c->pi.curve, c->rpm_sp) + c->pi.integ;
+        if (want < c->pi.out_min) want = c->pi.out_min;     /* a running blower keeps its lowest power */
     }
     /* fixed limits, whatever was asked: absolute maximum and the power rate limit */
     want = clampf(want, 0.0f, c->power_limit_pm);
@@ -246,8 +248,9 @@ void m1_ctrl_tick(m1_ctrl_t *c, uint32_t now)
         int32_t on_for_s = since(now, c->on_since_us);      /* on_since_us may be a pulse time just after now */
         uint32_t on_for = on_for_s < 0 ? 0u : (uint32_t)on_for_s;
         if (c->speed.pulses == 0) {
-            if (on_for >= M1_SPINUP_US) latch(c, M1_FAULT, M1F_NO_SPEED_AT_START);
-        } else if (m1_speed_since_pulse_us(&c->speed, now) >= M1_SIGNAL_LOSS_US) {
+            if (on_for >= c->spinup_us) latch(c, M1_FAULT, M1F_NO_SPEED_AT_START);
+        } else if (on_for >= c->spinup_us && m1_speed_since_pulse_us(&c->speed, now) >= M1_SIGNAL_LOSS_US) {
+            /* during the start-up time the first turns may be further apart than this */
             latch(c, M1_FAULT, M1F_SPEED_LOST);
         }
     }

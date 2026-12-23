@@ -17,6 +17,7 @@
 #define PIN_BOTTOM_PWM 25
 #define PIN_BOTTOM_EN 27
 #define PIN_TOP_PWM 26
+#define BOTTOM_PWM_INVERTED 1 /* GPIO25 -> 1k -> BC337 -> blower PWM wire: pin high = wire low = slow */
 #define PIN_TOP_EN 14
 #define PWM_FREQ_HZ 25000
 #define PWM_BITS 10
@@ -26,6 +27,7 @@
 /* Bottom blower speed signal (open collector, 2 pulses per turn): input-only pin,
  * external pull-up to 3.3 V on the driver board (and RC filter against noise). */
 #define PIN_TACH 34
+#define TACH_MIN_PERIOD_US 1000u /* closer pulses are noise: 6000 rpm is one pulse every 5000 us */
 
 /* E-stop state (the E-stop cuts the supply in hardware; this is only the report).
  * NC contact to GND with external pull-up: pressed = contact open = HIGH. */
