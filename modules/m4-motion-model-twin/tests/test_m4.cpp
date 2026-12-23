@@ -236,6 +236,9 @@ void test_python_reference(const fs::path& file) {
             }
             if (op == "point") {
                 TargetPoint p = trajectory->point(r["t"].number());
+                // The Python code also kept the part it read ahead for the feed-forward.
+                const Model& model = trajectory->model();
+                trajectory->sample(r["t"].number() + std::max(model.tau_bottom, model.tau_top));
                 worst = std::max(worst, std::fabs(p.height - r["h"].number()));
                 bool same = std::abs(p.feed_forward - r["ff"].whole()) <= 1 &&
                             p.assist == r["assist"].whole();
@@ -440,6 +443,39 @@ void test_hard_hand() {
         }
         printf("    furthest outside the usable range: %.1f mm\n", outside);
         UT_CHECK(outside <= 1);
+    }
+}
+
+void test_change_delay() {
+    UT_CASE("a change starts right after the targets already handed out") {
+        for (const Model& model : {Model{}, SYNTHETIC_RIG}) {
+            Trajectory trajectory(CONFIG, model);
+            const double horizon = CONFIG.horizon_ms / 1000.0, change = 10;
+            // The board plays the newest message for every moment; so does `played`.
+            std::map<long long, TargetPoint> played;
+            auto message = [&](long long ms) {
+                played.erase(played.lower_bound(ms), played.end());
+                for (int ahead = 0; ahead <= CONFIG.horizon_ms; ahead += CONFIG.point_interval_ms)
+                    played[ms + ahead] = trajectory.point((ms + ahead) / 1000.0);
+            };
+            for (int i = 0; i < 30; ++i)
+                message(std::llround(1000 * (change - (29 - i) / CONFIG.send_rate_hz)));
+            UT_CHECK(trajectory.request(change + 0.001, "centre", 700.0).accepted);
+            UT_CHECK(trajectory.events()[trajectory.events().size() - 2] <=
+                     change + horizon + 1e-9);
+            for (int i = 1; i < 60; ++i)
+                message(std::llround(1000 * (change + i / CONFIG.send_rate_hz)));
+            // The feed-forward the board plays is still the speed the motion needs, in time.
+            double worst = 0;
+            for (auto& [ms, point] : played) {
+                const Motion m = trajectory.sample(ms / 1000.0 + model.tau_bottom);
+                const double needed =
+                    model.required_rpm(m.acceleration, m.velocity) - model.hover_rpm;
+                worst = std::max(worst, std::fabs(point.feed_forward - needed));
+            }
+            printf("    feed-forward played within %.1f rpm of the speed needed\n", worst);
+            UT_CHECK(worst <= 0.51);  // whole rpm
+        }
     }
 }
 
@@ -1696,6 +1732,7 @@ int main(int count, char** values) {
     test_dragged_centre();
     test_whipped_centre();
     test_hard_hand();
+    test_change_delay();
     test_refusals();
     test_target_stream();
     test_board_address();

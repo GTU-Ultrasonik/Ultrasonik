@@ -97,6 +97,7 @@ public:
     // Wave cycles counted up to t (a whole number is a trough); -1 without a wave.
     double phase(double t) const;
     const Settings& settings() const { return settings_; }
+    const Model& model() const { return model_; }
     const std::vector<double>& events() const { return events_; }  // starts and ends of changes
 
 private:
@@ -120,7 +121,8 @@ private:
     };
     CentreStep centre_step(double target, double from) const;
     double frequency_ramp(const WavePiece& wave, double cycles, double change) const;
-    double needed_rpm(double t);
+    Motion planned(double t) const;  // as sample(), but a later change may still alter it
+    double needed_rpm(double t) const;
     int assist_level(double t, double rpm) const;
 
     Config config_;
