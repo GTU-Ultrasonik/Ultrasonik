@@ -14,7 +14,6 @@ static const char *fsm_reason(m3_result_t r)
     case RES_REFUSED_ESTOP: return "estop";
     case RES_REFUSED_NO_TARGET: return "no_target";
     case RES_REFUSED_NO_FAN_STATE: return "no_fan_state";
-    case RES_REFUSED_NOT_GAME: return "not_game_mode";
     }
     return "?";
 }
@@ -60,7 +59,10 @@ static void set_param(m3_ctrl_t *c, const char *p, float v)
     if (!strcmp(p, "kp")) m3_pid_set_gains(&c->pid, v, c->pid.cfg.ki, c->pid.cfg.kd);
     else if (!strcmp(p, "ki")) m3_pid_set_gains(&c->pid, c->pid.cfg.kp, v, c->pid.cfg.kd);
     else if (!strcmp(p, "kd")) m3_pid_set_gains(&c->pid, c->pid.cfg.kp, c->pid.cfg.ki, v);
-    else if (!strcmp(p, "hover_rpm")) c->cfg.hover_rpm = v;
+    else if (!strcmp(p, "hover_rpm")) {
+        c->cfg.hover_rpm = v;
+        c->cfg.launch_rpm = v * M3_LAUNCH_FACTOR; /* the next launch starts from the new hover */
+    }
     else if (!strcmp(p, "target_mm")) m3_ctrl_set_hold_target(c, v);
     else if (!strcmp(p, "rate_rpm_s")) c->pid.cfg.rate_rpm_s = v;
     else if (!strcmp(p, "n_min_rpm")) c->pid.cfg.n_min = v;
@@ -96,6 +98,13 @@ m3_ack_t m3_command_apply(m3_ctrl_t *c, const m3_command_t *cmd, uint32_t now)
         if (flying(c)) return ack(cmd, false, m3_cmd_result_name(CMD_WRONG_STATE));
         c->game_mode = cmd->mode == MODE_GAME;
         c->mode = (uint8_t)cmd->mode;
+        /* a new mode starts without an old game's knob, zone or score */
+        c->have_game = false;
+        c->game_knob_pm = 0;
+        c->game_zone = 0;
+        c->game_in_zone = false;
+        c->game_phase = 0;
+        c->game_score = 0;
         return ack(cmd, true, "ok");
     case CMDK_SET: {
         m3_ack_t a = ack(cmd, false, "");
@@ -118,12 +127,6 @@ m3_ack_t m3_command_apply(m3_ctrl_t *c, const m3_command_t *cmd, uint32_t now)
     return ack(cmd, false, m3_cmd_result_name(CMD_UNKNOWN_COMMAND));
 }
 
-float m3_game_level_mm(const m3_ctrl_t *c, uint8_t level)
-{
-    float lo = c->cfg.range_lo_mm, hi = c->cfg.range_hi_mm;
-    return lo + (hi - lo) * (float)level / (float)(M3_GAME_LEVELS - 1u);
-}
-
 m3_game_result_t m3_command_game_out(m3_ctrl_t *c, uint32_t session, uint32_t seq, const ct_game_out_t *m,
                                      uint32_t now)
 {
@@ -132,11 +135,15 @@ m3_game_result_t m3_command_game_out(m3_ctrl_t *c, uint32_t session, uint32_t se
         c->n_game_ignored++;
         return GAME_IGNORED_NOT_GAME;
     }
-    if (m->target_level >= M3_GAME_LEVELS) return GAME_BAD_LEVEL;
+    /* zone, in_zone and score are for status; knob_pm drives the blower while playing
+     * (m3_ctrl.c, contract Section 8). */
+    c->game_zone = m->zone;
+    c->game_in_zone = m->in_zone != 0u;
     c->game_phase = m->phase;
     c->game_score = m->score;
-    m3_tbuf_set_hold(&c->tbuf, m3_game_level_mm(c, m->target_level));
-    if (m->hit && flying(c)) m3_ctrl_event(c, EV_GAME_HIT, now);
+    c->game_knob_pm = m->knob_pm;
+    c->have_game = true;
+    c->game_rx_ms = now;
     return GAME_APPLIED;
 }
 
@@ -150,8 +157,15 @@ void m3_build_game_in(
         c->game_height_valid &&
         !m3_hgate_timed_out(&c->hgate, now_ms);
 
+    /* The ball rests on the grille at 0 mm. When it lands, a filtered height can run on
+     * below the grille for a few frames (the filter's speed carries it); the game board
+     * gets the ball's real floor instead. */
+    float h = c->h_used_mm;
+    if (h < 0.0f) h = 0.0f;
+    if (h > (float)INT16_MAX) h = (float)INT16_MAX;
+
     out->ball_mm = valid
-        ? (int16_t)c->h_used_mm
+        ? (int16_t)h
         : INT16_MIN;
 
     out->range_lo_mm =
@@ -182,7 +196,9 @@ bool m3_decode_game_out(
             out))
         return false;
 
-    if (out->hit > 1)
+    /* Out-of-range fields mean a broken or foreign sender: the whole message is dropped. */
+    if (out->zone >= CT_GAME_ZONES || out->in_zone > 1u ||
+        out->phase > CT_GAME_PHASE_OVER || out->knob_pm > CT_GAME_KNOB_MAX)
         return false;
 
     return true;

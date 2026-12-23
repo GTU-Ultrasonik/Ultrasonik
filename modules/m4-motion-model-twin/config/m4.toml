@@ -12,8 +12,10 @@ trajectory_port = 5006
 # Model program: listens for `status`, sends `model_height`.
 model_bind_host = "0.0.0.0"
 model_port = 5007
-# Control board (M3): destination of `target_points`. On the rig: the board's address.
-control_board_host = "127.0.0.1"
+# Control board (M3): destination of `target_points`. "auto": the address the board's `status` comes
+# from, as the board gets its address from the network (DHCP); no targets go out before the first
+# one. Or a fixed address, e.g. "192.168.1.40".
+control_board_host = "auto"
 control_board_port = 5005
 # Gateway (M5): destination of `ack`, `model_height` and a copy of `target_points`.
 gateway_host = "127.0.0.1"
@@ -28,6 +30,11 @@ horizon_ms = 200
 point_interval_ms = 20
 # Shortest duration of a smooth step of the centre height.
 centre_step_min_s = 1.0
+# The same while the centre is still moving to an earlier height: someone drags it, e.g. the phone
+# app's slider or the hand tracking. The ball then follows within a few tenths of a second. The
+# model's limits still apply, so a step the ball cannot follow takes longer. Shorter than 0.2 s
+# follows the coarse heights of a finger less smoothly.
+follow_step_min_s = 0.2
 # Shortest duration of a frequency change.
 frequency_ramp_min_s = 0.5
 # Shortest duration of the smooth stop of a wave.

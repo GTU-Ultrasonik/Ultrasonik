@@ -229,6 +229,7 @@ Config load_config(const fs::path& path) {
         .read("horizon_ms", c.horizon_ms)
         .read("point_interval_ms", c.point_interval_ms)
         .read("centre_step_min_s", c.centre_step_min_s)
+        .read("follow_step_min_s", c.follow_step_min_s)
         .read("frequency_ramp_min_s", c.frequency_ramp_min_s)
         .read("wave_stop_min_s", c.wave_stop_min_s)
         .finish();

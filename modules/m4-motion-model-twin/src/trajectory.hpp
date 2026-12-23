@@ -6,6 +6,9 @@
 // is two half-cosines: a rise from the trough to the peak and a fall to the next trough. Both have
 // zero velocity at their ends, so the wave has no corners.
 //
+// A new centre while the centre still moves to an earlier one (the phone app's slider, the hand
+// tracking) takes a shorter step, so the target keeps up with a stream of heights.
+//
 // Changes never make the target jump:
 //  - a new frequency is reached smoothly while the phase keeps counting;
 //  - a new amplitude, ratio or wave type waits for the next lowest point;

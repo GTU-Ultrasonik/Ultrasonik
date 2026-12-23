@@ -223,18 +223,27 @@ int send_command(const Config& config, const Arguments& arguments) {
 }
 
 void receive_targets(const Config& config, const Arguments& arguments) {
-    UdpSocket socket(config.control_board_host, config.control_board_port);
+    const bool automatic = config.control_board_host == "auto";
+    UdpSocket socket(automatic ? "127.0.0.1" : config.control_board_host,
+                     config.control_board_port);
     std::cout << "listening for target_points on port " << socket.port() << std::endl;
     const auto start = Clock::now();
     const double duration_ms = 1000 * arguments.number("--duration", 1e9);
     std::string datagram, log_text;
-    double last = -1, gap = 0, next_line = 1000;
+    double last = -1, gap = 0, next_line = 1000, next_status = 0;
     int count = 0;
     while (!stop) {
         const bool came = socket.receive(datagram, 50);
         const double now = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
         if (now > duration_ms)
             break;
+        if (automatic && now >= next_status) {
+            // As the board does: its status tells the trajectory program where the targets go.
+            const bool any = config.trajectory_host == "0.0.0.0";
+            socket.send(write_status(Status{}), any ? "127.0.0.1" : config.trajectory_host,
+                        config.trajectory_port);
+            next_status = now + 1000;
+        }
         if (came) {
             const auto points = read_target_points(Json(datagram));
             if (last >= 0)

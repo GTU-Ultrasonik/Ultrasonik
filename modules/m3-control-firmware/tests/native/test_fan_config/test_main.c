@@ -265,7 +265,7 @@ void test_fan_config_transmission_guards(void)
     ct_decoder_t decoder;
     ct_decoder_init(&decoder);
 
-    ct_frame_t received;
+    ct_frame_t received = {0};
     bool ok = false;
 
     for (size_t i = 0; i < len; i++)

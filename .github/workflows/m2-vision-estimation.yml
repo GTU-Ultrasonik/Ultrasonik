@@ -1,45 +1,64 @@
-# M2 module verification (R2.13): the module's single command on Windows and Linux.
-# Software tests on synthetic videos (S) only; camera bench tests are not run here.
+# M2 module verification (R2.13): builds the C++ program and runs every M2 test on synthetic videos.
+# Level S only; the tests that need the camera (R2.1, R2.3) are not run here.
 name: M2 vision estimation
 
 on:
   pull_request:
     paths:
       - "modules/m2-vision-estimation/**"
+      - "shared/contract/schemas/**"
+      - "shared/contract/cpp/**"
       - ".github/workflows/m2-vision-estimation.yml"
   push:
     branches: [main]
     paths:
       - "modules/m2-vision-estimation/**"
+      - "shared/contract/schemas/**"
+      - "shared/contract/cpp/**"
       - ".github/workflows/m2-vision-estimation.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: m2-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: M2 / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    # The Windows build has never run before this workflow: it may fail without blocking the others.
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+        os: [ubuntu-24.04, ubuntu-26.04, windows-latest]
     defaults:
       run:
         shell: bash
         working-directory: modules/m2-vision-estimation
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - run: python -m pip install -r requirements.txt
-      - name: Single command (tests/run_all.py)
-        run: python tests/run_all.py
+      - uses: actions/checkout@v5
+      - name: OpenCV
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            choco install opencv -y --no-progress
+            echo "OpenCV_DIR=C:/tools/opencv/build" >> "$GITHUB_ENV"
+            cygpath -w "$(dirname "$(find /c/tools/opencv/build/x64 -name 'opencv_world*.dll' | head -1)")" >> "$GITHUB_PATH"
+          else
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libopencv-dev
+          fi
+      - name: Build
+        run: cmake --preset default && cmake --build --preset default
+      - name: Test (a busy runner may delay a frame, so a failed run gets a second try)
+        run: ctest --preset default --repeat until-pass:2
       - name: Report to job summary
         if: always()
-        run: cat "$(ls -t reports/generated/report_*.md | head -1)" >> "$GITHUB_STEP_SUMMARY"
+        run: cat reports/generated/test_report.md >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

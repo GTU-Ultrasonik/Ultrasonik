@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <unity.h>
 
+#include "m3_command.h"
 #include "m3_ctrl.h"
 #include "../../../standins/m2/m2_standin.h"
 #include "m3_plant.h"
@@ -45,6 +46,14 @@ typedef struct {
     bool filt_off;       /* filtered height invalid (R3.6 raw fallback) */
     /* receive times a few ms ahead of the next message's, as two rx tasks on the board give */
     uint32_t fs_ahead_ms, h_ahead_ms;
+    /* CR-M1-03: enabled fan_cmd with 1-799 rpm, and the lowest enabled rpm above 0 */
+    int low_rpm_cmds;
+    uint16_t min_on_rpm;
+    /* zone game board stand-in (contract Section 8): game_out every 33 ms while game_on */
+    bool game_on;
+    uint8_t game_phase;
+    uint16_t game_knob;
+    uint32_t game_seq;
 } sim_t;
 
 static sim_t S;
@@ -53,6 +62,10 @@ static void on_cmd(const ct_fan_cmd_t *cmd, uint32_t seq)
 {
     if (S.cmds_sent && seq != S.last_seq + 1) S.seq_ok = false;
     if (S.cmds_sent && S.t_ms - S.last_cmd_ms > S.max_gap_ms) S.max_gap_ms = S.t_ms - S.last_cmd_ms;
+    if ((cmd->flags & CT_FCMD_ENABLE) && cmd->bottom_rpm > 0) {
+        if (cmd->bottom_rpm < M3_BLOWER_ON_MIN_RPM) S.low_rpm_cmds++;
+        if (cmd->bottom_rpm < S.min_on_rpm) S.min_on_rpm = cmd->bottom_rpm;
+    }
     S.last_cmd = *cmd;
     S.last_seq = seq;
     S.last_cmd_ms = S.t_ms;
@@ -93,6 +106,12 @@ static void sim_init_model(float target, const m3_plant_params_t *truth)
     m2si_init(&S.m2f);
     S.filt_off = false;
     S.fs_ahead_ms = S.h_ahead_ms = 0;
+    S.low_rpm_cmds = 0;
+    S.min_on_rpm = 0xFFFF;
+    S.game_on = false;
+    S.game_phase = CT_GAME_PHASE_PLAYING;
+    S.game_knob = 0;
+    S.game_seq = 0;
     for (int i = 0; i < 64; i++) S.delayed_h[i] = 0.0f;
 }
 
@@ -114,6 +133,11 @@ static void sim_step(void)
     m3_plant_step(&S.plant, rpm, 0.001f);
     if (S.stuck_mm > 0.0f) { S.plant.h_mm = S.stuck_mm; S.plant.v_mm_s = 0.0f; }
     S.delayed_h[S.t_ms % 64] = S.plant.h_mm;
+
+    if (S.game_on && S.t_ms % 33 == 0) {
+        ct_game_out_t g = {2, 0, S.game_phase, 0, S.game_knob};
+        m3_command_game_out(&S.ctl, 7, S.game_seq++, &g, S.t_ms);
+    }
 
     if (S.fs_on && S.t_ms % 10 == 0) { /* M1 fan_state 100 Hz */
         ct_fan_state_t fs = {(uint16_t)S.plant.rpm, 0, 0, S.m1_state, 0, S.last_seq};
@@ -496,6 +520,106 @@ void test_R3_9_dropped_frames_really_dropped(void)
     TEST_ASSERT_TRUE(r.run);
 }
 
+/* CR-M1-03: the ball is held far above its target (a hand on it), so the PID asks for
+ * the lowest speed it can. While running, M3 never sends 1-799 rpm: it stays at n_min. */
+void test_CR_M1_03_ball_held_above_target_never_1_to_799_rpm(void)
+{
+    sim_init(300);
+    TEST_ASSERT_EQUAL_FLOAT((float)M3_BLOWER_ON_MIN_RPM, S.ctl.pid.cfg.n_min);
+    reset_and_start();
+    run_ms(4000);
+    TEST_ASSERT_EQUAL(ST_RUN, S.ctl.fsm.state);
+    S.stuck_mm = 850.0f; /* 550 mm above the target */
+    run_ms(8000);
+    TEST_ASSERT_EQUAL(ST_RUN, S.ctl.fsm.state);
+    TEST_ASSERT_EQUAL_INT(0, S.low_rpm_cmds);
+    /* the output sits on the floor (anti-windup stops I a few rpm above it) */
+    TEST_ASSERT_UINT16_WITHIN(10, M3_BLOWER_ON_MIN_RPM + 10, S.min_on_rpm);
+    TEST_ASSERT_UINT16_WITHIN(10, M3_BLOWER_ON_MIN_RPM + 10, S.last_cmd.bottom_rpm);
+    TEST_ASSERT_TRUE(S.last_cmd.flags & CT_FCMD_ENABLE);
+    m3_ctrl_event(&S.ctl, EV_STOP, S.t_ms); /* off is still 0 rpm with enable cleared */
+    run_ms(20);
+    TEST_ASSERT_FALSE(S.last_cmd.flags & CT_FCMD_ENABLE);
+    TEST_ASSERT_EQUAL_UINT16(0, S.last_cmd.bottom_rpm);
+}
+
+/* Runs until the last fan_cmd's rpm equals want, at most max_ms; returns the time taken. */
+static uint32_t run_until_rpm(uint16_t want, uint32_t max_ms)
+{
+    uint32_t t0 = S.t_ms;
+    while (S.last_cmd.bottom_rpm != want && S.t_ms - t0 < max_ms) sim_step();
+    return S.t_ms - t0;
+}
+
+static void game_mode_and_start(void)
+{
+    sim_init(500);
+    m3_command_t mode = {CMDK_MODE, 1, MODE_GAME, 0, 0.0f};
+    TEST_ASSERT_TRUE(m3_command_apply(&S.ctl, &mode, 0).ok);
+    S.game_on = true;
+    reset_and_start();
+    TEST_ASSERT_EQUAL(ST_RUN, S.ctl.fsm.state); /* no launch in game mode */
+}
+
+void test_CR_M3_02_game_knob_drives_the_bottom_blower(void)
+{
+    game_mode_and_start();
+    run_ms(300); /* knob 0: enabled, 0 rpm, the ball rests on the grille */
+    TEST_ASSERT_TRUE(S.last_cmd.flags & CT_FCMD_ENABLE);
+    TEST_ASSERT_EQUAL_UINT16(0, S.last_cmd.bottom_rpm);
+
+    S.game_knob = 500; /* 800 + 500 x 5000 / 1000 = 3300 rpm, through the 8000 rpm/s rate limit */
+    uint32_t t0 = S.t_ms;
+    while (S.last_cmd.bottom_rpm == 0 && S.t_ms - t0 < 100) sim_step();
+    TEST_ASSERT_EQUAL_UINT16(M3_BLOWER_ON_MIN_RPM, S.last_cmd.bottom_rpm); /* starts at 800, not 1-799 */
+    run_ms(100);
+    TEST_ASSERT_UINT16_WITHIN(250, 1600, S.last_cmd.bottom_rpm); /* ~800 + 8000 rpm/s x 0.1 s */
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(600, run_until_rpm(3300, 600));
+    TEST_ASSERT_EQUAL_UINT16(3300, S.last_cmd.bottom_rpm);
+    run_ms(1500);
+    TEST_ASSERT_EQUAL_UINT16(3300, S.last_cmd.bottom_rpm);
+    TEST_ASSERT_TRUE(S.plant.h_mm > 100.0f); /* above hover: the ball flew up */
+
+    S.game_phase = CT_GAME_PHASE_OVER; /* any phase but playing: 0 rpm at once, still Run */
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(60, run_until_rpm(0, 200));
+    TEST_ASSERT_EQUAL(ST_RUN, S.ctl.fsm.state);
+    TEST_ASSERT_TRUE(S.last_cmd.flags & CT_FCMD_ENABLE);
+
+    S.game_phase = CT_GAME_PHASE_PLAYING;
+    S.game_knob = 1000;
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(900, run_until_rpm(5800, 1500)); /* full knob = n_max */
+
+    S.game_on = false; /* the game board goes silent: the knob counts as 0 after 200 ms */
+    uint32_t silent = run_until_rpm(0, 500);
+    TEST_ASSERT_TRUE(silent >= 160);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(260, silent);
+    TEST_ASSERT_EQUAL(ST_RUN, S.ctl.fsm.state);
+
+    TEST_ASSERT_EQUAL_INT(0, S.low_rpm_cmds);
+    TEST_ASSERT_EQUAL_UINT32(0, S.warn_at_ms); /* no stuck warning in game mode */
+    m3_ctrl_event(&S.ctl, EV_STOP, S.t_ms);
+    run_ms(20);
+    TEST_ASSERT_EQUAL(ST_IDLE, S.ctl.fsm.state);
+    TEST_ASSERT_FALSE(S.last_cmd.flags & CT_FCMD_ENABLE);
+}
+
+void test_CR_M3_02_game_height_loss_still_faults_within_200ms(void)
+{
+    game_mode_and_start();
+    S.game_knob = 600;
+    run_ms(2000);
+    TEST_ASSERT_TRUE(S.last_cmd.bottom_rpm > 0);
+    uint32_t last_real = S.ctl.hgate.last_real_ms;
+    S.heights_on = false;
+    S.fault_at_ms = 0;
+    run_ms(400);
+    TEST_ASSERT_EQUAL(ST_FAULT, S.ctl.fsm.state);
+    TEST_ASSERT_EQUAL(CAUSE_NO_HEIGHT, S.ctl.fsm.cause);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(200, S.fault_at_ms - last_real);
+    TEST_ASSERT_FALSE(S.last_cmd.flags & CT_FCMD_ENABLE);
+    TEST_ASSERT_EQUAL_UINT16(0, S.last_cmd.bottom_rpm);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -513,5 +637,8 @@ int main(void)
     RUN_TEST(test_R3_11_fan_state_lost_10_times_fault_within_100ms);
     RUN_TEST(test_R3_11_stuck_ball_warning_within_3500ms_no_fault);
     RUN_TEST(test_R3_11_steady_hold_near_top_no_warning);
+    RUN_TEST(test_CR_M1_03_ball_held_above_target_never_1_to_799_rpm);
+    RUN_TEST(test_CR_M3_02_game_knob_drives_the_bottom_blower);
+    RUN_TEST(test_CR_M3_02_game_height_loss_still_faults_within_200ms);
     return UNITY_END();
 }
