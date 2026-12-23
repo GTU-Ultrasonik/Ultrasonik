@@ -61,8 +61,15 @@ CI: `.github/workflows/m3-control-firmware.yml` runs both on Linux and Windows.
 ```
 build/Release/m3_hil --scenario step --seed 13
 build/Release/m3_hil --scenario hold --noise-mm 5 --drop 0.05 --duration 35
+build/Release/m3_hil --scenario hold --plant-params ../m4-motion-model-twin/data/model_parameters.json
 build/Release/m3_hil --help
 ```
+`--plant-params` flies the ball of M4's model file (`hover_rpm`, `terminal_velocity_mm_s`, `tau_bottom_s`,
+written by `m4 fit`); a file it cannot use is refused. Without it the ball is the textbook one the gains
+were tuned on (6 m/s of air at hover). The ball inside `esp32_simball` is M4's demo model (1.7 m/s), so
+M4's feed-forward fits it. Neither was measured on the rig: with a real ball that needs faster air than
+M4's model says, M4's feed-forward is too large, so fit the model to M1's data first.
+
 It prints each check (PASS/FAIL) and the result as JSON, writes JSON, CSV and SVG to `--output-dir`
 (`reports/generated`), and exits 0 only if every check passed.
 
