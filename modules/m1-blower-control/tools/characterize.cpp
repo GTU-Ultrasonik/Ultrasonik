@@ -28,6 +28,16 @@ namespace m1 {
 
 namespace {
 
+// Blower plan. The real blower needs about 10 s from rest to full speed and 2 to 4 s for a 10 % step in power
+// (measured on 23 December 2026), so every level is held until the speed is steady.
+constexpr double CURVE_LEVEL_S = 6.0;
+constexpr double SWEEP_LEVEL_S = 5.0;
+constexpr double SPINUP_S = 12.0;
+constexpr double STEP_PRE_S = 8.0;         // also from rest
+constexpr double STEP_S = 8.0;
+constexpr int STEADY_MS = 1000;            // the last part of a level, used for its mean speed
+constexpr double STANDSTILL_MAX_S = 20.0;  // a stop waits at most this long for 0 rpm
+
 // Ball plan: every leg ends early when the ball has moved far enough, so it never leaves the tube.
 constexpr double BALL_TRAVEL_MM = 100;    // each leg moves the ball about this far
 constexpr double BALL_LEG_MAX_S = 3.0;
@@ -173,10 +183,12 @@ void Characterizer::ensure_armed() {
     }
 }
 
-// Bottom blower off, armed, until it has coasted down.
+// Bottom blower off, armed, for at least `seconds` and until it stands still.
 void Characterizer::stop(double seconds) {
     ensure_armed();
     m3_.hold(0, seconds);
+    for (int i = cycles(STANDSTILL_MAX_S); i > 0 && m3_.last().rpm > 0; --i)
+        m3_.send(0);
 }
 
 void Characterizer::new_run(const std::string& test) {
@@ -224,23 +236,28 @@ std::vector<Characterizer::Sample> Characterizer::trace(int rep, const std::stri
 void Characterizer::speed_curve(int rep) {
     stop();
     new_run("speed_curve");
-    for (int pm : CURVE_POWERS) {
+    Table rows;
+    // From high to low: a blower that already turns keeps turning at a power that may not start it.
+    for (auto level = CURVE_POWERS.rbegin(); level != CURVE_POWERS.rend(); ++level) {
+        const int pm = *level;
         ensure_armed();
-        const auto samples = trace(rep, "curve_" + text(pm), pm, 1.5, 0, true);
+        const auto samples = trace(rep, "curve_" + text(pm), pm, CURVE_LEVEL_S, 0, true);
         double sum = 0, squares = 0;
         int n = 0;
         for (const Sample& s : samples) {
-            if (s.t_ms >= samples.back().t_ms - 500) {
+            if (s.t_ms >= samples.back().t_ms - STEADY_MS) {
                 sum += s.rpm;
                 ++n;
             }
         }
         const double mean = sum / n;
         for (const Sample& s : samples)
-            if (s.t_ms >= samples.back().t_ms - 500)
+            if (s.t_ms >= samples.back().t_ms - STEADY_MS)
                 squares += (s.rpm - mean) * (s.rpm - mean);
-        add("speed_curve.csv", {text(rep), text(pm), text(mean, 1), text(std::sqrt(squares / n), 1), text(n)});
+        rows.insert(rows.begin(), {text(rep), text(pm), text(mean, 1), text(std::sqrt(squares / n), 1), text(n)});
     }
+    for (Row& row : rows)
+        add("speed_curve.csv", std::move(row));
 }
 
 // M4's speed_sweep: the wanted speed steps through the whole range (closed loop).
@@ -248,7 +265,7 @@ void Characterizer::speed_sweep(int rep) {
     stop();
     new_run("speed_sweep");
     for (int rpm : sweep_speeds())
-        trace(rep, "sweep_" + text(rpm), rpm, 1.5);
+        trace(rep, "sweep_" + text(rpm), rpm, SWEEP_LEVEL_S);
 }
 
 void Characterizer::spin_up(int rep) {
@@ -256,7 +273,7 @@ void Characterizer::spin_up(int rep) {
         stop(3.0);  // from standstill
         const int target = RPM_MAX * percent / 100;
         new_run("spin_up");
-        const auto samples = trace(rep, "spinup_" + text(percent), target, 2.0);
+        const auto samples = trace(rep, "spinup_" + text(percent), target, SPINUP_S);
         const int t0 = samples.front().t_ms - 10;
         std::string first, t90;
         for (const Sample& s : samples) {
@@ -277,14 +294,14 @@ void Characterizer::speed_steps(int rep) {
         const std::string name = "step_" + text(from) + "_" + text(to);
         ensure_armed();
         new_run("speed_step");  // one run: the speed before and after
-        trace(rep, name + "_pre", r0, 2.0);
-        const auto samples = trace(rep, name, r1, 1.5);
+        trace(rep, name + "_pre", r0, STEP_PRE_S);
+        const auto samples = trace(rep, name, r1, STEP_S);
         const int t0 = samples.front().t_ms - 10;
         double overshoot = 0, error = 0;
         int n = 0;
         for (const Sample& s : samples) {
             overshoot = std::max<double>(overshoot, r1 > r0 ? s.rpm - r1 : r1 - s.rpm);
-            if (s.t_ms - t0 >= 1000) {
+            if (s.t_ms >= samples.back().t_ms - STEADY_MS) {
                 error += std::abs(s.rpm - r1);
                 ++n;
             }
@@ -297,7 +314,7 @@ void Characterizer::speed_steps(int rep) {
 void Characterizer::top_levels(int rep) {
     ensure_armed();
     new_run("top_levels");
-    trace(rep, "top_pre", RPM_MAX / 2, 1.5);
+    trace(rep, "top_pre", RPM_MAX / 2, STEP_PRE_S);
     for (int level = 0; level < TOP_LEVELS; ++level) {
         const Sample last = trace(rep, "top_" + text(level), RPM_MAX / 2, 1.0, level).back();
         add("top_levels.csv", {text(rep), text(level), text(last.top_pm), text(last.rpm), text(last.height)});

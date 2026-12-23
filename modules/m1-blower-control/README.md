@@ -84,7 +84,7 @@ The ESP32 firmware needs PlatformIO (`python -m pip install platformio==6.2.0`; 
 ### Characterization tool (R1.11)
 ```
 m1 characterize                          virtual board: blower plan, 3 repetitions, < 1 s
-m1 characterize --port COM7              real board (or the esp32_simblower build), real time, about 160 s
+m1 characterize --port COM7              real board (or the esp32_simblower build), real time, about 11 minutes
 m1 characterize --port COM7 --heights 5011 --plan ball --out <blower dataset folder>
                                          on the rig with M2's heights: ball tests, added to it
 m1 characterize --validate reports/generated/dataset_<time>
@@ -127,8 +127,13 @@ absurd limits, speed signal cut (fault), E-stop; each prints the expected and th
 console only; `m1 manual --save plot.svg` saves the last 20 s.
 
 ### Real board
-`pio run -e esp32 -t upload`. Wiring in `src/firmware/m1_pins.h` (provisional): M3 link on UART2 GPIO16/17,
-PWM 25 kHz on GPIO25 (bottom) / 26 (top), enables GPIO27 / 14, speed signal GPIO34 (pull-up on the driver board),
+`pio run -e esp32 -t upload` (M3 link on UART2). Two builds need only the USB cable:
+`esp32_bench` takes text commands in `pio device monitor` (`rpm 3000`, `on`, `off`, `power 60`, `status`), and
+`esp32_usb` puts the M3 link on USB for `m1 characterize --port ... --no-top` (about 11 minutes) and `m1 manual`.
+Without an E-stop, connect GPIO35 to GND, otherwise the board reports a pressed E-stop.
+The settings of the real blower (speed curve, kp 0.1, ki 0.2, 3 s start-up time) are in
+`src/core/m1_core/m1_real_blower.c/.h`; the simulated blower keeps its own. Wiring in `src/firmware/m1_pins.h` (provisional): M3 link on UART2 GPIO16/17,
+PWM 25 kHz on GPIO25 (bottom) / 26 (top), enables GPIO27 / 14, speed signal GPIO34 (pull-up on the driver board). The bottom PWM is inverted (BC337),
 E-stop state GPIO35, heartbeat GPIO32. The USB serial prints one status line per second.
 
 ## Requirement traceability
