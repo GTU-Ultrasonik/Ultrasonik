@@ -153,7 +153,7 @@ module checks the range again and answers with an `ack`.
 | `hover_rpm` | M3 | 500–6000 | rpm |
 | `target_mm` | M3 | 40–900 | mm |
 | `rate_rpm_s` | M3 | 100–20000 | rpm/s |
-| `n_min_rpm`, `n_max_rpm` | M3 | 0–3000, 1000–6000 | rpm |
+| `n_min_rpm`, `n_max_rpm` | M3 | 800–3000, 1000–6000 | rpm |
 | `obstacle_speed` | M3 | 1–10 | — |
 | `centre_mm` | M4 | 100–900 | mm |
 | `amp_up_mm`, `amp_down_mm` | M4 | 0–400 | mm |
