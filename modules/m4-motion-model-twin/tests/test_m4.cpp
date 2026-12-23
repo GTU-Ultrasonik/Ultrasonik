@@ -772,6 +772,32 @@ void test_fit() {
         result("R4.5", "every coefficient within 10 %",
                format("5 noisy datasets: largest error %.2f %%", worst), worst <= 10);
     }
+    UT_CASE("a weak top blower does not stop the fit") {
+        // The first step from the start values takes its strength to the limit 0, where its lag
+        // changes nothing: found with the dataset of M1's tool (180 rpm at full power).
+        Model weak = SYNTHETIC_RIG;
+        weak.hover_rpm = 3000;
+        weak.terminal_velocity = 2500;
+        weak.top_gain_rpm = 180;
+        weak.tau_top = 0.03;
+        for (unsigned seed : {1u, 2u, 3u}) {
+            const Model m = fit_model(characterize(weak, CONFIG.rig, seed)).model;
+            UT_CHECKF(std::fabs(m.hover_rpm / 3000 - 1) < 0.01, "%.1f", m.hover_rpm);
+            UT_CHECKF(std::fabs(m.terminal_velocity / 2500 - 1) < 0.1, "%.1f", m.terminal_velocity);
+            UT_CHECKF(std::fabs(m.top_gain_rpm / 180 - 1) < 0.1, "%.1f", m.top_gain_rpm);
+        }
+        // Without any effect of the top blower the ball is still fitted, and the model file can be
+        // read again.
+        weak.top_gain_rpm = 0;
+        for (unsigned seed : {1u, 2u, 3u}) {
+            const FitResult none = fit_model(characterize(weak, CONFIG.rig, seed));
+            UT_CHECKF(std::fabs(none.model.hover_rpm / 3000 - 1) < 0.01, "%.1f",
+                      none.model.hover_rpm);
+            UT_CHECKF(none.model.top_gain_rpm < 10, "%.1f", none.model.top_gain_rpm);
+            save_model(TEMP / "no_top_blower.json", none.model, "test", none.json());
+            UT_CHECK(load_model(TEMP / "no_top_blower.json").hover_rpm == none.model.hover_rpm);
+        }
+    }
     UT_CASE("R4.6 the fitted model predicts runs it has not seen") {
         const auto& s = synthetic();
         double error = prediction_error(s.fit.model, s.holdout);

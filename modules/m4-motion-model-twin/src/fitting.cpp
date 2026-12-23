@@ -209,6 +209,7 @@ struct Solution {
     double sum = 0;    // sum of the squared residuals
     size_t count = 0;  // how many residuals
     Matrix normal;     // the 4 x 4 matrix S below at the solution; its inverse is the covariance
+    std::vector<bool> felt;  // whether each shared unknown changes any residual at the solution
 };
 
 // Levenberg-Marquardt. The start velocity of a run changes only that run's residuals, so the normal
@@ -216,6 +217,8 @@ struct Solution {
 // own ones and a border B between them. Eliminating D leaves a system of at most 4 x 4:
 //     S = A - B D^-1 B^T
 // `scale` is the typical size of each shared unknown, `low` and `high` are its limits.
+// A shared unknown that changes nothing at the moment (the top blower's lag while its strength is
+// at its limit 0) keeps its value for that step; it is fitted on as soon as it matters again.
 Solution least_squares(const Residuals& residuals, Unknowns x, const Vector& low,
                        const Vector& high, double own_scale, double own_limit) {
     const size_t n = x.shared.size(), runs = x.own.size();
@@ -239,7 +242,7 @@ Solution least_squares(const Residuals& residuals, Unknowns x, const Vector& low
     };
 
     std::vector<Vector> now = residuals_of_all(x);  // always those of s.x
-    Solution s{x, sum_of(now), 0, {}};
+    Solution s{x, sum_of(now), 0, {}, {}};
     double damping = 1e-3;
     for (int iteration = 0; iteration < 100; ++iteration) {
         // Derivatives of every residual, then the blocks A, B, D and the right-hand sides.
@@ -274,6 +277,10 @@ Solution least_squares(const Residuals& residuals, Unknowns x, const Vector& low
             }
         }
 
+        s.felt.assign(n, true);
+        for (size_t i = 0; i < n; ++i)
+            s.felt[i] = A[i][i] > 0;
+
         auto eliminate = [&](double lambda, Vector& right) {
             Matrix S = A;
             right = a;
@@ -289,6 +296,9 @@ Solution least_squares(const Residuals& residuals, Unknowns x, const Vector& low
                         S[i][j] -= factor * B[k][j];
                 }
             }
+            for (size_t i = 0; i < n; ++i)
+                if (!s.felt[i])
+                    S[i][i] = 1;  // its row, column and right side are 0: the step leaves it alone
             return S;
         };
         Vector right;
@@ -499,10 +509,22 @@ FitResult fit_model(const std::vector<Run>& measured, double camera_delay_s, con
         covariance.push_back(solve(s.normal, unit));
     }
     for (size_t i = 0; i < n; ++i) {
+        if (!s.felt[i]) {
+            model.*wanted[i].value = start.*wanted[i].value;
+            fit.notes.push_back(
+                format("%s changes nothing in this dataset: kept from the start "
+                       "values",
+                       wanted[i].name));
+            continue;
+        }
         fit.fitted.push_back(wanted[i].name);
-        fit.relative_error[wanted[i].name] =
-            std::sqrt(covariance[i][i]) * scale[i] / std::fabs(s.x.shared[i]);
+        if (s.x.shared[i] != 0) {  // of 0 there is no error in per cent (the model file is JSON)
+            fit.relative_error[wanted[i].name] =
+                std::sqrt(covariance[i][i]) * scale[i] / std::fabs(s.x.shared[i]);
+        }
         for (size_t j = i + 1; j < n; ++j) {
+            if (!s.felt[j])
+                continue;
             double correlation = covariance[i][j] / std::sqrt(covariance[i][i] * covariance[j][j]);
             if (std::fabs(correlation) > 0.95) {
                 fit.notes.push_back(
