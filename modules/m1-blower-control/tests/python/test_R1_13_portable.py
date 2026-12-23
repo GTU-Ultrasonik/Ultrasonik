@@ -43,6 +43,6 @@ def test_R1_13_tool_and_board_over_the_frames(record):
         m3.hold(3000, 1.0)
         link.set_sim(SIM_NO_SIGNAL)
         m3.hold(3000, 0.5)
-        assert m3.last.state == 3 and m3.last.fault == 2
+        assert m3.last.state == 3 and m3.last.fault == 3
     finally:
         link.close()
