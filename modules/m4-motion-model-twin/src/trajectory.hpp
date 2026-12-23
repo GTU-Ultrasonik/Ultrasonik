@@ -88,6 +88,8 @@ public:
     Motion sample(double t);      // target at time t; later changes never alter it
     TargetPoint point(double t);  // target height, feed-forward and assist level at time t
     Decision request(double now, const std::string& parameter, const Value& value);
+    // Whether the last centre change starts only when the step on its way ends.
+    bool centre_waited() const { return centre_waited_; }
     // The setting in force; nothing for an unknown name.
     Value value_of(const std::string& parameter) const;
     void forget_before(double t);
@@ -110,6 +112,13 @@ private:
     void start_wave(const WaveShape& shape, double frequency, double from);
     void stop_wave(double from);
     void move_centre(double target, double from);
+    // The step of the centre to `target`. `gentle`: a small step on top of a running wave.
+    struct CentreStep {
+        SmoothStep step;
+        bool gentle;
+        bool waited;  // starts when the step on its way ends
+    };
+    CentreStep centre_step(double target, double from) const;
     double frequency_ramp(const WavePiece& wave, double cycles, double change) const;
     double needed_rpm(double t);
     int assist_level(double t, double rpm) const;
@@ -123,6 +132,7 @@ private:
     std::vector<double> events_;
     double sampled_until_ = 0;      // last moment handed out
     double centre_busy_until_ = 0;  // a quick centre step uses the range a wave would need
+    bool centre_waited_ = false;    // the last centre change waits for the step on its way
 };
 
 }  // namespace m4
