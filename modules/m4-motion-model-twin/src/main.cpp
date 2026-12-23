@@ -1,6 +1,7 @@
 // The m4 program. Every part of M4 is started from here:  m4 COMMAND [options]
 #include <csignal>
 #include <iostream>
+#include <memory>
 #include <thread>
 
 #include "programs.hpp"
@@ -204,22 +205,43 @@ int send_command(const Config& config, const Arguments& arguments) {
     if (arguments.words.size() != 3)
         throw Error("usage: m4 send SETTING VALUE");
     const std::string &setting = arguments.words[1], &value = arguments.words[2];
-    UdpSocket socket(config.gateway_host,
-                     config.gateway_port);  // the answer comes to the gateway's port
-    socket.send(
-        write_command(new_session_id(), 0, 1, setting, parse_number(value).value_or(Value(value))),
-        config.trajectory_host, config.trajectory_port);
-    std::string datagram;
-    if (!socket.receive(datagram, 500)) {
-        std::cout << "no answer within 500 ms (is the trajectory program running?)\n";
-        return 2;
+    std::unique_ptr<UdpSocket> socket;
+    try {
+        // The answer goes to the gateway's port, so the gateway must not be running.
+        socket = std::make_unique<UdpSocket>(config.gateway_host, config.gateway_port);
+    } catch (const Error&) {
+        throw Error(
+            format("port %d is in use: the gateway is running, so send the setting from "
+                   "the dashboard or the phone app",
+                   config.gateway_port));
     }
-    const Json message(datagram);
-    const Ack ack = read_ack(message);
-    std::cout << (ack.accepted ? "accepted: " + setting + " = " + show(ack.applied)
-                               : "refused: " + ack.why())
-              << '\n';
-    return ack.accepted ? 0 : 1;
+    const long long request = 1;
+    socket->send(write_command(new_session_id(), 0, request, setting,
+                               parse_number(value).value_or(Value(value))),
+                 config.trajectory_host, config.trajectory_port);
+    // Copies of target_points for the dashboard come to the same port: wait for the answer.
+    const auto deadline = Clock::now() + std::chrono::milliseconds(500);
+    std::string datagram;
+    while (Clock::now() < deadline) {
+        const double left =
+            std::chrono::duration<double, std::milli>(deadline - Clock::now()).count();
+        if (!socket->receive(datagram, left))
+            break;
+        const Json message(datagram);
+        if (read_header(message).type != "ack")
+            continue;
+        const Ack ack = read_ack(message);
+        if (ack.request_id != request)
+            continue;
+        const bool shown = !std::holds_alternative<std::monostate>(ack.applied);
+        std::cout << (ack.accepted
+                          ? "accepted: " + setting + " = " + (shown ? show(ack.applied) : value)
+                          : "refused: " + ack.why())
+                  << '\n';
+        return ack.accepted ? 0 : 1;
+    }
+    std::cout << "no answer within 500 ms (is the trajectory program running?)\n";
+    return 2;
 }
 
 void receive_targets(const Config& config, const Arguments& arguments) {
