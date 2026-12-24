@@ -29,6 +29,9 @@ int main(int argc, char **argv)
         fprintf(stderr, "m3_hil: %s\n", err);
         return 2;
     }
+    const m3_plant_params_t *ball = &run.rig.plant.p;
+    fprintf(stderr, "ball: hover speed %.0f rpm, air at hover %.2f m/s, blower lag %.3f s\n",
+            (double)m3_plant_hover_rpm(ball), (double)(m3_plant_hover_rpm(ball) * ball->k_air), (double)ball->tau_s);
     while (hil_run_step(&run)) {}
     bool pass = hil_run_finish(&run);
     for (unsigned i = 0; i < run.n_checks; i++)

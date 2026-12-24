@@ -485,7 +485,7 @@ void try_send_fan_config(uint32_t now)
     void sim_task(void *)
     {
         m3_plant_params_t pp;
-        m3_plant_default_params(&pp);
+        m3_plant_m4_demo_params(&pp); // the ball M4's feed-forward is computed for
         m3_plant_t plant;
         m3_plant_init(&plant, &pp);
         const uint32_t sim_session = esp_random();

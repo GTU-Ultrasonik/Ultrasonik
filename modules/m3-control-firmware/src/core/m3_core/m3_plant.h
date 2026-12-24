@@ -8,7 +8,9 @@
  *   force:   F = c_drag * (v_air - v_ball) * |v_air - v_ball|               (N)
  *   ball:    a = F / m - g ; stops on the bottom grille (0 mm) and top grille
  *
- * Coefficients are built-in textbook values until M4's fitted parameter file exists.
+ * Two sets of coefficients: the textbook ball the gains were tuned on (6 m/s air at hover), and
+ * M4's model, which M4's feed-forward is computed for. A ball that needs faster air than M4
+ * assumes gets too much feed-forward and overshoots, up to the top grille.
  */
 #ifndef M3_PLANT_H
 #define M3_PLANT_H
@@ -36,6 +38,12 @@ typedef struct {
 } m3_plant_t;
 
 void m3_plant_default_params(m3_plant_params_t *p);
+/* The same ball in M4's terms (its model file): hover_rpm, terminal_velocity_mm_s, tau_bottom_s.
+ * Mass, gravity and limits stay as they are in p. */
+void m3_plant_set_m4_model(m3_plant_params_t *p, float hover_rpm, float terminal_mm_s, float tau_s);
+/* M4's demo model (modules/m4-motion-model-twin/demo/model_parameters.json, a fit of synthetic
+ * data, not of the rig): the ball inside esp32_simball, so M4 and M3 fly the same one. */
+void m3_plant_m4_demo_params(m3_plant_params_t *p);
 void m3_plant_init(m3_plant_t *s, const m3_plant_params_t *p);
 void m3_plant_step(m3_plant_t *s, float rpm_cmd, float dt_s);
 /* Speed that holds the ball still (for the default model). */
