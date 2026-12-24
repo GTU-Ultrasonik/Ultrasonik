@@ -69,6 +69,7 @@ typedef struct {
     float bench_pm;
     /* settings (fan_config, clamped) */
     float rate_rpm_s;
+    uint32_t spinup_us;             /* start-up time before the speed faults are judged */
     float power_limit_pm;
     /* state */
     ct_m1_state_t state;
