@@ -78,6 +78,20 @@ Put the LED where the tube is (inside the green box of the window), because the 
 other. The test finds the LED by itself, switches it 320 times and passes when 20 repetitions agree within 5 ms. It
 prints the line for `config/m2_config.json`.
 
+### Connecting M3
+
+M3's ESP32 takes the heights on its **own USB port**: one USB cable from the laptop to the board, no adapter and no
+breadboard. With two boards on the laptop, `ls -l /dev/serial/by-id/` tells them apart.
+
+```
+build/m2 run --source synth:wave,h=500,amp=100,freq=0.2 --serial /dev/ttyUSB0      first without the camera
+build/m2 run --view --serial /dev/ttyUSB0                                          then with it, after `m2 calibrate`
+```
+
+Without a calibration every height is invalid, and M3 does not start the blowers. M2 opens the port with DTR and RTS off,
+so the board does not restart when M2 starts. Tried with M3's virtual board (`m3_fake_board`): all heights arrive, and M3
+asks M1 for more speed when the ball is below the target and for less when it is above.
+
 ## How it works
 
 ```
