@@ -601,6 +601,7 @@ static int replay_begin(gw_server *s)
     if (!s->replay_open) return 0;
     s->replay_start = ev_now_ms();
     s->have_first = 0;
+    s->first_pending = 1;
     return replay_read(s);
 }
 
@@ -608,6 +609,12 @@ static void on_replay(void *ud)
 {
     gw_server *s = (gw_server *)ud;
     if (!s->have_pending) return;
+    /* the replay clock starts when the first record really goes out: a slow start (browser
+     * connecting, disk) must not shift every later message against it (R5.6) */
+    if (s->first_pending) {
+        s->first_pending = 0;
+        s->replay_start = ev_now_ms();
+    }
     static uj_tok t[4096];
     uj_doc d;
     if (uj_parse(&d, s->pending_line, (size_t)s->pending_len, t, 4096) == UJ_OK) {

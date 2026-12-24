@@ -74,6 +74,7 @@ typedef struct {
     int replay_done;
     double replay_start, replay_first;
     int have_first;
+    int first_pending; /* the first record has not gone out yet */
     char *pending_line;
     long pending_len;
     int have_pending;
