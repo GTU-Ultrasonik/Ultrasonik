@@ -127,8 +127,13 @@ static void send_periodic(mock_modules *m, double now)
     uj_w_key(&w, "top_level"); uj_w_int(&w, 0);
     uj_w_key(&w, "m1_state"); uj_w_int(&w, flying ? UC_M1_STATE_RUN : UC_M1_STATE_ARMED);
     uj_w_key(&w, "m1_fault_code"); uj_w_int(&w, UC_M1_FAULT_NONE);
-    uj_w_key(&w, "game_phase"); uj_w_int(&w, 0);
-    uj_w_key(&w, "game_score"); uj_w_int(&w, r->score);
+    int demo = m->zone_demo && r->mode == UC_M3_MODE_GAME;
+    uj_w_key(&w, "game_phase"); uj_w_int(&w, demo ? m->game.phase : 0);
+    uj_w_key(&w, "game_score"); uj_w_int(&w, demo ? m->game.score : r->score);
+    if (demo) {
+        uj_w_key(&w, "game_zone"); uj_w_int(&w, m->game.zone);
+        uj_w_key(&w, "game_in_zone"); uj_w_bool(&w, m->game.in_zone);
+    }
     uj_w_key(&w, "ball_stuck"); uj_w_bool(&w, 0);
     finish_send(m, &w, 1);
     begin(m, &w, buf, sizeof buf, 2, "target_points");
@@ -152,11 +157,29 @@ static void send_periodic(mock_modules *m, double now)
     finish_send(m, &w, 2);
 }
 
+/* Local preview only. The virtual player aims for the lit interval on the
+ * 100..900 mm rig. The board core owns countdown, hysteresis and scoring. */
+static void play_zone(mock_modules *m, uint32_t now)
+{
+    mock_rig *r = &m->rig;
+    game_t *g = &m->game;
+    if (r->mode != UC_M3_MODE_GAME || (r->state != UC_M3_STATE_LAUNCH && r->state != UC_M3_STATE_RUN))
+        return;
+    uc_game_in_t in = {(int16_t)(r->h + 0.5), 100, 900, 1, 3};
+    game_on_game_in(g, &in, now);
+    game_buttons(g, g->phase == UC_GAME_WAITING, false, now);
+    game_tick(g, now);
+    if (g->phase == UC_GAME_PLAYING)
+        r->target = (game_strip_mm(g, g->zone) + game_strip_mm(g, g->zone + 1)) * 0.5;
+    if (g->phase == UC_GAME_OVER) r->state = UC_M3_STATE_IDLE;
+}
+
 /* 60 Hz: integrate the plant in steps of at most 2 ms, then send */
 static void on_timer(void *ud)
 {
     mock_modules *m = (mock_modules *)ud;
     double now = ev_now_ms();
+    if (m->zone_demo) play_zone(m, (uint32_t)(uint64_t)now);
     double dt = (now - m->last_step) / 1000.0;
     if (dt > 0.1) dt = 0.1;
     int n = (int)ceil(dt / 0.002);
@@ -243,12 +266,17 @@ static void apply(mock_modules *m, int k, const uj_doc *d, ack_t *a)
         if (!strcmp(cmd, "start")) {
             if (r->state != UC_M3_STATE_IDLE) { a->reason = "wrong_state"; return; }
             r->state = UC_M3_STATE_LAUNCH;
+            if (m->zone_demo && r->mode == UC_M3_MODE_GAME) {
+                game_init(&m->game, NULL, ev_random32(), (uint32_t)(uint64_t)ev_now_ms());
+                r->target = 500;
+            }
             a->ok = 1; a->reason = "ok";
             return;
         }
         if (!strcmp(cmd, "stop")) {
             if (!flying) { a->reason = "wrong_state"; return; }
             r->state = UC_M3_STATE_IDLE;
+            if (m->zone_demo) game_init(&m->game, NULL, 0, 0);
             a->ok = 1; a->reason = "ok";
             return;
         }
