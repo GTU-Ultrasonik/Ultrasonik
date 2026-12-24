@@ -73,6 +73,13 @@ big steps and overshot ~30 %; with it: 30 → 70 % settles in 210 ms with 2 % ov
 model in ≤ 375 ms, ≤ 8 %. Step down (70 → 30 %) takes ~650 ms because a blower cannot brake (it coasts) — it is
 recorded, not judged; T1.1 only names the upward step. **Retune on the real blower** (`fan_config` sets kp/ki).
 
+**Real blower (23 December 2026).** Delta DATB0825B2S, bench, free outlet: 5760 rpm at full power, 4770 at the 90 %
+limit, about 10 s from rest to full speed. It changes speed at only 350 to 700 rpm/s, so the gains tuned on the
+simulated blower make it swing without end (in a model fitted to the measurement); kp 0.1 and ki 0.2 do not
+(`tests/native/test_real_blower`). M3 and M4 must count on this slow response.
+On the bench it held 2000, 3000 and 4000 rpm. While running it never gets less than 20 % power: at 4 % it stopped. A `fan_config` from M3, or `limit`,
+`kp`, `ki` in `m1 manual`, replaces these gains.
+
 **Feed-forward curve** is the simulated blower's curve inverted (`m1_curve_default`). Replace it with the measured
 `speed_curve.csv` once the real blower is characterized (`m1_ctrl_set_curve`; today it is compiled in).
 

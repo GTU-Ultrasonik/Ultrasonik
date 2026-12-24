@@ -18,7 +18,7 @@ namespace m1 {
 
 const std::vector<int> CURVE_POWERS = [] {
     std::vector<int> out;
-    for (int pm = 150; pm <= POWER_MAX_PM; pm += 75)
+    for (int pm = 225; pm <= POWER_MAX_PM; pm += 75)
         out.push_back(pm);
     return out;
 }();
