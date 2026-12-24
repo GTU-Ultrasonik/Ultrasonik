@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "hil_run.h"
+#include "host.h"
 #include "unity.h"
 
 static hil_run_t run;
@@ -308,6 +309,61 @@ void test_options_are_checked(void)
     TEST_ASSERT_FALSE(PARSES("--scenario", "estop", "--real-m1"));
 }
 
+/* --plant-params reads M4's model file; a file it does not understand is refused, not ignored */
+static bool plant_file(const char *json, m3_plant_params_t *p, char *err, size_t cap)
+{
+    const char *path = "reports/generated/test_hil/plant.json";
+    static hil_args_t a;
+    host_mkdirs("reports/generated/test_hil");
+    FILE *f = fopen(path, "wb");
+    TEST_ASSERT_NOT_NULL(f);
+    fputs(json, f);
+    fclose(f);
+    const char *const av[] = {"--plant-params", path};
+    bool ok = hil_args_parse(&a, 2, av, err, cap);
+    *p = a.plant;
+    return ok;
+}
+
+void test_plant_params_reads_m4s_model_file(void)
+{
+    m3_plant_params_t p;
+    char err[256];
+    TEST_ASSERT_TRUE_MESSAGE(plant_file("{\n  \"model\": \"ultrasonik-plant\",\n  \"version\": 1,\n  \"coefficients\": {\n"
+                                        "    \"hover_rpm\": 2840.4,\n    \"terminal_velocity_mm_s\": 1713.1,\n"
+                                        "    \"tau_bottom_s\": 0.1198,\n    \"top_gain_rpm\": 522.9,\n"
+                                        "    \"bottom_max_rpm\": 4300.0\n  },\n  \"fit\": {\"notes\": []}\n}\n",
+                                        &p, err, sizeof err), err);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 2840.4f, m3_plant_hover_rpm(&p));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.7131f, p.k_air * 2840.4f);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.1198f, p.tau_s);
+    m3_plant_params_t demo;
+    m3_plant_m4_demo_params(&demo); /* the ball in esp32_simball is this one */
+    TEST_ASSERT_FLOAT_WITHIN(1e-7f, demo.k_air, p.k_air);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, demo.c_drag, p.c_drag);
+    /* our own names still work, alone */
+    TEST_ASSERT_TRUE_MESSAGE(plant_file("{\"k_air\": 0.003, \"tau_s\": 0.2}", &p, err, sizeof err), err);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.003f, p.k_air);
+}
+
+void test_plant_params_refuses_what_it_cannot_use(void)
+{
+    static const char *const BAD[] = {
+        "{}", "{\"hover\": 3000}",
+        "{\"hover_rpm\": 3000}",                                    /* only a part of M4's model */
+        "{\"hover_rpm\": 3000, \"terminal_velocity_mm_s\": 0, \"tau_bottom_s\": 0.1}",
+        "{\"hover_rpm\": 3000, \"terminal_velocity_mm_s\": 1.7, \"tau_bottom_s\": 0.1}", /* m/s */
+        "{\"hover_rpm\": 3000, \"terminal_velocity_mm_s\": 1700, \"tau_bottom_s\": 0.1, \"k_air\": 0.002}",
+        "{\"k_air\": -1}"};
+    m3_plant_params_t p;
+    char err[256];
+    for (unsigned i = 0; i < sizeof BAD / sizeof BAD[0]; i++) {
+        TEST_ASSERT_FALSE_MESSAGE(plant_file(BAD[i], &p, err, sizeof err), BAD[i]);
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(err, "plant.json"), err); /* says which file */
+    }
+    TEST_ASSERT_FALSE(PARSES("--plant-params", "reports/generated/test_hil/no_such_file.json"));
+}
+
 void test_a_run_that_cannot_fly_fails(void)
 {
     BEGIN("--scenario", "hold", "--drop", "1", "--duration", "4", "--settle", "2", "--seed", "1");
@@ -327,6 +383,8 @@ int main(void)
     RUN_TEST(test_R3_13_m2_standin_smooths_less_than_m2_must);
     RUN_TEST(test_R3_13_m2_standin_tracks_worse_than_m2_must);
     RUN_TEST(test_options_are_checked);
+    RUN_TEST(test_plant_params_reads_m4s_model_file);
+    RUN_TEST(test_plant_params_refuses_what_it_cannot_use);
     RUN_TEST(test_a_run_that_cannot_fly_fails);
     return UNITY_END();
 }

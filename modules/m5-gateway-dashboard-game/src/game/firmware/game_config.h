@@ -12,9 +12,10 @@
 #define GAME_PIN_TX 17
 #define GAME_BAUD 115200
 
-/* Two buttons to GND, internal pull-ups: pressed = LOW. Either one starts a game. */
+/* Two buttons to GND, internal pull-ups: pressed = LOW. Either one starts a game.
+ * (B was GPIO33 before the strips got a pin each; GPIO33 is now the lowest strip.) */
 #define GAME_PIN_A 32
-#define GAME_PIN_B 33
+#define GAME_PIN_B 18
 
 /* Potentiometer 10k: ends to 3.3 V and GND, wiper to an ADC1 pin. It sets the bottom blower. */
 #define GAME_PIN_KNOB 34
@@ -24,16 +25,22 @@
 
 /* Active buzzer (TMB12A05, 5 V, ~30 mA) through a BC337: GPIO -> 220R -> base,
  * emitter to GND, collector to buzzer (-), buzzer (+) to 5 V. HIGH = sound. */
-#define GAME_PIN_BUZZER 25
+#define GAME_PIN_BUZZER 19 /* was GPIO25, now a strip */
 
 /* Power (CR-M1-04): the game board and its LEDs run from the laptop's USB, like M3's board;
  * the blower supply's 5 V converter is not used. USB gives 500 mA: about 150 mA for the
  * ESP32 and at most 300 mA for the LEDs (GAME_LED_BUDGET_MA).
- * 7 WS2812 strips of 8 beside the tube, one strip per boundary, chained.
- * GPIO -> 220R -> DIN of the first strip; 470 uF across 5 V / GND at the first strip. */
-#define GAME_PIN_LED 13
-#define GAME_LED_TOP_FIRST 0   /* 1 if the chain starts at the top strip */
-#define GAME_LED_SERPENTINE 0  /* 1 if every second strip in the chain runs the other way */
+ * 7 WS2812 strips of 8 beside the tube, one strip per boundary.
+ *
+ * As built: every strip has its own data pin (GPIO -> DIN of the strip), listed from the top
+ * strip down. The strips are not chained, so the direction inside a strip does not matter.
+ * GPIO12 is a boot-strapping pin: if the board does not start or cannot be flashed with the
+ * strips connected, move that strip to GPIO23 and change it here.
+ * Remove GAME_LED_PINS_TOP_FIRST to use one chain on GAME_PIN_LED instead. */
+#define GAME_LED_PINS_TOP_FIRST {13, 12, 14, 27, 26, 25, 33}
+#define GAME_PIN_LED 13        /* chain only: GPIO -> 220R -> DIN of the first strip */
+#define GAME_LED_TOP_FIRST 0   /* chain only: 1 if the chain starts at the top strip */
+#define GAME_LED_SERPENTINE 0  /* chain only: 1 if every second strip in the chain runs the other way */
 #define GAME_LED_BRIGHTNESS 64 /* 0-255: about 25 % (CR-M1-04, the board runs from the laptop's USB) */
 #define GAME_LED_BUDGET_MA 300 /* LED current limit: brightness drops when more LEDs are lit (countdown, end) */
 

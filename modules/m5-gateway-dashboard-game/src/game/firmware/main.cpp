@@ -4,7 +4,7 @@
  * and draws.
  *
  *   UART2  : game_in from the control board (M3); game_out back with the knob value
- *   GPIO   : two buttons, potentiometer, buzzer, 7 WS2812 strips of 8
+ *   GPIO   : two buttons, potentiometer, buzzer, 7 WS2812 strips of 8 (a pin each, or one chain)
  *   USB    : a one-line status every second for the person watching (115200)
  *
  * game_out is sent at once on every event (phase, zone, in-zone, score, knob change) and at
@@ -21,7 +21,45 @@
 #include "ultrasonik_contract.h"
 
 static HardwareSerial m3_link(2); /* to the control board */
+
+/* ---- LED output: one pin per strip (GAME_LED_PINS_TOP_FIRST) or one chain (GAME_PIN_LED) ---- */
+#ifdef GAME_LED_PINS_TOP_FIRST
+static const uint8_t led_pins_top_first[GAME_STRIPS] = GAME_LED_PINS_TOP_FIRST;
+static Adafruit_NeoPixel *leds[GAME_STRIPS]; /* index = strip, 0 = lowest */
+
+static void led_begin()
+{
+    for (unsigned s = 0; s < GAME_STRIPS; s++) {
+        leds[s] = new Adafruit_NeoPixel(GAME_STRIP_LEDS, led_pins_top_first[GAME_STRIPS - 1 - s], NEO_GRB + NEO_KHZ800);
+        leds[s]->begin();
+    }
+}
+static void led_brightness(uint8_t b)
+{
+    for (unsigned s = 0; s < GAME_STRIPS; s++) leds[s]->setBrightness(b);
+}
+static void led_set(unsigned s, unsigned l, uint8_t r, uint8_t g, uint8_t b) { leds[s]->setPixelColor(l, r, g, b); }
+static void led_clear()
+{
+    for (unsigned s = 0; s < GAME_STRIPS; s++) leds[s]->clear();
+}
+static void led_show()
+{
+    for (unsigned s = 0; s < GAME_STRIPS; s++) leds[s]->show(); /* 8 LEDs: about 0.25 ms each */
+}
+#else
 static Adafruit_NeoPixel strip(GAME_STRIPS * GAME_STRIP_LEDS, GAME_PIN_LED, NEO_GRB + NEO_KHZ800);
+
+static void led_begin() { strip.begin(); }
+static void led_brightness(uint8_t b) { strip.setBrightness(b); }
+static void led_set(unsigned s, unsigned l, uint8_t r, uint8_t g, uint8_t b)
+{
+    int i = game_led_index(s, l, GAME_LED_TOP_FIRST != 0, GAME_LED_SERPENTINE != 0);
+    if (i >= 0) strip.setPixelColor((uint16_t)i, r, g, b);
+}
+static void led_clear() { strip.clear(); }
+static void led_show() { strip.show(); /* about 1.7 ms; UART bytes wait in the hardware FIFO meanwhile */ }
+#endif
 
 static game_t game;
 static uc_decoder_t decoder;
@@ -147,31 +185,27 @@ static void draw(uint32_t now)
             p[2] = (uint8_t)c;
         }
     /* setBrightness before setting the pixels: every pixel is written again each frame */
-    strip.setBrightness(game_led_brightness((const uint8_t(*)[3])rgb, GAME_STRIPS * GAME_STRIP_LEDS,
-                                            GAME_LED_BRIGHTNESS, GAME_LED_BUDGET_MA));
+    led_brightness(game_led_brightness((const uint8_t(*)[3])rgb, GAME_STRIPS * GAME_STRIP_LEDS,
+                                       GAME_LED_BRIGHTNESS, GAME_LED_BUDGET_MA));
     for (unsigned s = 0; s < GAME_STRIPS; s++)
         for (unsigned l = 0; l < GAME_STRIP_LEDS; l++) {
-            int i = game_led_index(s, l, GAME_LED_TOP_FIRST != 0, GAME_LED_SERPENTINE != 0);
             const uint8_t *p = rgb[s * GAME_STRIP_LEDS + l];
-            if (i >= 0) strip.setPixelColor((uint16_t)i, p[0], p[1], p[2]);
+            led_set(s, l, p[0], p[1], p[2]);
         }
-    strip.show(); /* about 1.7 ms; UART bytes wait in the hardware FIFO meanwhile */
+    led_show();
 }
 
 /* Wiring check at power-up: the strips light one by one from the bottom to the top. */
 static void self_test()
 {
     for (unsigned s = 0; s < GAME_STRIPS; s++) {
-        strip.clear();
-        for (unsigned l = 0; l < GAME_STRIP_LEDS; l++) {
-            int i = game_led_index(s, l, GAME_LED_TOP_FIRST != 0, GAME_LED_SERPENTINE != 0);
-            strip.setPixelColor((uint16_t)i, Adafruit_NeoPixel::Color(0, 0, (uint8_t)(20 + 30 * s)));
-        }
-        strip.show();
+        led_clear();
+        for (unsigned l = 0; l < GAME_STRIP_LEDS; l++) led_set(s, l, 0, 0, (uint8_t)(20 + 30 * s));
+        led_show();
         delay(150);
     }
-    strip.clear();
-    strip.show();
+    led_clear();
+    led_show();
 }
 
 void setup()
@@ -183,8 +217,8 @@ void setup()
     analogReadResolution(12);
     Serial.begin(115200);
     m3_link.begin(GAME_BAUD, SERIAL_8N1, GAME_PIN_RX, GAME_PIN_TX);
-    strip.begin();
-    strip.setBrightness(GAME_LED_BRIGHTNESS);
+    led_begin();
+    led_brightness(GAME_LED_BRIGHTNESS);
     self_test();
     session = esp_random();
     seq = 0;

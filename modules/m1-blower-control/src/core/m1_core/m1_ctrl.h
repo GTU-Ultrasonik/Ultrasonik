@@ -27,14 +27,17 @@
 extern "C" {
 #endif
 
+/* fan_state.fault_code, the numbers of contract 1.2.0 (shared/contract/protocol.md): why M1 last
+ * switched off. Cleared by a re-arm. */
 typedef enum {
     M1F_NONE = 0,
-    M1F_NO_SPEED_AT_START = 1,  /* no pulses 500 ms after switching on */
-    M1F_SPEED_LOST = 2,         /* pulses stopped for 300 ms while running */
-    M1F_LINK_LOST = 3,          /* no new valid fan_cmd for 100 ms (state off) */
+    M1F_LINK_LOST = 1,          /* no new valid fan_cmd for 100 ms (state off) */
+    M1F_NO_SPEED_AT_START = 2,  /* no pulses 500 ms after switching on */
+    M1F_SPEED_LOST = 3,         /* pulses stopped for 300 ms while running */
     M1F_ESTOP = 4,
-    M1F_SELF_CHECK = 5,         /* an output broke an invariant: forced off */
-    M1F_NEW_SESSION = 6         /* M3 restarted (state off) */
+    M1F_POWER_UP = 5,           /* power-up or reset, not re-armed yet (state off) */
+    M1F_INTERNAL = 6,           /* self-check: an output broke an invariant, forced off */
+    M1F_NEW_SESSION = 7         /* M3 restarted while M1 was armed or running (state off) */
 } m1_fault_t;
 
 typedef struct {
@@ -66,6 +69,7 @@ typedef struct {
     float bench_pm;
     /* settings (fan_config, clamped) */
     float rate_rpm_s;
+    uint32_t spinup_us;             /* start-up time before the speed faults are judged */
     float power_limit_pm;
     /* state */
     ct_m1_state_t state;

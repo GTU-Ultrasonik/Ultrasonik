@@ -39,26 +39,48 @@ bool hil_is_fault_scenario(const char *name) { return fault_index(name) >= 0; }
 
 /* ---------------- options */
 
-/* M4's fitted model: a JSON file with any of m3_plant_params_t's names */
-static bool load_plant(m3_plant_params_t *p, const char *path)
+/* The simulated ball from a JSON file: M4's model file (hover_rpm, terminal_velocity_mm_s and
+ * tau_bottom_s; its other numbers are not used here), or m3_plant_params_t's own names. A file
+ * without usable names is refused, never flown as the textbook ball. */
+static bool load_plant(m3_plant_params_t *p, const char *path, char *err, size_t cap)
 {
-    char text[4096];
+    static char text[16384];
     FILE *f = fopen(path, "rb");
-    if (!f) return false;
-    size_t n = fread(text, 1, sizeof text - 1, f);
+    if (!f) {
+        snprintf(err, cap, "cannot read the plant parameters in %s", path);
+        return false;
+    }
+    size_t n = fread(text, 1, sizeof text, f);
     fclose(f);
-    text[n] = '\0';
     const struct {
         const char *key;
         float *v;
     } K[] = {{"mass_kg", &p->mass_kg}, {"g", &p->g},         {"k_air", &p->k_air},
              {"c_drag", &p->c_drag},   {"tau_s", &p->tau_s}, {"rpm_min_run", &p->rpm_min_run},
              {"rpm_max", &p->rpm_max}, {"top_mm", &p->top_mm}};
-    for (unsigned i = 0; i < sizeof K / sizeof K[0]; i++) {
-        double v;
-        if (hil_json_num(text, n, K[i].key, &v)) *K[i].v = (float)v;
+    static const char *const M4[] = {"hover_rpm", "terminal_velocity_mm_s", "tau_bottom_s"};
+    const char *why = NULL;
+    unsigned own = 0, m4 = 0;
+    double v, m[3] = {0.0, 0.0, 0.0};
+    if (n == sizeof text) {
+        why = "the file is too long";
+        n--;
     }
-    return p->mass_kg > 0.0f && p->c_drag > 0.0f && p->k_air > 0.0f && p->tau_s > 0.0f;
+    text[n] = '\0';
+    for (unsigned i = 0; i < sizeof K / sizeof K[0]; i++)
+        if (hil_json_num(text, n, K[i].key, &v)) *K[i].v = (float)v, own++;
+    for (unsigned i = 0; i < 3; i++)
+        if (hil_json_num(text, n, M4[i], &m[i])) m4++;
+    if (!why && !own && !m4) why = "no known names (M4's hover_rpm, terminal_velocity_mm_s, tau_bottom_s; or k_air, c_drag, tau_s)";
+    if (!why && own && m4) why = "M4's names and k_air, c_drag, tau_s, ... in one file";
+    if (!why && m4 && m4 < 3) why = "needs all of hover_rpm, terminal_velocity_mm_s, tau_bottom_s";
+    if (!why && m4 && !(m[0] >= 100.0 && m[0] <= 6000.0 && m[1] >= 100.0 && m[1] <= 30000.0 && m[2] >= 0.005 && m[2] <= 5.0))
+        why = "hover_rpm, terminal_velocity_mm_s or tau_bottom_s is out of range";
+    if (!why && m4) m3_plant_set_m4_model(p, (float)m[0], (float)m[1], (float)m[2]);
+    if (!why && !(p->mass_kg > 0.0f && p->g > 0.0f && p->c_drag > 0.0f && p->k_air > 0.0f && p->tau_s > 0.0f))
+        why = "mass_kg, g, k_air, c_drag and tau_s must be above 0";
+    if (why) snprintf(err, cap, "cannot use the plant parameters in %s: %s", path, why);
+    return why == NULL;
 }
 
 static bool copy(char *dst, size_t cap, const char *src)
@@ -178,10 +200,7 @@ bool hil_args_parse(hil_args_t *a, int argc, const char *const *argv, char *err,
     }
 
     plant = fitted[0] ? fitted : a->cfg.plant_params;
-    if (plant[0] && !load_plant(&a->plant, plant)) {
-        snprintf(err, cap, "cannot use the plant parameters in %s", plant);
-        return false;
-    }
+    if (plant[0] && !load_plant(&a->plant, plant, err, cap)) return false;
     const char *sc = a->scenario;
     bool known = hil_is_fault_scenario(sc);
     for (unsigned i = 0; i < sizeof OTHER / sizeof OTHER[0]; i++) known = known || !strcmp(sc, OTHER[i]);
