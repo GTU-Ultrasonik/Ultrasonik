@@ -509,6 +509,61 @@ static void t_R5_4_owners(void)
                confirmed == nc && right == nc && markers == nc, states);
 }
 
+/* The Studio mock must publish the zone through the gateway, including the
+ * transition from the countdown to a scored point. No browser-side simulation. */
+static void t_studio_zone(void)
+{
+    static const char *const cmds[] = {
+        "{\"ws\":\"cmd\",\"client_req\":1,\"cmd\":\"reset\"}",
+        "{\"ws\":\"cmd\",\"client_req\":2,\"cmd\":\"mode\",\"mode\":\"game\"}",
+        "{\"ws\":\"cmd\",\"client_req\":3,\"cmd\":\"start\"}"
+    };
+    harness h;
+    browser b = {0};
+    char dir[1100];
+    dir_for(dir, sizeof dir, "studio");
+    int ok = harness_start(&h, dir, NULL, NULL) == 0 && b_open(&b, h.srv.cfg.http_port) == 0;
+    int countdown = 0, inside = 0, scored = 0;
+    if (ok) {
+        h.mocks.zone_demo = 1;
+        b_add(&b);
+        b_send(&b, "{\"ws\":\"control\",\"action\":\"take\"}");
+        pump(200);
+        for (int k = 0; ok && k < 3; k++) {
+            b_send(&b, cmds[k]);
+            ok = wait_cmd_state(&b, k + 1, "confirmed", 2000, NULL, NULL);
+        }
+        double end = ev_now_ms() + 10000;
+        int next = 0;
+        while (ok && !scored && ev_now_ms() < end) {
+            pump(30);
+            for (; next < b.n; next++) {
+                uj_doc d;
+                if (!m_kind(&b, next, &d, "data")) continue;
+                int items = uj_get(&d, 0, "items");
+                for (int i = uj_first(&d, items); i >= 0; i = uj_next_item(&d, items, i)) {
+                    int m = uj_get(&d, i, "msg");
+                    if (!uj_str_eq(&d, uj_get(&d, m, "mode"), "game")) continue;
+                    int phase = (int)uj_i64(&d, uj_get(&d, m, "game_phase"));
+                    if (phase == UC_GAME_COUNTDOWN) countdown = 1;
+                    if (phase != UC_GAME_PLAYING) continue;
+                    int zone = uj_get(&d, m, "game_zone");
+                    ok &= uj_is_num(&d, zone) && uj_i64(&d, zone) >= 0 && uj_i64(&d, zone) < GAME_ZONES;
+                    if (uj_bool(&d, uj_get(&d, m, "game_in_zone"))) inside = 1;
+                    if (uj_i64(&d, uj_get(&d, m, "game_score")) > 0) scored = 1;
+                }
+            }
+        }
+        b_close(&b);
+    }
+    b_free(&b);
+    harness_stop(&h);
+    char value[96];
+    snprintf(value, sizeof value, "countdown=%d inside=%d scored=%d", countdown, inside, scored);
+    res_record("R5.4", "studio_zone_demo", "game commands confirmed and scoring visible over WebSocket",
+               value, ok && countdown && inside && scored, "mock modules and automatic player");
+}
+
 static void t_R5_4_unconfirmed(void)
 {
     harness h;
@@ -868,7 +923,8 @@ int main(int argc, char **argv)
         const char *name;
         void (*fn)(void);
     } tests[] = {{"R5.2a", t_R5_2_core}, {"R5.2b", t_R5_2_udp}, {"R5.3", t_R5_3}, {"R5.4a", t_R5_4_owners},
-                 {"R5.4b", t_R5_4_unconfirmed}, {"R5.4c", t_address_learned}, {"R5.5", t_R5_5},
+                 {"R5.4b", t_R5_4_unconfirmed}, {"R5.4c", t_address_learned}, {"studio", t_studio_zone},
+                 {"R5.5", t_R5_5},
                  {"R5.6", t_R5_6}, {"R5.7", t_R5_7}, {"R5.9a", t_R5_9b_live}, {"R5.9b", t_R5_9b_synthetic}};
     for (unsigned k = 0; k < sizeof tests / sizeof tests[0]; k++) {
         if (only && !strstr(tests[k].name, only)) continue;
