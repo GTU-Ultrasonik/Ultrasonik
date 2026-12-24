@@ -151,6 +151,9 @@
           "m1_state":        {"type": "int"},
           "game_phase":      {"type": "int"},
           "game_score":      {"type": "int"},
+          "m1_fault_code":   {"type": "int", "min": 0, "max": 7, "unit": "fan_state.fault_code passed through (CR-M3-01)"},
+          "game_zone":       {"type": "int", "min": 0, "max": 5, "unit": "game_out.zone, 0 = lowest; game mode only (CR-M4-01)"},
+          "game_in_zone":    {"type": "bool", "unit": "game_out.in_zone; game mode only (CR-M4-01)"},
           "ball_stuck":      {"type": "bool"},
           "diag":            {"type": "object"}
         }
@@ -226,7 +229,7 @@
      "help": {"what": "Hold height used by M3 itself (when M4 sends no targets).", "up": "The ball is held higher.", "down": "The ball is held lower."}},
     {"name": "rate_rpm_s", "owner": "m3", "min": 100, "max": 20000, "step": 100, "default": 8000, "unit": "rpm/s", "label": "Rate limit",
      "help": {"what": "Largest change of the commanded blower speed per second (M3): smooths the blower's steps.", "up": "Faster response, harsher changes for the blower.", "down": "Smoother, but the ball reacts more slowly."}},
-    {"name": "n_min_rpm", "owner": "m3", "min": 0, "max": 3000, "step": 10, "default": 0, "unit": "rpm", "label": "Min speed",
+    {"name": "n_min_rpm", "owner": "m3", "min": 800, "max": 3000, "step": 10, "default": 800, "unit": "rpm", "label": "Min speed",
      "help": {"what": "Lowest blower speed the controller may command (M3).", "up": "The ball can no longer fall fast; it may float above low targets.", "down": "Allows faster falls; 0 lets the blower stop."}},
     {"name": "n_max_rpm", "owner": "m3", "min": 1000, "max": 6000, "step": 10, "default": 6000, "unit": "rpm", "label": "Max speed",
      "help": {"what": "Highest blower speed the controller may command (M3), below the fixed safety maximum.", "up": "Faster climbs are possible.", "down": "Limits climbs; the ball may not reach high targets."}},

@@ -4,6 +4,7 @@
 //   g++ -std=c++17 -Wall -Wextra -Werror -I../cpp test_contract_cpp.cpp -o test_contract_cpp
 //   ./test_contract_cpp ../test_vectors/vectors.json
 #include "ultrasonik_contract.h"
+#include "uc_results.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -282,5 +283,10 @@ int main(int argc, char **argv)
     CHECK(!uc_unpack_fan_cmd(three, 3, &fc), "wrong length refused");
 
     std::printf("contract C++: %d checks, %d failures\n", checks, failures);
+    char v[96];
+    std::snprintf(v, sizeof v, "%d checks, %d failures; %d of %d corrupted rejected", checks, failures,
+                  total - accepted, total);
+    res_record("R5.1", "contract_cpp_vectors", "the C++ build produces and accepts exactly the vector bytes", v,
+               failures == 0, "C++17 compiler on the same header the boards use");
     return failures ? 1 : 0;
 }
