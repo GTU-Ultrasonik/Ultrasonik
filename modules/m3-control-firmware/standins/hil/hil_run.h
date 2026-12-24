@@ -29,6 +29,7 @@ extern "C" {
     "             m2_restart m1_fault estop fan_state_lost\n" \
     "  run        --duration s  --settle s  --target mm  --seed n  --output-dir dir\n" \
     "  bad data   --noise-mm mm  --drop fraction  --model-scale f  --camera-delay s\n" \
+    "  ball       --plant-params file: M4's model file (m4 fit), so the ball is the one M4 computes for\n" \
     "  step       --step-from mm  --step-to mm  --move-at s\n" \
     "  targets    --amp mm  --freq hz  --max-delay s\n" \
     "  failures   --fault-at s\n" \

@@ -241,6 +241,47 @@ void test_R3_8_holds_simulated_ball(void)
     TEST_ASSERT_TRUE_MESSAGE(hi - lo <= 30.0, msg);   /* oscillation within 3 cm */
 }
 
+/* M4 moves the ball 300 -> 800 mm in 1.41 s (its smooth step) and sends the blower speed that takes
+ * as feed-forward. On the ball M4 computes for (the one in esp32_simball) the ball must arrive
+ * without reaching the top; the controller still starts from its own hover speed of 3000 rpm. The
+ * gains are tuned on the textbook ball, so on this slower one the last centimetres take long: that is
+ * why the end is checked 8 s after the step. */
+void test_R3_7_m4_step_with_feed_forward_on_m4s_ball(void)
+{
+    const double T = 1.41, HOVER = 2840.4, VT = 1713.1, TAU = 0.1198;
+    m3_plant_params_t pp;
+    m3_plant_m4_demo_params(&pp);
+    sim_init_model(300, &pp);
+    reset_and_start();
+    double peak = 0.0, late = 0.0;
+    for (uint32_t i = 0; i < 24000; i++) {
+        sim_step();
+        if (S.t_ms % 33 == 0) {
+            m3_tpoint_t q[10];
+            for (int k = 0; k < 10; k++) {
+                double t = (S.t_ms + 20.0 * k) / 1000.0 - 8.0, s[2] = {t / T, (t + TAU) / T};
+                for (int j = 0; j < 2; j++) s[j] = s[j] < 0.0 ? 0.0 : s[j] > 1.0 ? 1.0 : s[j];
+                double u = s[0], w = s[1];
+                double v = 500.0 / T * 30.0 * w * w * (1.0 - w) * (1.0 - w);
+                double a = 500.0 / (T * T) * 60.0 * w * (1.0 - 3.0 * w + 2.0 * w * w);
+                q[k].t_ms = S.t_ms + 20 * k;
+                q[k].mm = (float)(300.0 + 500.0 * u * u * u * (10.0 - 15.0 * u + 6.0 * u * u));
+                q[k].ff_rpm = (float)(HOVER * (sqrt(1.0 + a / 9806.65) + v / VT - 1.0));
+                q[k].top_level = 0;
+            }
+            m3_ctrl_on_target_points(&S.ctl, 9, S.t_ms, q, 10, S.t_ms);
+        }
+        if (S.t_ms > 7000 && S.plant.h_mm > peak) peak = S.plant.h_mm;
+        if (S.t_ms > 17500 && fabs(S.plant.h_mm - 800.0) > late) late = fabs(S.plant.h_mm - 800.0);
+    }
+    char msg[96];
+    snprintf(msg, sizeof msg, "highest %.0f mm, off by at most %.1f mm at the end", peak, late);
+    TEST_MESSAGE(msg);
+    TEST_ASSERT_EQUAL(ST_RUN, S.ctl.fsm.state);
+    TEST_ASSERT_TRUE_MESSAGE(peak < 880.0, msg);
+    TEST_ASSERT_TRUE_MESSAGE(late < 20.0, msg);
+}
+
 /* T3.8: three heights, then a 30 -> 50 cm step (1 mm noise, as the HIL default). */
 void test_R3_8_three_heights_and_step(void)
 {
@@ -628,6 +669,7 @@ int main(void)
     RUN_TEST(test_R3_5b_only_bridged_heights_fault_within_200ms);
     RUN_TEST(test_R3_8_holds_simulated_ball);
     RUN_TEST(test_R3_8_three_heights_and_step);
+    RUN_TEST(test_R3_7_m4_step_with_feed_forward_on_m4s_ball);
     RUN_TEST(test_R3_6_filtered_height_lost_during_hold_control_continues);
     RUN_TEST(test_R3_5_and_R3_11_receive_times_slightly_out_of_order_no_false_fault);
     RUN_TEST(test_R3_9_gains_robust_to_30pct_model_error_noise_and_drops);

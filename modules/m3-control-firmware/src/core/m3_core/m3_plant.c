@@ -14,6 +14,20 @@ void m3_plant_default_params(m3_plant_params_t *p)
     p->top_mm = 960.0f;
 }
 
+void m3_plant_set_m4_model(m3_plant_params_t *p, float hover_rpm, float terminal_mm_s, float tau_s)
+{
+    const float v = terminal_mm_s * 1e-3f; /* air speed that carries the ball (m/s) */
+    p->k_air = v / hover_rpm;
+    p->c_drag = p->mass_kg * p->g / (v * v);
+    p->tau_s = tau_s;
+}
+
+void m3_plant_m4_demo_params(m3_plant_params_t *p)
+{
+    m3_plant_default_params(p);
+    m3_plant_set_m4_model(p, 2840.4f, 1713.1f, 0.1198f);
+}
+
 void m3_plant_init(m3_plant_t *s, const m3_plant_params_t *p)
 {
     s->p = *p;
