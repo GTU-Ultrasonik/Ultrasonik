@@ -2,11 +2,9 @@
 
 **Team:** Mustafa Yıldız, Mert Sefa Yavuz, Efe Kaya, Ümit Gül
 
-**Stack:** C99 and C++17 only. The gateway, the stand-ins, the tools and the tests are C; the
-dashboard is C compiled to WebAssembly with clang (no Emscripten, no C library); the game board
-firmware is C++ (Arduino, PlatformIO) around the C game core. The only other code is the
-dashboard page's small script (`src/dashboard/web/dashboard.js`, about 90 lines: WebSocket,
-input events, putting the C-drawn pixels on the canvas, downloads), which a browser needs.
+**Stack:** C99 for the gateway, stand-ins, tests and game logic. The default dashboard runs C
+compiled to WebAssembly with clang and a small JavaScript host. The game board uses C++17
+(Arduino, PlatformIO). The optional Studio demo uses HTML, CSS and JavaScript with WebGL.
 
 **Status:** the S-level requirements R5.1–R5.13 pass with M5's own stand-ins (mock modules,
 recorded sessions, the virtual game board); CI runs the single command on Windows and Linux
@@ -54,6 +52,33 @@ dashboard page in `build/web/`, and the report in `reports/generated/report_<os>
 every requirement with its test, limit, measured value and result.
 
 ## Run
+
+### Studio simulation
+
+From the repository root with Ninja, clang and wasm-ld on PATH, run
+
+```
+cmake --preset default -G Ninja
+cmake --build build --target studio
+build/modules/m5-gateway-dashboard-game/dev_stack --http-port 8081 --zone-demo --web-dir build/site --no-log
+```
+
+Open http://127.0.0.1:8081/ in a WebGL browser. On Windows, append `.exe` to the program name
+or run `modules/m5-gateway-dashboard-game/src/dashboard/studio/Start-Studio.ps1` after building.
+The target uses the existing twin build and stages a separate site. The default panel stays on port 8080.
+
+1. Choose **Take control**, then **Reset** if the virtual board shows a power-up fault.
+2. Select **Game** while idle and press **Start**. The automatic player aims at each new zone.
+   The C game core handles the countdown, zone boundaries, scoring and 60-second round.
+3. Press **V** to switch between the full rig and ball tracking. Drag to rotate, scroll to zoom,
+   and use the expand button for a larger view. **Esc** restores the panels.
+4. Check the seven strips against the simulated status. Orange indicates countdown, green marks
+   the target boundaries, blue means the ball is inside, and red marks the end of the round.
+
+Studio is a stand-alone simulation. Its LED display represents game state and cannot verify
+physical lights. The viewer uses the existing browser twin's WebAssembly rendering interface.
+
+### Default dashboard
 
 Demo without the rig (gateway + mock modules), then open http://localhost:8080/ (another port with
 `--http-port 8090` when 8080 is taken). Before a demo, `cmake --build build --target twin` once puts
