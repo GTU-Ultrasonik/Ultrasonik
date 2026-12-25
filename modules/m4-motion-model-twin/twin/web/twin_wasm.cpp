@@ -303,7 +303,7 @@ struct Picture {
 
 constexpr float SPEED = 150;  // how far the earlier pictures of the ball move away (mm/s)
 constexpr float TUBE = 27;
-float bottom_angle = 0, top_angle = 0, followed = 500;
+float bottom_angle = 0, followed = 500;
 
 // The flight of the last seconds: the way of the model as a line, and every 250 ms a picture of the
 // ball.
@@ -413,7 +413,6 @@ void draw_numbers(const Picture& picture) {
     if (!picture.data || !status.known)
         return;
     row("Bottom blower", Text{} + int(status.rpm) + " rpm", 0);
-    row("Top blower", Text{} + int(status.top_power / 10) + " %", 0);
 }
 
 uj_tok tokens[16384];
@@ -483,8 +482,9 @@ EXPORT void twin_frame(int length, double now) {
 }
 
 EXPORT void twin_turn(float dx, float dy) {
-    turn -= dx * 0.006f;
-    tilt = larger(-1.4f, smaller(1.4f, tilt + dy * 0.006f));
+    // As in the window (twin.cpp): in front of the paper and above the floor.
+    turn = larger(-1.25f, smaller(1.25f, turn - dx * 0.006f));
+    tilt = larger(-0.1f, smaller(0.7f, tilt + dy * 0.006f));
 }
 
 EXPORT void twin_draw(int w, int h, double now) {
@@ -503,7 +503,6 @@ EXPORT void twin_draw(int w, int h, double now) {
             status.flying && ghost_heights.at(t, GHOST_HIDE_AFTER_MS, picture.ghost);
         // slowed down 20 times, as in the window: at 50 turns a second nothing could be seen
         bottom_angle -= status.rpm / 60 / 20 * dt * TURN;
-        top_angle -= status.top_power / 1000 * 3000 / 60 / 20 * dt * TURN;
     }
     const float wanted = picture.has_ball ? picture.ball : 500;
     followed += (wanted - followed) * smaller(1.0f, dt * 4);
@@ -516,7 +515,6 @@ EXPORT void twin_draw(int w, int h, double now) {
     now_shown.ghost = picture.ghost;
     now_shown.target = status.target;
     now_shown.bottom_angle = bottom_angle;
-    now_shown.top_angle = top_angle;
     now_shown.phase = status.phase;
     now_shown.zone = status.zone;
     now_shown.in_zone = status.in_zone;

@@ -52,7 +52,7 @@ private:
     float board_place_[4] = {};  // left, bottom, width, height of the picture of the wood
     int rig_end_ = 0, marks_end_ = 0, paper_end_ = 0, glass_end_ = 0;
     double low_ = 0, high_ = 0, air_ = 0;
-    float bottom_angle_ = 0, top_angle_ = 0;
+    float bottom_angle_ = 0;
 };
 
 }  // namespace m4
