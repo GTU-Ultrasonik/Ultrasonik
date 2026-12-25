@@ -482,8 +482,9 @@ EXPORT void twin_frame(int length, double now) {
 }
 
 EXPORT void twin_turn(float dx, float dy) {
-    turn -= dx * 0.006f;
-    tilt = larger(-1.4f, smaller(1.4f, tilt + dy * 0.006f));
+    // As in the window (twin.cpp): in front of the paper and above the floor.
+    turn = larger(-1.25f, smaller(1.25f, turn - dx * 0.006f));
+    tilt = larger(-0.1f, smaller(0.7f, tilt + dy * 0.006f));
 }
 
 EXPORT void twin_draw(int w, int h, double now) {
