@@ -110,11 +110,12 @@ void Synth::draw_marks(cv::Mat& image, double dx, double dy) const {
     const int y0 = static_cast<int>(std::lround(cam.tube_row - 34 + dy));
     const int y1 = static_cast<int>(std::lround(cam.tube_row - 22 + dy));
     const cv::Vec3f yellow(40, 220, 230);
+    const double half = std::max(1.5, sc_.mark_mm * cam.f_px / cam.marks_dist_mm / 2);
     for (int h = 0; h <= 1000; h += 100) {
-        const double u = cam.col_of_mark(h) + dx;  // 3 px wide, soft edges
-        for (int x = std::max(0, static_cast<int>(u) - 3);
-             x <= std::min(cam.width - 1, static_cast<int>(u) + 3); ++x)
-            if (const double cover = std::clamp(2 - std::fabs(x - u), 0.0, 1.0); cover > 0)
+        const double u = cam.col_of_mark(h) + dx;  // soft edges
+        for (int x = std::max(0, static_cast<int>(u - half) - 1);
+             x <= std::min(cam.width - 1, static_cast<int>(u + half) + 2); ++x)
+            if (const double cover = std::clamp(half + 0.5 - std::fabs(x - u), 0.0, 1.0); cover > 0)
                 for (int y = y0; y < y1; ++y)
                     blend(image.at<cv::Vec3f>(y, x), yellow, cover);
     }

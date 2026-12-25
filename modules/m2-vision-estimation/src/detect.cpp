@@ -94,6 +94,12 @@ Detection BallDetector::search(const cv::Mat& white, int level) const {
     return d;
 }
 
+namespace {
+// Tape of 1 to 3 cm is 5 to 16 px high; the marks are about 50 px apart. Wider things (a wall) are
+// no marks.
+constexpr int WIDEST_MARK_PX = 30;
+}  // namespace
+
 std::vector<double> find_marks(const cv::Mat& image, const Band& band, int threshold) {
     cv::Mat grey, profile;
     cv::cvtColor(crop(image, band), grey, cv::COLOR_BGR2GRAY);
@@ -110,7 +116,7 @@ std::vector<double> find_marks(const cv::Mat& image, const Band& band, int thres
         int j = i;
         while (j < n && p[j] > threshold)
             ++j;
-        if (j - i <= 12) {  // a mark is a few pixels wide
+        if (j - i <= WIDEST_MARK_PX) {
             double sum = 0, sum_x = 0;
             for (int x = std::max(0, i - 1); x < std::min(n, j + 1); ++x) {  // with its soft edges
                 sum += p[x] - dark;

@@ -64,6 +64,7 @@ struct Scenario {
     double shift_x = 0, shift_y = 0, shift_from_s = 0;  // the camera is moved by so many px
     double ball_level = 235;
     int jpeg_quality = 85;   // 0 = off
+    double mark_mm = 5;      // height of the tape marks
     double patch_level = 0;  // a grey thing in the background beside the tube; 0 = none
     double floor_level = 0;  // a bright floor below the tube; 0 = none
     SynthCamera camera;
