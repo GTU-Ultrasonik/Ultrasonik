@@ -92,6 +92,8 @@ Synth::Synth(Scenario scenario) : sc_(std::move(scenario)), rng_(sc_.seed * 7919
     paint(row0_ - 2, row0_, 10, 630, 55);  // the walls
     paint(row1_, row1_ + 2, 10, 630, 55);
     paint(row0_ - 30, row0_ - 24, 10, 630, 20);
+    if (sc_.floor_level > 0)
+        paint(270, 480, 0, 68, sc_.floor_level);
     if (sc_.patch_level > 0)
         paint(330, 480, 150, 330, sc_.patch_level);
     if (sc_.glare) {
@@ -197,7 +199,8 @@ SynthFrame Synth::next() {
     const double shown = f.t_s - sc_.delay_s;
 
     cv::Mat image = base_.clone();
-    draw_marks(image, dx, dy);
+    if (!sc_.no_marks)
+        draw_marks(image, dx, dy);
     if (f.has_ball)
         draw_ball(image, f.t_s, dx, dy);
     if (sc_.hand.path && shown >= sc_.hand.from_s && shown < sc_.hand.to_s) {
@@ -227,7 +230,7 @@ const char* const SCENARIO_HELP =
     "  step,from=200,to=800,at=2       from 200 to 800 mm at 2 s\n"
     "  wave,glare,flicker              light disturbances\n"
     "  hold,drop=3:0.5                 no ball from 3 s for 0.5 s (repeatable)\n"
-    "  hold,noball                     no ball at all\n"
+    "  hold,noball / nomarks           no ball at all; no marks, so no calibration\n"
     "  wave,move=4                     the camera is moved by 8 px at 4 s\n"
     "  wave,fps=45 / noise=15 / delay=60   frame rate, sensor noise, camera delay (ms)\n"
     "  hold,hand                       a hand beside the tube moves slowly up and down\n"
@@ -267,9 +270,9 @@ Scenario scenario_from(const std::string& spec, double duration_s) {
     };
     for (const auto& [key, value] : options) {
         static const std::vector<std::string> known = {
-            "glare", "flicker", "noball", "h",       "amp",      "freq",
-            "from",  "to",      "at",     "drop",    "move",     "fps",
-            "noise", "delay",   "hand",   "handamp", "handfreq", "handoff"};
+            "glare",   "flicker", "noball",  "h",        "amp",    "freq",  "from",
+            "to",      "at",      "drop",    "move",     "fps",    "noise", "delay",
+            "nomarks", "hand",    "handamp", "handfreq", "handoff"};
         if (std::find(known.begin(), known.end(), key) == known.end())
             fail("unknown option '" + key + "'");
     }
@@ -303,6 +306,7 @@ Scenario scenario_from(const std::string& spec, double duration_s) {
     s.glare = has("glare");
     s.flicker = has("flicker");
     s.no_ball = has("noball");
+    s.no_marks = has("nomarks");
     const auto drops = options.equal_range("drop");
     for (auto it = drops.first; it != drops.second; ++it) {
         const size_t colon = it->second.find(':');
