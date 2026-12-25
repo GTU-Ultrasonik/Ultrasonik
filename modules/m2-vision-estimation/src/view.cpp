@@ -128,11 +128,14 @@ cv::Mat View::draw(const VisionCore& core) const {
         const int x = static_cast<int>(std::lround(col));
         cv::line(picture, {x, y0}, {x, y1}, colour, 2);
     };
+    if (m.seen.valid && !m.raw_valid)  // found, but without a height that can be trusted
+        cv::circle(picture, cv::Point2d(m.seen.col, m.seen.row),
+                   static_cast<int>(m.seen.diameter_px / 2) + 4, ORANGE, 2, cv::LINE_AA);
     if (m.raw_valid)
         across(m.col, strip.y0 - 8, strip.y1 + 8, GREEN);
     if (msg.hand_mode && m.hand.box.area() > 0) {
-        cv::rectangle(picture, m.hand.box, m.hand.valid ? VIOLET : RED, 2);
-        if (m.hand.valid)
+        cv::rectangle(picture, m.hand.box, m.hand.valid || m.hand.seen ? VIOLET : RED, 2);
+        if (m.hand.valid || m.hand.seen)
             across(m.hand.col, strip.y1, m.hand.box.y + 40, VIOLET);
     }
     if (msg.hand_mode && std::isfinite(msg.hand_target_mm) && core.calibration())
@@ -145,12 +148,20 @@ cv::Mat View::draw(const VisionCore& core) const {
     write(window, "M2 camera", {16, 32}, 0.6, INK);
 
     const int x = 530;
-    write(window, msg.filt_valid ? format("ball %.0f mm", msg.filt_mm) : "ball: no valid height",
-          {x, 50}, 1.0, msg.filt_valid ? BLUE : RED, 2);
+    const bool only_seen = !core.calibrated() && m.seen.valid;
+    write(window,
+          msg.filt_valid ? format("ball %.0f mm", msg.filt_mm)
+          : only_seen    ? "ball seen"
+                         : "ball: no valid height",
+          {x, 50}, 1.0,
+          msg.filt_valid ? BLUE
+          : only_seen    ? ORANGE
+                         : RED,
+          2);
     if (msg.hand_mode) {
         write(window, msg.hand_valid ? format("hand %.0f mm", msg.hand_mm) : msg.hand_reason,
-              {x + 400, 50}, msg.hand_valid ? 1.0 : 0.6, msg.hand_valid ? VIOLET : RED,
-              msg.hand_valid ? 2 : 1);
+              {x + 400, 50}, msg.hand_valid ? 1.0 : 0.6,
+              msg.hand_valid || m.hand.seen ? VIOLET : RED, msg.hand_valid ? 2 : 1);
     } else {
         write(window, "hand mode off", {x + 400, 50}, 0.6, GREY);
     }

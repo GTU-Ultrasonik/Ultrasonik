@@ -13,6 +13,7 @@
 #define MOCK_H
 
 #include "ev.h"
+#include "game_core.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -39,6 +40,8 @@ typedef struct {
     uint16_t port[3];
     uint32_t session[3];
     mock_rig rig;
+    int zone_demo; /* optional automatic player in dev_stack */
+    game_t game;
     long frame;
     double last_step, next_30;
     ev_timer timer;

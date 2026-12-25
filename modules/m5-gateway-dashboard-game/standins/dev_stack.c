@@ -21,7 +21,7 @@ static void usage(void)
 {
     printf("usage: dev_stack [--host H] [--http-port N] [--only m2,m3,m4] [--silent m4]\n"
            "                 [--replay LOG [--speed X] [--loop]] [--duration S]\n"
-           "                 [--log-dir DIR] [--web-dir DIR] [--no-log]\n");
+           "                 [--log-dir DIR] [--web-dir DIR] [--no-log] [--zone-demo]\n");
 }
 
 int main(int argc, char **argv)
@@ -30,6 +30,7 @@ int main(int argc, char **argv)
     gw_server_cfg_defaults(&cfg);
     const char *only = "m2,m3,m4", *silent = "";
     double duration = -1;
+    int zone_demo = 0;
     snprintf(cfg.http_host, sizeof cfg.http_host, "127.0.0.1");
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -45,6 +46,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--log-dir") && has) snprintf(cfg.log_dir, sizeof cfg.log_dir, "%s", argv[++i]);
         else if (!strcmp(a, "--web-dir") && has) snprintf(cfg.web_dir, sizeof cfg.web_dir, "%s", argv[++i]);
         else if (!strcmp(a, "--no-log")) cfg.log_enabled = 0;
+        else if (!strcmp(a, "--zone-demo")) zone_demo = 1;
         else {
             usage();
             return 2;
@@ -59,6 +61,7 @@ int main(int argc, char **argv)
     if (live) {
         static const uint16_t any[3] = {0, 0, 0};
         if (mock_start(&mocks, &loop, "127.0.0.1", 0, only, silent, any) != 0) return 1;
+        mocks.zone_demo = zone_demo;
         for (int k = 0; k < 3; k++) {
             snprintf(cfg.core.dest[k].host, sizeof cfg.core.dest[k].host, "127.0.0.1");
             cfg.core.dest[k].port = mocks.port[k];

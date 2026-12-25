@@ -30,6 +30,7 @@ target_link_libraries(dev_stack PRIVATE m5_mock m5_gateway)
 # zone game: the board's logic (also built for the ESP32 by PlatformIO) and the virtual board
 add_library(game_core STATIC src/game/core/game_core.c standins/vgame/vgame.c)
 target_include_directories(game_core PUBLIC src/game/core standins/vgame ${CMAKE_SOURCE_DIR}/shared/contract/cpp)
+target_link_libraries(m5_mock PUBLIC game_core)
 add_executable(board_script standins/board_script.c)
 target_link_libraries(board_script PRIVATE game_core m5_common)
 if(NOT MSVC)
@@ -93,6 +94,18 @@ add_custom_target(twin
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${M5_M4_BUILD}/web/twin ${M5_WEB_DIR}/twin
   COMMENT "Building M4's twin into ${M5_WEB_DIR}/twin"
   VERBATIM)
+
+# Optional simulation UI. Keep its web root separate from the default dashboard.
+set(M5_STUDIO ${M5_DIR}/src/dashboard/studio)
+add_custom_target(studio
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/site
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          ${M5_STUDIO}/index.html ${M5_STUDIO}/studio.css ${M5_STUDIO}/studio.js
+          ${M5_STUDIO}/viewer.js ${M5_STUDIO}/charts.js ${M5_WEB_DIR}/twin/twin.wasm
+          ${CMAKE_BINARY_DIR}/site
+  COMMENT "Preparing the M5 Studio demo"
+  VERBATIM)
+add_dependencies(studio dev_stack twin)
 
 # ---- tests (CTest); every measured requirement goes to ${M5_RESULTS} for the report
 add_executable(test_gateway tests/test_gateway.c)

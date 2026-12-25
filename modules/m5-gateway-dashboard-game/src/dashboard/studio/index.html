@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ultrasonik · M5 Studio</title>
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<header>
+  <div class="brand"><svg width="36" height="34" viewBox="0 0 36 34" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"><path d="M3 14v6m7-12v16M17 3v28m7-23v16m7-10v6"/></svg>Ultrasonik <span>M5</span></div>
+  <div class="links"><span id="m2">M2 <b>Vision</b></span><span id="m3">M3 <b>Control</b></span><span id="m4">M4 <b>Model</b></span></div>
+  <div class="spacer"></div>
+  <span class="sim">Simulation</span>
+  <button id="control" disabled>Take control</button>
+  <button id="run" disabled>Start</button>
+</header>
+<main>
+  <section class="settings">
+    <div class="heading"><h2><i data-icon="sliders"></i>Controls</h2><button id="restore" class="plain" title="Restore parameter defaults"><i data-icon="undo"></i>Defaults</button></div>
+    <div class="scroll">
+      <div class="modes">
+        <h3>Operating mode</h3>
+        <div id="modes">
+          <button data-mode="hold"><i data-icon="hold"></i>Hold</button>
+          <button data-mode="sine"><i data-icon="sine"></i>Sine</button>
+          <button data-mode="asym"><i data-icon="asym"></i>Asym</button>
+          <button data-mode="game"><i data-icon="game"></i>Game</button>
+        </div>
+        <div id="gameInfo" hidden>Auto player · 60 s round</div>
+      </div>
+      <div id="params"></div>
+    </div>
+  </section>
+  <section id="twin">
+    <div class="heading"><h2><i data-icon="cube"></i>Digital twin</h2>
+      <div class="switch" title="V to switch views"><button id="full" aria-pressed="true">Full rig</button><button id="follow" aria-pressed="false">Follow</button></div>
+      <button class="plain icon" id="expand" aria-label="Expand twin" title="Expand or restore"><i data-icon="expand"></i></button>
+    </div>
+    <div class="stage">
+      <canvas id="scene" aria-label="3D levitation rig. Drag to rotate and scroll to zoom."></canvas>
+      <canvas id="scale"></canvas>
+      <span id="state">Connecting</span>
+      <span id="points" hidden></span>
+      <div id="loading">Loading digital twin…</div>
+      <div class="zoom">
+        <button id="plus" title="Zoom in" aria-label="Zoom in">+</button><button id="minus" title="Zoom out" aria-label="Zoom out">−</button>
+        <button id="home" title="Reset camera" aria-label="Reset camera"><i data-icon="home"></i></button>
+      </div>
+      <div id="hint">Drag to rotate <em>·</em> Scroll to zoom <em>·</em> <kbd>V</kbd> View</div>
+    </div>
+    <div class="ledbar">
+      <div><h3>LED strips</h3><div id="zone">Standby</div></div>
+      <div id="strips" aria-label="LED strips from bottom to top"></div>
+    </div>
+  </section>
+  <section class="telemetry">
+    <div class="heading"><h2><i data-icon="pulse"></i>Telemetry</h2>
+      <div class="switch" id="ranges"><button data-sec="10" aria-pressed="true">10s</button><button data-sec="30">30s</button><button data-sec="60">1m</button><button data-sec="300">5m</button></div>
+      <button class="plain icon" id="export" title="Export visible data" aria-label="Export visible data"><i data-icon="download"></i></button>
+      <div id="menu" hidden><button id="csv">Export CSV</button><button id="png">Export PNG</button></div>
+    </div>
+    <article><div><h3>Ball height</h3><span id="target"></span></div><strong id="height">—</strong> cm<canvas id="position"></canvas></article>
+    <article><div><h3>Bottom blower</h3><span id="wanted"></span></div><strong id="rpm">—</strong> rpm<canvas id="speed"></canvas></article>
+    <article><div><h3>Tracking error</h3><span id="mean"></span></div><strong id="error">—</strong> cm<canvas id="delta"></canvas></article>
+  </section>
+</main>
+<footer><span id="network">Connecting</span><span id="fps"></span><span class="spacer"></span><span id="notice" role="status"></span><button class="plain" id="log"><i data-icon="log"></i>Activity</button></footer>
+<dialog id="activity"><div class="heading"><h2>Activity</h2><button class="plain" id="dismiss">Close</button></div><ol id="events"></ol></dialog>
+<dialog id="confirm"><h2>Restore defaults?</h2><p>Apply the default values for trajectory, control and vision.</p><div><button id="cancel">Cancel</button><button id="apply">Restore</button></div></dialog>
+<script type="module" src="studio.js"></script>
+</body>
+</html>
