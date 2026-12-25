@@ -306,7 +306,6 @@ void Scene::draw(const RigData& data, const View& view, double now, const Camera
     // Slowed down 20 times: at 50 turns a second nothing could be seen.
     if (view.status && !view.no_data) {
         bottom_angle_ -= float(view.status->bottom_rpm / 60 / 20 * step * TURN);
-        top_angle_ -= float(view.status->top_power / 1000 * 3000 / 60 / 20 * step * TURN);
     }
     const bool aims = view.status && view.status->target && view.banner().empty();
     Moving moving{};
@@ -317,7 +316,6 @@ void Scene::draw(const RigData& data, const View& view, double now, const Camera
     moving.ghost = float(view.ghost.value_or(0));
     moving.target = aims ? float(*view.status->target) : 0;
     moving.bottom_angle = bottom_angle_;
-    moving.top_angle = top_angle_;
     moving.phase = view.game_phase();
     moving.zone = view.status ? view.status->game_zone.value_or(-9) : -9;
     moving.handle = handle ? &*handle : nullptr;
@@ -354,10 +352,11 @@ void Scene::draw(const RigData& data, const View& view, double now, const Camera
     rlEnableTexture(paper_light_);
     rlActiveTextureSlot(2);
     rlEnableTexture(board_);
-    // From 100 mm to 12 m: a narrower range draws depth more exactly.
+    // From 100 mm to 100 m, past the end of the paper (shapes.hpp) wherever the camera is: how exactly
+    // depth is drawn depends on the near end, the far one hardly matters.
     const Matrix to_screen = MatrixMultiply(
         MatrixLookAt(camera.position, camera.target, camera.up),
-        MatrixPerspective(camera.fovy * DEG2RAD, double(width) / height, 100, 12000));
+        MatrixPerspective(camera.fovy * DEG2RAD, double(width) / height, 100, 100000));
     const float ball[4] = {0, moving.ball, 0, moving.has_ball ? ball_radius_ : 0};
     const float dark_side = 0.36f * width;
     auto use = [&](unsigned program) {

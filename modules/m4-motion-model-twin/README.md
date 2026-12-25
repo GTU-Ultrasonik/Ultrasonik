@@ -66,9 +66,10 @@ and the model's in blue, all at their real heights. The streaks in the tube rise
 the model gives for the blowers' speed.
 
 The line below is the whole flight, with a tick for every command (red: refused). Click or drag there to
-go to a moment, and point at a tick to read what became of the command. Drag the picture to turn it, use
-the wheel to zoom, Space to pause, the arrow keys to jump 2 s, V for the whole rig. The twin only
-watches: it has no code that sends a command.
+go to a moment, and point at a tick to read what became of the command. Drag the picture to turn it,
+drag it with the middle button held to move it, use the wheel to zoom, Space to pause, the arrow keys to
+jump 2 s, V for the whole rig, R to put the picture back as it was. The twin only watches: it has no
+code that sends a command.
 
 ### Twin for a web page
 
