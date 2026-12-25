@@ -112,7 +112,8 @@ computer it opens in a window the size of a phone:
 
 ```
 m4_app                                    asks for the gateway's address and remembers it
-m4_app --gateway 127.0.0.1
+m4_app --gateway 127.0.0.1                port 8080
+m4_app --gateway 127.0.0.1:9000
 ```
 
 For a phone (Android 8 or newer, 64 bit) it is packed without Gradle or Java code. Needs the Android SDK
