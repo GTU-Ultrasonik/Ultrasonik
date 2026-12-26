@@ -47,6 +47,11 @@ inline Vec cross(Vec a, Vec b) {
 inline Vec unit(Vec a) {
     return a * (1 / __builtin_sqrtf(dot(a, a)));
 }
+// The direction `angle` round an axis that is FRONT or UP (or the opposite of one).
+inline Vec round_axis(Vec axis, float angle) {
+    const Vec side = axis.z * axis.z > 0.5f ? Vec{1, 0, 0} : cross(Vec{1, 0, 0}, axis);
+    return side * cosine(angle) + cross(axis, side) * sine(angle);
+}
 
 // --- Triangles -----------------------------------------------------------------------------------
 
@@ -115,9 +120,10 @@ public:
         }
     }
 
-    // A box with rounded edges, turned by `angle` around the z axis.
-    void box(Vec centre, Vec size, const Paint& paint, float edge = 0, float angle = 0) {
-        const Vec x{cosine(angle), sine(angle), 0}, y{-x.y, x.x, 0}, z{0, 0, 1};
+    // A box with rounded edges, turned by `angle` around `around`; its depth lies along `around`.
+    void box(Vec centre, Vec size, const Paint& paint, float edge = 0, float angle = 0,
+             Vec around = FRONT) {
+        const Vec x = round_axis(around, angle), y = cross(around, x), z = around;
         const Vec axes[3] = {x, y, z};
         const float half[3] = {size.x / 2, size.y / 2, size.z / 2};
         // Corner of face `i` (looking along `sign`): the face ends `edge` before the box does.
@@ -269,7 +275,7 @@ private:
 
 // --- The rig -------------------------------------------------------------------------------------
 
-enum class Shape { BOX, CYLINDER, WHEEL, SPHERE, RING };  // a wheel is a cylinder lying on its side
+enum class Shape { BOX, CYLINDER, WHEEL, SPHERE, RING };  // a wheel is the blower's housing
 
 // A part of the rig as build_rig() (rig.cpp) places it: full width, height and depth in mm.
 struct Solid {
@@ -311,10 +317,10 @@ inline void add_collar(Shapes& shapes, const Solid& part) {
     }
 }
 
-// The housing of a blower: a wheel with a steel rim around its air inlet.
+// The housing of the blower: a wheel lying flat, with a steel rim around its air inlet on top.
 inline void add_blower(Shapes& shapes, const Solid& part) {
-    const float r = part.size.x / 2, depth = part.size.z;
-    const Vec back = part.centre - FRONT * (depth / 2);
+    const float r = part.size.x / 2, depth = part.size.y;
+    const Vec back = part.centre - UP * (depth / 2);
     const Shapes::Point housing[] = {{0, 0},
                                      {r - 4, 0},
                                      {r, 4},
@@ -323,13 +329,13 @@ inline void add_blower(Shapes& shapes, const Solid& part) {
                                      {r * 0.76f, depth},
                                      {r * 0.76f, depth - 12},
                                      {0, depth - 12}};
-    shapes.lathe(back, FRONT, housing, SATIN);
+    shapes.lathe(back, UP, housing, SATIN);
     const Shapes::Point rim[] = {
         {r * 0.72f, depth}, {r * 0.75f, depth + 2}, {r * 0.79f, depth + 2}, {r * 0.81f, depth}};
-    shapes.lathe(back, FRONT, rim, CHROME);
+    shapes.lathe(back, UP, rim, CHROME);
     for (int i = 0; i < 6; ++i) {
         const float a = TURN * (i + 0.5f) / 6;
-        shapes.bolt(back + FRONT * depth + Vec{cosine(a), sine(a), 0} * (r * 0.89f), FRONT, 2.4f);
+        shapes.bolt(back + UP * depth + round_axis(UP, a) * (r * 0.89f), UP, 2.4f);
     }
 }
 
@@ -355,7 +361,7 @@ inline void add_rig(Shapes& shapes, const Solid* parts, int count) {
         shapes.piece = is(part, "rod") ? 90.0f : is(part, "board") ? 20.0f : 30.0f;
         if (is(part, "collar")) {
             add_collar(shapes, part);
-        } else if (is(part, "bottom-blower") || is(part, "top-blower")) {
+        } else if (is(part, "bottom-blower")) {
             add_blower(shapes, part);
         } else if (is(part, "board")) {
             shapes.box(part.centre, part.size, {part.colour, 0, 0.55f, 0, WOOD}, 2);
@@ -422,11 +428,11 @@ inline Paper paper_under(const Solid* parts, int count) {
 }
 inline void add_paper(Shapes& shapes, const Paper& paper) {
     constexpr int PIECES = 64;
-    for (int i = 0; i < PIECES; ++i) {
-        const float v = float(i) / PIECES, w = float(i + 1) / PIECES;
-        Vec n, m;
-        const Vec a = paper.at(0, v, n), b = paper.at(1, v, n), c = paper.at(1, w, m),
-                  d = paper.at(0, w, m);
+    // How far the paper goes on past its lit part: further than the camera can go (about 20 m away
+    // zoomed fully out), so that it never sees past the paper.
+    constexpr float BEYOND = 40000;
+    // A band of paper from `a` (left) and `b` (right) at `v` to `c` and `d` at `w`.
+    auto band = [&](Vec a, Vec b, Vec c, Vec d, Vec n, Vec m, float v, float w) {
         // `u` in 0 to 255; beside the part that bake.hpp lights, the paper goes on as at its border
         auto strip = [&](Vec more_left, Vec more_right, unsigned left, unsigned right) {
             auto paint = [](unsigned u, float way) {
@@ -439,10 +445,41 @@ inline void add_paper(Shapes& shapes, const Paper& paper) {
             shapes.corner(c + more_right, m, paint(right, w));
             shapes.corner(d + more_left, m, paint(left, w));
         };
-        const Vec whole{Paper::WIDTH, 0, 0}, far{9000, 0, 0};
+        const Vec whole{Paper::WIDTH, 0, 0}, far{BEYOND, 0, 0};
         strip({0, 0, 0}, {0, 0, 0}, 0, 255);
         strip(far * -1, whole * -1, 0, 0);
         strip(whole, far, 255, 255);
+    };
+    Vec n, m;
+    for (int i = 0; i < PIECES; ++i) {
+        const float v = float(i) / PIECES, w = float(i + 1) / PIECES;
+        const Vec a = paper.at(0, v, n), b = paper.at(1, v, n), c = paper.at(1, w, m),
+                  d = paper.at(0, w, m);
+        band(a, b, c, d, n, m, v, w);
+    }
+    // In front of its edge and above its top the paper goes on too, as at the edge and the top:
+    // there the camera would see nothing but black.
+    const Vec front_left = paper.at(0, 0, n), front_right = paper.at(1, 0, n);
+    const Vec nearer{0, 0, BEYOND};
+    band(front_left + nearer, front_right + nearer, front_right, front_left, UP, UP, 0, 0);
+    const Vec top_left = paper.at(0, 1, m), top_right = paper.at(1, 1, m);
+    const Vec higher{0, BEYOND, 0};
+    band(top_left, top_right, top_right + higher, top_left + higher, FRONT, FRONT, 1, 1);
+    // Seen from the side, the paper is a long corridor; its far ends are closed, or one would see
+    // out at the end. Both faces of each end are drawn: which one is seen depends on the camera.
+    const float low = paper.floor, high = Paper::TOP + BEYOND;
+    const float front = Paper::FRONT_EDGE + BEYOND, back = Paper::WALL;
+    const float ends[] = {Paper::LEFT - BEYOND, Paper::LEFT + Paper::WIDTH + BEYOND};
+    for (float x : ends) {
+        const unsigned u = x < 0 ? 0 : 255;
+        const Vec inward{x < 0 ? 1.0f : -1.0f, 0, 0};
+        auto paint = [&](float way) {
+            return Paint{u << 16 | unsigned(way * 255 + 0.5f) << 8, 0, 0, 0, PAPER};
+        };
+        const Vec a{x, low, front}, b{x, low, back}, c{x, high, back}, d{x, high, front};
+        const Vec corners[] = {a, b, c, a, c, d, a, c, b, a, d, c};
+        for (const Vec& q : corners)
+            shapes.corner(q, inward, paint(q.y > low ? 1.0f : 0.0f));
     }
 }
 
@@ -468,7 +505,7 @@ struct Handle {
 struct Moving {
     bool has_ball, has_ghost, has_target;
     float ball, ghost, target;      // heights (mm)
-    float bottom_angle, top_angle;  // of the two impellers
+    float bottom_angle;             // of the impeller
     int phase;                      // of the game, -1 without one
     long long zone;
     bool in_zone;
@@ -481,15 +518,14 @@ struct Ranges {  // where the solid things, the ghost ball and the halos end
 
 inline void add_impeller(Shapes& shapes, const Solid& blower, float angle) {
     const float r = blower.size.x / 2 * 0.74f;
-    const Vec centre = blower.centre + FRONT * (blower.size.z / 2 - 11);
+    const Vec centre = blower.centre + UP * (blower.size.y / 2 - 11);
     constexpr int BLADES = 11;
     for (int i = 0; i < BLADES; ++i) {
         const float a = angle + TURN * i / BLADES;
-        const Vec out{cosine(a), sine(a), 0};
-        shapes.box(centre + out * (r * 0.66f) + FRONT * 4, {r * 0.56f, 2.2f, 8},
-                   {0x55575a, 0.6f, 0.35f}, 0, a + 0.45f);
+        shapes.box(centre + round_axis(UP, a) * (r * 0.66f) + UP * 4, {r * 0.56f, 2.2f, 8},
+                   {0x55575a, 0.6f, 0.35f}, 0, a + 0.45f, UP);
     }
-    shapes.cylinder(centre, FRONT, r * 0.36f, 10, CHROME, 2, 32);
+    shapes.cylinder(centre, UP, r * 0.36f, 10, CHROME, 2, 32);
 }
 
 // A cap of brushed metal with grooves for the finger, as on a mixing desk.
@@ -512,8 +548,6 @@ inline Ranges add_moving(Shapes& shapes, const Solid* parts, int count, const Mo
         const float r = part.size.x / 2;
         if (is(part, "bottom-blower"))
             add_impeller(shapes, part, now.bottom_angle);
-        if (is(part, "top-blower"))
-            add_impeller(shapes, part, now.top_angle);
         if (is(part, "ball") && now.has_ball)
             shapes.sphere({0, now.ball, 0}, r, {part.colour, 0, 0.36f});
         if (is(part, "handle") && now.handle)

@@ -50,22 +50,19 @@ std::vector<Part> build_rig(const Sheet& sheet) {
     below("plenum", Shape::BOX, {d("plenum.width"), d("plenum.height"), d("plenum.depth")},
           LACQUER);
     const float blower = d("bottom_blower.diameter");
-    below("bottom-blower", Shape::WHEEL, {blower, blower, d("bottom_blower.width")}, LACQUER);
+    below("bottom-blower", Shape::WHEEL, {blower, d("bottom_blower.width"), blower}, LACQUER);
     const float base_top = top;
     below("base", Shape::BOX, {d("base.width"), d("base.thickness"), d("base.depth")}, LACQUER);
     parts.back().centre.x = d("base.width") / 2 - d("plenum.width");
 
-    // Above the tube: grille and top blower.
-    const float grille = d("top_grille.thickness"), top_blower = d("top_blower.diameter");
+    // Above the tube: the grille.
+    const float grille = d("top_grille.thickness");
     add("top-grille", Shape::CYLINDER, {0, tube + grille / 2, 0}, {outer, grille, outer}, LACQUER);
-    add("top-blower", Shape::WHEEL,
-        {0, tube + grille + d("top_blower.gap_above_grille") + top_blower / 2, 0},
-        {top_blower, top_blower, d("top_blower.width")}, LACQUER);
 
     // What holds the tube: a ring at each end and two rods, behind the board's edge.
     const float ring = d("frame.collar_diameter"), ring_height = d("frame.collar_height");
     const float rod = d("frame.rod_diameter"), side = d("frame.rod_distance");
-    const float rod_top = tube + grille + d("top_blower.gap_above_grille");
+    const float rod_top = tube + grille;
     const float behind = -d("column.depth") / 2 - rod / 2 - 1;
     const float low_ring = -d("bottom_grille.thickness") - ring_height / 2;
     const float high_ring = rod_top - ring_height / 2;

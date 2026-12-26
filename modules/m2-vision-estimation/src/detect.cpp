@@ -27,14 +27,27 @@ BallDetector::BallDetector(const Config& c)
 
 Detection BallDetector::detect(const cv::Mat& image) const {
     const cv::Mat strip = crop(image, strip_);
-    cv::Mat white(strip.size(), CV_8U), mask;
+    cv::Mat white(strip.size(), CV_8U);
     for (int y = 0; y < strip.rows; ++y) {
         const uchar* in = strip.ptr<uchar>(y);
         uchar* out = white.ptr<uchar>(y);
         for (int x = 0; x < strip.cols; ++x, in += 3)
             out[x] = std::min({in[0], in[1], in[2]});
     }
-    cv::threshold(white, mask, threshold, 255, cv::THRESH_BINARY);
+    // A low threshold finds a ball in weak light, but bright glare next to the ball grows together
+    // with it; then a higher threshold separates the two.
+    Detection d;
+    for (int step : {0, 40, 80}) {
+        d = search(white, std::min(threshold + step, 250));
+        if (d.reason != "no ball")
+            break;
+    }
+    return d;
+}
+
+Detection BallDetector::search(const cv::Mat& white, int level) const {
+    cv::Mat mask;
+    cv::threshold(white, mask, level, 255, cv::THRESH_BINARY);
     cv::morphologyEx(mask, mask, cv::MORPH_OPEN, kernel_);
     std::vector<std::vector<cv::Point>> contours, balls;
     cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_NONE);
@@ -65,8 +78,7 @@ Detection BallDetector::detect(const cv::Mat& image) const {
     for (int y = 0; y < box.height; ++y)
         for (int x = 0; x < box.width; ++x)
             if (inside.at<uchar>(y, x)) {
-                const double w =
-                    std::max(white.at<uchar>(box.y + y, box.x + x) - threshold * 0.5, 0.0);
+                const double w = std::max(white.at<uchar>(box.y + y, box.x + x) - level * 0.5, 0.0);
                 sum += w;
                 sum_x += w * (box.x + x);
                 sum_y += w * (box.y + y);

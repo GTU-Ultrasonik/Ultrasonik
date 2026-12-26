@@ -74,6 +74,14 @@ Calibration Calibration::fit(const std::vector<double>& mark_cols, const Config&
     return c;
 }
 
+Calibration Calibration::rough(const Config& config) {
+    Calibration c;
+    const double mm_per_px = config.geometry.ball_diameter_mm / 22;
+    c.principal_col = config.geometry.principal_col;
+    c.coeffs = {mm_per_px, 500 - mm_per_px * c.principal_col};
+    return c;
+}
+
 double Calibration::moved_px(const std::vector<double>& found_cols) const {
     if (found_cols.size() != mark_cols.size())
         return std::numeric_limits<double>::infinity();

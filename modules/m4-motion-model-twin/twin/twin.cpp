@@ -26,14 +26,28 @@ struct View3D {
     static constexpr double FIELD = 24;  // degrees from top to bottom
     bool close_up = true;
     double turn = 0.42, tilt = 0.10, zoom = 1, height = 0;
-    bool dragging = false;
+    double side = 0, up = 0;  // how far the middle button moved the picture, in mm
+    double seen = 620;        // height of the picture in mm, from the last frame
+    bool dragging = false, panning = false;
 
     void mouse(const panel::Layout& l) {
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
             dragging = l.mouse.y < l.time.y - 50;
         if (dragging && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
-            turn -= GetMouseDelta().x * 0.006;
-            tilt = std::clamp(tilt + GetMouseDelta().y * 0.006, -1.4, 1.4);
+            // About 70 degrees to each side at most: further on the camera goes behind the paper.
+            turn = std::clamp(turn - GetMouseDelta().x * 0.006, -1.25, 1.25);
+            // From a little below the middle to about 40 degrees from above: further down the camera
+            // goes under the floor, further up it looks over the top of the paper.
+            tilt = std::clamp(tilt + GetMouseDelta().y * 0.006, -0.1, 0.7);
+        }
+        // Middle button: the picture follows the mouse, sideways and up and down.
+        if (IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE))
+            panning = l.mouse.y < l.time.y - 50;
+        if (panning && IsMouseButtonDown(MOUSE_BUTTON_MIDDLE)) {
+            const double mm_per_pixel = seen / GetScreenHeight();
+            // At most half a picture away: the tube never leaves the screen.
+            side = std::clamp(side - GetMouseDelta().x * mm_per_pixel, -seen / 2, seen / 2);
+            up = std::clamp(up + GetMouseDelta().y * mm_per_pixel, -seen / 2, seen / 2);
         }
         zoom = std::clamp(zoom * std::pow(0.9, GetMouseWheelMove()), 0.2, 3.0);
     }
@@ -47,14 +61,19 @@ struct View3D {
         else if (close_up)
             wanted = height;
         height += (wanted - height) * std::min(1.0, dt * 4);
-        const double seen = (close_up ? 620 : scene.extent() * 1.42) * zoom;  // height in mm
+        seen = (close_up ? 620 : scene.extent() * 1.42) * zoom;  // height in mm
         const double distance = seen / 2 / std::tan(FIELD / 2 * DEG2RAD);
+        // The panning moves the camera and what it looks at together: right of the screen, and up.
+        const Vector3 pan = {float(side * std::cos(turn)), float(up), float(-side * std::sin(turn))};
         Camera3D c{};
         // The tube stands right of the middle: the flight needs the space on its left.
-        c.target = {float(-0.22 * seen), float(height - 0.10 * seen), 0};
-        c.position = {float(c.target.x + distance * std::cos(tilt) * std::sin(turn)),
-                      float(height + distance * std::sin(tilt)),
-                      float(distance * std::cos(tilt) * std::cos(turn))};
+        c.target = {float(-0.22 * seen) + pan.x, float(height - 0.10 * seen) + pan.y, pan.z};
+        c.position = {float(-0.22 * seen + distance * std::cos(tilt) * std::sin(turn)) + pan.x,
+                      float(height + distance * std::sin(tilt)) + pan.y,
+                      float(distance * std::cos(tilt) * std::cos(turn)) + pan.z};
+        // Never under the floor, however far it is zoomed out or moved down.
+        const double floor = scene.middle() - scene.extent() / 2 + 40;
+        c.position.y = float(std::max(double(c.position.y), floor));
         c.up = {0, 1, 0};
         c.fovy = float(FIELD);
         return c;
@@ -233,6 +252,8 @@ int show(const Options& options) {
             panel::draw_values(l, view, link ? options.live : player.note);
         if (panel::view_button(l, view3d.close_up) || IsKeyPressed(KEY_V))
             view3d = {!view3d.close_up, 0.42, 0.10, 1, view3d.height};
+        if (IsKeyPressed(KEY_R))  // back to the first picture of this view
+            view3d = {view3d.close_up, 0.42, 0.10, 1, view3d.height};
         if (link) {
             panel::draw_time(l, data, view, shown - LIVE_MS, shown, shown);
             panel::draw_clock(l, "Live", link->connected() ? "connected" : "connecting");

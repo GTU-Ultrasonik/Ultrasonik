@@ -28,6 +28,9 @@ struct Calibration {
 
     // Throws Error with the reason when the marks do not fit.
     static Calibration fit(const std::vector<double>& mark_cols, const Config& config);
+    // A guess from the size that the ball should have (22 px), for showing things without any
+    // marks. Its heights are not measurements and must never be sent.
+    static Calibration rough(const Config& config);
     // How far the marks are from where this calibration saw them, px; infinite when some are
     // missing.
     double moved_px(const std::vector<double>& found_cols) const;

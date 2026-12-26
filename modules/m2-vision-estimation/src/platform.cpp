@@ -208,6 +208,8 @@ SerialPort::SerialPort(const std::string& name, int baud) {
     dcb.Parity = NOPARITY;
     dcb.StopBits = ONESTOPBIT;
     dcb.fBinary = TRUE;
+    dcb.fDtrControl = DTR_CONTROL_DISABLE;  // they would restart an ESP32 board
+    dcb.fRtsControl = RTS_CONTROL_DISABLE;
     dcb.fOutxCtsFlow = dcb.fOutxDsrFlow = dcb.fOutX = dcb.fInX = FALSE;
     SetCommState(h, &dcb);
     fd_ = reinterpret_cast<intptr_t>(h);
@@ -288,10 +290,14 @@ SerialPort::SerialPort(const std::string& name, int baud) {
     }
     cfmakeraw(&t);
     t.c_cflag |= CLOCAL | CREAD;
-    t.c_cflag &= ~static_cast<tcflag_t>(CSTOPB | CRTSCTS);
+    t.c_cflag &= ~static_cast<tcflag_t>(CSTOPB | CRTSCTS | HUPCL);
     cfsetispeed(&t, speed);
     cfsetospeed(&t, speed);
     tcsetattr(fd, TCSANOW, &t);
+    // On an ESP32 board DTR and RTS drive GPIO0 and EN. The system sets both when the port is
+    // opened: take them off again together, or M3's board restarts whenever M2 starts.
+    int lines = TIOCM_DTR | TIOCM_RTS;
+    ::ioctl(fd, TIOCMBIC, &lines);  // fails on a pseudo terminal, which has no such lines
     fd_ = fd;
 }
 

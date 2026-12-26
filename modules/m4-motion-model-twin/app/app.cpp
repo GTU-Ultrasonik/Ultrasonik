@@ -182,40 +182,53 @@ std::string saved_address() {
     }
 }
 
+// Four numbers with dots, then a port after a colon if it is not the usual 8080.
 bool is_address(const std::string& text) {
     int part[4], used = 0;
     if (std::sscanf(text.c_str(), "%3d.%3d.%3d.%3d%n", &part[0], &part[1], &part[2], &part[3],
-                    &used) != 4)
+                    &used) != 4 ||
+        !std::all_of(part, part + 4, [](int p) { return p >= 0 && p <= 255; }))
         return false;
-    return used == int(text.size()) &&
-           std::all_of(part, part + 4, [](int p) { return p >= 0 && p <= 255; });
+    const std::string port = text.substr(used);
+    if (port.empty())
+        return true;
+    if (port[0] != ':' || port.size() < 2 || port.size() > 6 ||
+        !std::all_of(port.begin() + 1, port.end(), [](char c) { return c >= '0' && c <= '9'; }))
+        return false;
+    const int number = std::stoi(port.substr(1));
+    return number >= 1 && number <= 65535;
 }
 
 // Keys for the address. Returns true when it is complete and "Connect" was pressed.
 bool ask_address(const Screen& screen, std::string& address) {
-    const std::string KEYS[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "Delete"};
+    // The phone's own keyboard may have no colon, so the app has its keys, the colon among them.
+    const std::string KEYS[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", ":"};
     write("Gateway address", SIDE, 92, 30, WHITE_TEXT);
     write("The computer that runs the gateway,", SIDE, 124, 15, GREY_TEXT);
-    write("in the same Wi-Fi", SIDE, 144, 15, GREY_TEXT);
-    const float end = write(address, SIDE, 220, 36, WHITE_TEXT);
-    DrawRectangleRec({end + 3, 190, 2, 36},
+    write("in the same Wi-Fi; after a colon its port,", SIDE, 144, 15, GREY_TEXT);
+    write("if it is not 8080", SIDE, 164, 15, GREY_TEXT);
+    const float end = write(address, SIDE, 222, 30, WHITE_TEXT);  // room for 255.255.255.255:65535
+    DrawRectangleRec({end + 3, 196, 2, 30},
                      Fade(TARGET_ORANGE, std::fmod(GetTime(), 1) < 0.5 ? 1 : 0));
 
     std::string pressed;
-    const float top = screen.height - 440, wide = (WIDTH - 2 * SIDE) / 3;
+    const float top = screen.height - 516, wide = (WIDTH - 2 * SIDE) / 3;
     for (int i = 0; i < 12; ++i) {
         const Rectangle key{SIDE + wide * (i % 3) + 5, top + 76.0f * (i / 3) + 5, wide - 10, 66};
         if (button(screen, KEYS[i], key, colour(0x242527), WHITE_TEXT))
             pressed = KEYS[i];
     }
+    if (button(screen, "Delete", {SIDE + 5, top + 76.0f * 4 + 5, WIDTH - 2 * SIDE - 10, 66},
+               colour(0x242527), WHITE_TEXT))
+        pressed = "Delete";
     for (int key = GetCharPressed(); key; key = GetCharPressed())  // a computer's keyboard
-        if ((key >= '0' && key <= '9') || key == '.')
+        if ((key >= '0' && key <= '9') || key == '.' || key == ':')
             pressed = std::string(1, char(key));
     if (IsKeyPressed(KEY_BACKSPACE))
         pressed = "Delete";
     if (pressed == "Delete")
         address = address.substr(0, address.empty() ? 0 : address.size() - 1);
-    else if (address.size() < 15)
+    else if (address.size() < 21)  // 255.255.255.255:65535
         address += pressed;
 
     const bool complete = is_address(address);

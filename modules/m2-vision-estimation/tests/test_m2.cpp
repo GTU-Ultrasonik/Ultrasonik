@@ -7,6 +7,7 @@
 #include <set>
 #include <sstream>
 
+#include "delay.hpp"
 #include "report.hpp"
 #include "ultrasonik_contract.h"
 #ifndef _WIN32
@@ -352,6 +353,30 @@ void no_ball_or_slow_camera() {
     measured("valid outputs at 30, 45 and 52 fps (floor: 55)", valid, "==", 0, "frames");
 }
 
+void seen_without_marks() {
+    Scenario s = scenario(wave_path(), 4, 41);
+    s.no_marks = true;
+    s.hand.path = hold_path(500);
+    VisionCore core(settings());
+    core.set_hand_mode(true);
+    Synth video(s);
+    int seen = 0, valid = 0;
+    for (int i = 0; i < video.frames(); ++i) {
+        const SynthFrame v = video.next();
+        Frame f;
+        f.image = v.image;
+        f.frame_no = static_cast<uint32_t>(i);
+        f.t_s = v.t_s;
+        const Measurement m = core.measure(f);
+        const HeightMsg msg = core.estimate(m);
+        seen += m.seen.valid && std::fabs(m.seen.col - s.camera.col_of_ball(v.seen_mm)) < 2;
+        valid += msg.raw_valid || msg.filt_valid || msg.hand_valid;
+    }
+    measured("ball seen in the picture without any marks", 100.0 * seen / video.frames(), ">=", 99,
+             "%");
+    measured("valid outputs without any marks", valid, "==", 0, "frames");
+}
+
 // --- R2.10 ---------------------------------------------------------------------------------------
 
 void delay_compensated() {
@@ -595,6 +620,87 @@ void live_camera() {
           "no picture of the wanted size");
 }
 
+// The LED test of the camera delay with a simulated camera whose delay is known, and a stand-in for
+// the ESP32 behind a pseudo terminal.
+void led_delay_tool() {
+#ifdef _WIN32
+    skip("needs a pseudo terminal");
+#else
+    const int wire = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
+    check(wire >= 0 && grantpt(wire) == 0 && unlockpt(wire) == 0, "no pseudo terminal");
+    std::mutex lock;
+    std::vector<std::pair<double, bool>> switched = {{-1e9, false}};
+    std::atomic<bool> stop{false};
+    std::thread board([&] {
+        while (!stop) {
+            char c;
+            if (::read(wire, &c, 1) != 1) {
+                sleep_until(now_s() + 0.0003);
+                continue;
+            }
+            if (c == '0' || c == '1') {
+                std::lock_guard<std::mutex> guard(lock);
+                switched.emplace_back(now_s(), c == '1');
+            }
+            const char answer = c == '?' ? 'r' : c;
+            if (::write(wire, &answer, 1) != 1)
+                break;
+        }
+    });
+
+    struct Camera : Source {  // the LED saturates the picture at 40 % of its light
+        std::mutex& lock;
+        const std::vector<std::pair<double, bool>>& switched;
+        double delay, t0 = now_s();
+        uint32_t n = 0;
+        Camera(std::mutex& l, const std::vector<std::pair<double, bool>>& s, double d)
+            : lock(l), switched(s), delay(d) {}
+        std::optional<Frame> read() override {
+            Frame f;
+            const double t = t0 + ++n / 60.0;
+            sleep_until(t);
+            double light = 0;
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                for (int i = 0; i < 40; ++i) {  // exposure of 8 ms around the moment that is shown
+                    const double at = t - delay + 0.008 * ((i + 0.5) / 40 - 0.5);
+                    bool on = false;
+                    for (const auto& [when, state] : switched)
+                        if (when <= at)
+                            on = state;
+                    light += on / 40.0;
+                }
+            }
+            f.image = cv::Mat(480, 640, CV_8UC3, cv::Scalar::all(20));
+            f.image(cv::Rect(300, 236, 9, 9)) =
+                cv::Scalar::all(20 + 230 * std::min(1.0, light / 0.4));
+            f.frame_no = n;
+            f.t_s = t;
+            return f;
+        }
+    };
+    try {
+        LedBoard led(ptsname(wire));
+        for (double delay : {0.022, 0.041}) {
+            Camera camera(lock, switched, delay);
+            const DelayResult r = measure_delay(camera, [&](bool on) { return led.set(on); }, 3, 8);
+            measured(
+                format("LED test, simulated camera with a delay of %.0f ms: error", delay * 1000),
+                std::fabs(r.mean_ms - delay * 1000), "<", 1.5, "ms");
+            measured("LED test, largest deviation of one repetition", r.largest_deviation_ms,
+                     "<=", 5, "ms");
+            check(r.missed == 0 && std::abs(r.led.x - 304) <= 3 && std::abs(r.led.y - 240) <= 3,
+                  "the LED was not found where it is");
+        }
+    } catch (const std::exception& error) {
+        check(false, error.what());
+    }
+    stop = true;
+    board.join();
+    ::close(wire);
+#endif
+}
+
 std::vector<std::pair<std::string, HeightMsg>> golden_messages() {
     HeightMsg good, bridged, invalid;
     good.frame_no = 1234, good.capture_us = 20583333, good.raw_mm = 512.4, good.raw_valid = true;
@@ -751,6 +857,34 @@ void background_learned() {
     check(d.count > 200, "the hand was missed");
 }
 
+void hand_beside_a_wall() {
+    Scenario s = scenario(hold_path(), 4, 36);
+    s.patch_level =
+        150;  // as bright as the hand and much bigger, like the floor in the first real test
+    s.hand.path = wave_path(700, 80, 0.3);
+    const Run r = process_hand(s);
+    const Difference d = difference(r.t, r.hand, r.hand_truth, 0.5);
+    measured("height of the hand beside a big bright object", d.largest, "<", 15, "mm");
+    measured("pictures with the hand, of 210", d.count, ">=", 205, "frames");
+}
+
+// The floor in front of the rig is flat and long too, as in the second real test: without a hand it
+// must not be taken for one, and with a hand it must not win against it.
+void hand_above_a_bright_floor() {
+    Scenario s = scenario(hold_path(), 4, 37);
+    s.floor_level = 150;
+    const Run empty = process_hand(s);
+    int taken = 0;
+    for (double h : empty.hand)
+        taken += std::isfinite(h);
+    measured("frames in which a bright floor was taken for a hand", taken, "==", 0, "frames");
+    s.hand.path = wave_path(600, 200, 0.3);
+    const Run r = process_hand(s);
+    const Difference d = difference(r.t, r.hand, r.hand_truth, 0.5);
+    measured("height of the hand above a bright floor", d.largest, "<", 15, "mm");
+    measured("pictures with the hand above a bright floor, of 210", d.count, ">=", 205, "frames");
+}
+
 void follower_rules() {
     const Config::Hand s = settings().hand;
     auto hand = [](double h) {
@@ -854,6 +988,7 @@ int main(int argc, char** argv) {
     add("Contract", "height frames are the golden bytes", golden_bytes);
     add("Contract", "JSON messages fit the contract's tables", json_messages);
     add("Contract", "estimator gives the Python version's numbers", same_as_python);
+    add("Bench", "LED test of the camera delay, simulated camera", led_delay_tool);
     add("R2.2", "only the newest frame, in time", newest_frame_only);
     add("R2.4", "moving ball, wave", [] { moving_ball("wave", wave_path()); });
     add("R2.4", "moving ball, step", [] { moving_ball("step", step_path()); });
@@ -869,6 +1004,7 @@ int main(int argc, char** argv) {
     add("R2.8", "gaps, slow ball", [=] { gaps("slow", slow, 5); });
     add("R2.8", "gaps, wave", [] { gaps("wave", wave_path(), 15); });
     add("R2.9", "camera was moved", moved_camera);
+    add("R2.9", "no marks: the ball is only shown", seen_without_marks);
     add("R2.9", "no ball, slow camera", no_ball_or_slow_camera);
     add("R2.10", "camera delay is compensated", delay_compensated);
     add("R2.11", "live settings and acks", live_settings);
@@ -881,6 +1017,8 @@ int main(int argc, char** argv) {
     add("Hand", "the hand does not disturb the ball", hand_and_ball_together);
     add("Hand", "other things are not taken for a hand", not_a_hand);
     add("Hand", "background that is not black", background_learned);
+    add("Hand", "a bright floor or wall beside the hand", hand_beside_a_wall);
+    add("Hand", "a bright floor under the hand", hand_above_a_bright_floor);
     add("Hand", "rules for the target", follower_rules);
     add("Hand", "the ball goes to the hand, whole program", ball_goes_to_the_hand);
     return run_all(argc > 1 ? argv[1] : "");

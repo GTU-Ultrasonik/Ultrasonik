@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <iostream>
+#include <map>
 
+#include "delay.hpp"
 #include "tools.hpp"
 
 namespace m2 {
@@ -65,8 +67,7 @@ int bench_fps(const Config& c, double seconds) {
     text += format("- Pictures: %d\n", static_cast<int>(times.size()));
     for (const auto& [reason, count] : core.invalid_reasons())
         text += format("  - raw height invalid, %s: %d\n", reason.c_str(), count);
-    text += "- Camera delay (LED test): not measured by this tool.\n\n```\n" + camera.summary() +
-            "```\n";
+    text += "- Camera delay: measured by `m2 bench delay`.\n\n```\n" + camera.summary() + "```\n";
     report("fps", text);
     return ok ? 0 : 1;
 }
@@ -137,6 +138,101 @@ int bench_rod(const Config& c) {
 int bench_hand(const Config& c, double) {
     return compare_heights(c, "hand", "M2 bench: height of a hand beside the tube",
                            "middle of the hand at which height", 5, 30, true);
+}
+
+int bench_delay(const Config& c, const std::string& port, int repetitions) {
+    constexpr int PHASES = 8;
+    LedBoard board(port);
+    CameraSource camera(c);
+    std::printf("%slooking for the LED ...\n", camera.summary().c_str());
+    std::fflush(stdout);
+    const DelayResult r = measure_delay(
+        camera, [&](bool on) { return board.set(on); }, repetitions, PHASES,
+        [&](int n, double ms) {
+            std::printf("  %2d of %d: %.1f ms\n", n, repetitions, ms);
+            std::fflush(stdout);
+        });
+    board.set(false);
+    const Band& strip = c.geometry.ball_strip;
+    const bool on_tube = r.led.y > strip.y0 - 40 && r.led.y < strip.y1 + 40;
+    const bool ok = repetitions >= 20 && r.largest_deviation_ms <= 5 && on_tube && r.missed == 0;
+    std::string text = format("# M2 bench T2.1: camera delay, %d repetitions\n\n", repetitions);
+    text += format(
+        "- **Camera delay %.1f ms**, largest deviation of one repetition %.1f ms (<= 5): **%s**\n",
+        r.mean_ms, r.largest_deviation_ms, verdict(ok));
+    text += format(
+        "- Each repetition: LED switched on and off at %d moments between two pictures; missed: "
+        "%d\n",
+        PHASES, r.missed);
+    text += format("- LED at column %d, row %d, %.0f grey levels brighter when on%s\n", r.led.x,
+                   r.led.y, r.contrast,
+                   on_tube ? ""
+                           : "; **not where the tube is**: put it into the green box, the rows are "
+                             "read one after the other");
+    text += format("- Time between two pictures %.2f ms; slowest answer of the LED board %.1f ms\n",
+                   r.period_ms, board.slowest_answer_s() * 1000);
+    text += "- Repetitions, ms:";
+    for (double d : r.delays_ms)
+        text += format(" %.1f", d);
+    text += "\n\n```\n" + camera.summary() + "```\n";
+    report("delay", text);
+    if (ok)
+        std::printf(
+            "\nput this into config/m2_config.json, next to what is there:\n  \"estimator\": "
+            "{\"camera_delay_ms\": %.1f}\n",
+            r.mean_ms);
+    return ok ? 0 : 1;
+}
+
+int bench_ball(const Config& c, double seconds) {
+    CameraSource camera(c);
+    std::printf("%swatching for %.0f s ...\n", camera.summary().c_str(), seconds);
+    const BallDetector detector(c);
+    int pictures = 0, longest_miss = 0, miss = 0;
+    std::map<std::string, int> reasons;
+    std::vector<double> columns, sizes, steps;
+    double last = NaN;
+    for (const double end = now_s() + seconds; now_s() < end && !interrupted; ++pictures) {
+        const std::optional<Frame> f = camera.read();
+        if (!f)
+            break;
+        const Detection d = detector.detect(f->image);
+        miss = d.valid ? 0 : miss + 1;
+        longest_miss = std::max(longest_miss, miss);
+        if (!d.valid)
+            ++reasons[d.reason];
+        else {
+            columns.push_back(d.col);
+            sizes.push_back(d.diameter_px);
+            if (std::isfinite(last))
+                steps.push_back(std::fabs(d.col - last));
+        }
+        last = d.valid ? d.col : NaN;
+    }
+    if (pictures == 0)
+        throw Error("the camera sends no pictures");
+    const double found = 100.0 * static_cast<double>(columns.size()) / pictures;
+    std::string text = format("# M2 bench: is the ball seen? %.0f s, no marks needed\n\n", seconds);
+    text +=
+        format("- **Ball found in %.1f %% of %d pictures**, longest time without it %d pictures\n",
+               found, pictures, longest_miss);
+    for (const auto& [reason, count] : reasons)
+        text += format("  - %s: %d\n", reason.c_str(), count);
+    if (!columns.empty()) {
+        const double size = median(sizes);
+        text += format(
+            "- Size of the ball %.0f px (about 22 wanted; bigger = move the camera away)\n", size);
+        text += format(
+            "- Moved over %.0f px, about %.0f mm; change from picture to picture (median) %.2f "
+            "px\n",
+            percentile(columns, 100) - percentile(columns, 0),
+            (percentile(columns, 100) - percentile(columns, 0)) * c.geometry.ball_diameter_mm /
+                size,
+            median(steps));
+    }
+    text += format("- Threshold %d\n\n```\n", c.detection.threshold) + camera.summary() + "```\n";
+    report("ball", text);
+    return found >= 95 ? 0 : 1;
 }
 
 }  // namespace m2

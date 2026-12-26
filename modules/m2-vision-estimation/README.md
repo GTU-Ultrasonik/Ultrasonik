@@ -10,6 +10,7 @@ finds a hand beside the tube, and the ball goes to the height of the hand.
 **Status:** all tests of level S pass on synthetic videos (Ubuntu 24.04, [report](reports/2026-12-22_cpp/test_report.md)).
 The real camera (PS3 Eye, Ubuntu) gives 60.02 fps over 5 minutes, no second
 below 59 ([report](reports/2026-12-22_camera/bench_fps_300s.md)).
+It finds the real ball in the real tube ([first run](reports/2026-12-23_first_ball/bench_ball.md)).
 **Not run yet:** the camera delay (second half of R2.1), R2.3 (calibration rod) and hand mode with a real hand. The Windows build is prepared but has not been run.
 
 ## Build and test
@@ -47,8 +48,10 @@ differ from `config/m2_config.example.json`.
 
 ```
 build/m2 run --view                                look at the picture: tube inside the green box, marks inside the yellow one
+build/m2 bench ball                                without any marks: is the ball seen? (orange circle in the window)
 build/m2 calibrate                                 11 marks must be found; saves config/calibration.json
 build/m2 bench fps --seconds 300                   T2.1: average at least 60 fps, no second below 55
+build/m2 bench delay --port /dev/ttyUSB0           T2.1: camera delay, see below
 build/m2 bench rod                                 T2.3: ball on the calibration rod, ten heights
 build/m2 bench hand                                hand beside a ruler, five heights
 ```
@@ -61,6 +64,33 @@ ended; other programs get the automatic ones back with
 
 Turn the camera by 90 degrees and the lens to the blue dot (wide). It is turned the right way when the picture in M2's
 window stands upright.
+
+### Camera delay (LED test, T2.1)
+
+Needs a spare ESP32, an LED and a resistor of 220 to 330 ohm: GPIO 4, resistor, long leg of the LED; short leg to GND.
+
+```
+cd firmware/led_delay && pio run -t upload         once, with the board on USB
+build/m2 bench delay --port /dev/ttyUSB0           about a minute; nothing may move
+```
+
+Put the LED where the tube is (inside the green box of the window), because the camera reads its rows one after the
+other. The test finds the LED by itself, switches it 320 times and passes when 20 repetitions agree within 5 ms. It
+prints the line for `config/m2_config.json`.
+
+### Connecting M3
+
+M3's ESP32 takes the heights on its **own USB port**: one USB cable from the laptop to the board, no adapter and no
+breadboard. With two boards on the laptop, `ls -l /dev/serial/by-id/` tells them apart.
+
+```
+build/m2 run --source synth:wave,h=500,amp=100,freq=0.2 --serial /dev/ttyUSB0      first without the camera
+build/m2 run --view --serial /dev/ttyUSB0                                          then with it, after `m2 calibrate`
+```
+
+Without a calibration every height is invalid, and M3 does not start the blowers. M2 opens the port with DTR and RTS off,
+so the board does not restart when M2 starts. Tried with M3's virtual board (`m3_fake_board`): all heights arrive, and M3
+asks M1 for more speed when the ball is below the target and for less when it is above.
 
 ## How it works
 
@@ -84,6 +114,8 @@ The hand is held flat, **palm down**, beside the tube on the side **without the 
 The camera sees it from its edge, as a bright bar. M2 takes the 60 mm nearest to the tube (the fingers) and measures the
 middle of the bar there, so a sloping arm does not matter. No trained model is needed.
 
+- Bright shapes that reach the upper or lower end of the zone (floor, wall) are never taken for a hand. Still, everything
+  behind and under the hand should be matte black: a hand in front of a bright wall cannot be told from it.
 - The ball starts to follow after the hand has been seen for 15 frames (a quarter of a second).
 - When the hand goes away, the ball stays at the last height.
 - The target stays between 100 and 900 mm and changes at most 10 times a second.
@@ -120,6 +152,7 @@ Read the files in this order; each header starts with what the part does.
 | `src/view` | the window |
 | `src/main`, `src/bench` | the commands of the program, the tests with the camera |
 | `standins/` | plays M2's partners: M3, M4, M5 |
+| `src/delay`, `firmware/led_delay/` | the LED test of the camera delay and its ESP32 program |
 | `contract/` | the contract's C library, copied from M5 |
 | `tests/` | `test_m2.cpp`: one group per requirement; `report.cpp`: the report |
 
@@ -136,7 +169,7 @@ marks are looked for every second instead of every minute; the live window is Op
 
 | Req | Level | State |
 |---|---|---|
-| R2.1 60 fps, camera delay | B | frame rate **pass**: 60.02 fps over 300 s, fewest in one second 59; camera delay **not run**: the LED test is not written, 30 ms is assumed |
+| R2.1 60 fps, camera delay | B | frame rate **pass**: 60.02 fps over 300 s, fewest in one second 59; camera delay **not run** (`m2 bench delay` is ready, tested with a simulated camera), 30 ms is assumed |
 | R2.2 newest frame, < 10 ms | S | pass, 0.11 ms |
 | R2.3 rod, 10 mm | B | **not run** (camera): `m2 bench rod` |
 | R2.4 moving ball < 5 mm RMS | S | pass, wave 1.4 mm, step 0.5 mm |

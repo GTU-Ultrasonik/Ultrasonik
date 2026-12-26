@@ -38,10 +38,11 @@ const std::vector<std::pair<std::string, std::string>> REQUIREMENTS = {
     {"R2.12", "A failure never sends wrong data; restart < 2 s"},
     {"R2.13", "Runs alone; settings, profiles, serial output"},
     {"Contract", "Messages are byte for byte those of the shared contract"},
+    {"Bench", "The LED test finds a known delay (simulated camera and LED board)"},
     {"Hand", "Hand mode: the ball goes to the height of a hand beside the tube"},
 };
-const std::map<std::string, std::string> NEEDS_CAMERA = {{"R2.1", "`m2 bench fps`"},
-                                                         {"R2.3", "`m2 bench rod`"}};
+const std::map<std::string, std::string> NEEDS_CAMERA = {
+    {"R2.1", "`m2 bench fps`, `m2 bench delay`"}, {"R2.3", "`m2 bench rod`"}};
 
 std::vector<Test>& tests() {
     static std::vector<Test> all;

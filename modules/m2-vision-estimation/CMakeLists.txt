@@ -53,6 +53,7 @@ message(STATUS "OpenCV ${OpenCV_VERSION}: ${M2_OPENCV}")
 find_package(Threads REQUIRED)
 add_library(m2_core STATIC src/common.cpp src/config.cpp src/messages.cpp src/detect.cpp
   src/calibration.cpp src/estimator.cpp src/hand.cpp src/synth.cpp src/capture.cpp src/platform.cpp
+  src/delay.cpp
   src/pipeline.cpp src/view.cpp)
 target_include_directories(m2_core PUBLIC src)
 target_include_directories(m2_core SYSTEM PUBLIC ${OpenCV_INCLUDE_DIRS})

@@ -96,7 +96,6 @@ void draw_values(const Layout& l, const View& view, const std::string& source) {
     if (!view.status)
         return;
     row("Bottom blower", format("%.0f rpm", view.status->bottom_rpm), "", nullptr);
-    row("Top blower", format("%.0f %%", view.status->top_power / 10), "", nullptr);
     if (!view.game())
         return;
     write(format("%lld points", view.status->game_score.value_or(0)), SIDE - 1, y + 42, 34, CHALK);

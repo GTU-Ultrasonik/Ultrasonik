@@ -66,9 +66,10 @@ and the model's in blue, all at their real heights. The streaks in the tube rise
 the model gives for the blowers' speed.
 
 The line below is the whole flight, with a tick for every command (red: refused). Click or drag there to
-go to a moment, and point at a tick to read what became of the command. Drag the picture to turn it, use
-the wheel to zoom, Space to pause, the arrow keys to jump 2 s, V for the whole rig. The twin only
-watches: it has no code that sends a command.
+go to a moment, and point at a tick to read what became of the command. Drag the picture to turn it,
+drag it with the middle button held to move it, use the wheel to zoom, Space to pause, the arrow keys to
+jump 2 s, V for the whole rig, R to put the picture back as it was. The twin only watches: it has no
+code that sends a command.
 
 ### Twin for a web page
 
@@ -111,7 +112,8 @@ computer it opens in a window the size of a phone:
 
 ```
 m4_app                                    asks for the gateway's address and remembers it
-m4_app --gateway 127.0.0.1
+m4_app --gateway 127.0.0.1                port 8080
+m4_app --gateway 127.0.0.1:9000
 ```
 
 For a phone (Android 8 or newer, 64 bit) it is packed without Gradle or Java code. Needs the Android SDK

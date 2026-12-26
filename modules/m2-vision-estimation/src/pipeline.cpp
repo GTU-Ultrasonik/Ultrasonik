@@ -108,6 +108,7 @@ Measurement VisionCore::measure(const Frame& f) {
     m.t_s = f.t_s;
     m.fps = fps_.update(f.t_s);
     const Detection ball = ball_.detect(f.image);
+    m.seen = ball;
     if (ball.valid && cal_) {
         m.col = ball.col;
         m.raw_mm = cal_->to_height(ball.col);
@@ -134,8 +135,12 @@ Measurement VisionCore::measure(const Frame& f) {
     } else if (m.hand_mode) {
         if (cal_ok_)
             m.hand = hand_.detect(f.image, *cal_);
-        else
-            m.hand.reason = "not calibrated";
+        else {  // only to show it in the window; it never gives a target
+            m.hand = hand_.detect(f.image, Calibration::rough(c_));
+            m.hand.seen = m.hand.valid;
+            m.hand.reason = m.hand.valid ? "hand seen, not calibrated" : m.hand.reason;
+            m.hand.valid = false;
+        }
     }
 
     if (!m.raw_valid) {
