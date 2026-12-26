@@ -98,6 +98,9 @@ double gw_server_clock(gw_server *s) { return ev_now_ms() - s->t0; }
 static void conn_close(gw_server *s, gw_conn *c)
 {
     if (!c->in_use) return;
+    /* Disconnecting the controller broadcasts to the remaining browsers.
+     * Exclude this socket before that callback can re-enter conn_close. */
+    c->in_use = 0;
     ev_unwatch(s->loop, c->sock);
     ev_close(c->sock);
     if (c->is_ws && c->cid) gw_disconnect(&s->core, c->cid);
