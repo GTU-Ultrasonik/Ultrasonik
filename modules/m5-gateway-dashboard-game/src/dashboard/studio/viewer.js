@@ -1,34 +1,43 @@
 // M5's WebGL host for the unmodified twin.wasm browser artifact.
 // The viewer owns the camera. The rig, materials, LEDs and motion come from the twin.
-export async function mountViewer() {
+export function scaleBindings(str) {
+  const ink=document.getElementById('scale').getContext('2d');
+  return {
+    scale_tick(cm,y) {
+      ink.moveTo(cm%10?48:42,y);ink.lineTo(54,y);
+      if(cm%10===0)ink.fillText(cm,36,y);
+    },
+    scale_ball(x,y,p) {
+      ink.stroke();
+      ink.fillStyle='#58e4c3';ink.strokeStyle='#58e4c399';
+      ink.beginPath();ink.roundRect(10,y-13,78,26,5);ink.fill();
+      ink.fillStyle='#09201b';ink.textAlign='center';ink.font='bold 14px Consolas,monospace';
+      ink.fillText(str(p),49,y+1);
+      ink.setLineDash([3,4]);ink.beginPath();ink.moveTo(89,y);ink.lineTo(x-12,y);
+      ink.stroke();ink.setLineDash([]);ink.beginPath();
+    }
+  };
+}
+
+export async function mountViewer(api) {
   const el = id => document.getElementById(id);
   const scene = el('scene'), scale = el('scale'), ink = scale.getContext('2d');
   const gl = scene.getContext('webgl', {antialias:true, alpha:true});
   if (!gl) throw Error('WebGL unavailable');
   const decoder = new TextDecoder(), encoder = new TextEncoder();
   let wasm, programs, buffers, sources, matrix, eye, ball;
-  let w, h, follow=false, yaw, pitch, zoom, drag, focus=500, previous=0;
-  const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
-  function home() {yaw=.28; pitch=.095; zoom=1;}
-  home();
-  function view(mode) {
-    follow=mode; zoom=1;
-    el('full').setAttribute('aria-pressed',!mode);
-    el('follow').setAttribute('aria-pressed',mode);
-  }
-  el('full').onclick=()=>view(false);
-  el('follow').onclick=()=>view(true);
-  el('home').onclick=home;
-  function magnify(factor){zoom=clamp(zoom*factor,.65,3.6);}
-  el('plus').onclick=()=>magnify(1.18);
-  el('minus').onclick=()=>magnify(1/1.18);
-  scene.onwheel=e=>{e.preventDefault();magnify(Math.exp(-clamp(e.deltaY,-160,160)*.0015));};
+  let w, h, drag, previous=0;
+  el('full').onclick=()=>api.camera_view(0);
+  el('follow').onclick=()=>api.camera_view(1);
+  el('home').onclick=()=>api.camera_view(2);
+  el('plus').onclick=()=>api.camera_zoom(0,1);
+  el('minus').onclick=()=>api.camera_zoom(0,-1);
+  scene.onwheel=e=>{e.preventDefault();api.camera_zoom(e.deltaY,0);};
   scene.onpointerdown=e=>{scene.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY];};
   scene.onlostpointercapture=()=>{drag=null;};
   scene.onpointermove=e=>{
     if(!drag)return;
-    yaw-=(e.clientX-drag[0])*.007;
-    pitch=clamp(pitch+(e.clientY-drag[1])*.006,-1.25,1.25);
+    api.camera_drag(e.clientX-drag[0],e.clientY-drag[1]);
     drag=[e.clientX,e.clientY];
   };
   const panel=el('twin');
@@ -40,49 +49,17 @@ export async function mountViewer() {
   el('expand').onclick=()=>expand(!panel.classList.contains('big'));
   window.addEventListener('keydown',e=>{
     if(e.ctrlKey||e.metaKey||e.altKey||e.repeat||document.querySelector('dialog[open]'))return;
-    if(e.key.toLowerCase()==='v')view(!follow);
+    if(e.key.toLowerCase()==='v')api.camera_view(-1);
     if(e.key==='Escape')expand(false);
   });
 
-  // All lengths are millimetres. The base is at -258 and the top blower at +1112.
-  function camera() {
-    const sy=Math.sin(yaw),cy=Math.cos(yaw),sp=Math.sin(pitch),cp=Math.cos(pitch);
-    const back=[cp*sy,sp,cp*cy],right=[cy,0,-sy],up=[-sp*sy,cp,-sp*cy];
-    const aim=follow?[35,focus,0]:[62,427,0];
-    const span=(follow?Math.max(485,340*h/w):Math.max(1630,800*h/w))/zoom;
-    const distance=3000, focal=2*distance/span, near=100, far=12000;
-    eye=aim.map((n,i)=>n+distance*back[i]);
-    const dot=v=>v.reduce((sum,x,i)=>sum+x*eye[i],0);
-    matrix=new Float32Array(16);
-    const rows=[right,up,back,back], factors=[focal*h/w,focal,(near+far)/(near-far),-1];
-    rows.forEach((v,row)=>{
-      v.forEach((n,col)=>matrix[col*4+row]=n*factors[row]);
-      matrix[12+row]=-dot(v)*factors[row];
-    });
-    matrix[14]+=2*near*far/(near-far);
-  }
   function marks() {
     ink.clearRect(0,0,w,h);
-    const y=mm=>h*.5*(1-(matrix[5]*mm+matrix[13])/(matrix[7]*mm+matrix[15]));
-    ink.font=w>600?'14px Consolas,monospace':'12px Consolas,monospace'; ink.textBaseline='middle'; ink.textAlign='right';
-    ink.lineWidth=1;
-    ink.fillStyle='#bac4cd'; ink.strokeStyle='#ffffff38';
-    ink.beginPath();
-    for(let i=0;i<=100;i+=5) {
-      const t=y(i*10);
-      if(t<57||t>h-48||(ball[3]>0&&Math.abs(t-y(ball[1]))<18))continue;
-      ink.moveTo(i%10?48:42,t);ink.lineTo(54,t);
-      if(i%10===0) ink.fillText(i,36,t);
-    }
+    ink.font=w>600?'14px Consolas,monospace':'12px Consolas,monospace';
+    ink.textBaseline='middle';ink.textAlign='right';ink.lineWidth=1;
+    ink.fillStyle='#bac4cd';ink.strokeStyle='#ffffff38';ink.beginPath();
+    api.camera_scale(w,h,ball[1],ball[3]>0);
     ink.stroke();
-    if(ball[3]<=0)return;
-    const t=y(ball[1]),x=w*.5*(1+(matrix[4]*ball[1]+matrix[12])/(matrix[7]*ball[1]+matrix[15]));
-    if(t<52||t>h-42||x<90)return;
-    ink.fillStyle='#58e4c3'; ink.strokeStyle='#58e4c399';
-    ink.beginPath();ink.roundRect(10,t-13,78,26,5);ink.fill();
-    ink.fillStyle='#09201b';ink.textAlign='center';ink.font='bold 14px Consolas,monospace';
-    ink.fillText((ball[1]/10).toFixed(1)+' cm',49,t+1);
-    ink.setLineDash([3,4]);ink.beginPath();ink.moveTo(89,t);ink.lineTo(x-12,t);ink.stroke();ink.setLineDash([]);
   }
   // Vertex ABI of the web twin. Shader sources and both vertex buffers are supplied by wasm.
   const attrs=[['a_place',3,gl.FLOAT,0],['a_normal',3,gl.SHORT,12],
@@ -105,8 +82,10 @@ export async function mountViewer() {
       ball=new Float32Array(wasm.memory.buffer,p,4).slice();
       // Use the twin's smoothed camera height in Follow mode.
       const original=new Float32Array(wasm.memory.buffer,_screen,16);
-      focus=new Float32Array(wasm.memory.buffer,_eye,3)[1]+3000*original[7];
-      camera();
+      const focus=new Float32Array(wasm.memory.buffer,_eye,3)[1]+3000*original[7];
+      const ptr=api.camera_matrix(w,h,focus);
+      matrix=new Float32Array(api.memory.buffer,ptr,16);
+      eye=new Float32Array(api.memory.buffer,ptr+64,3);
     },
     draw(id,b,first,end,faces){
       if(end<=first)return;
@@ -121,7 +100,7 @@ export async function mountViewer() {
     },
     text(){return 0;},bar(){} // M5 displays the readings beside the rig.
   };
-  const response=await fetch('twin.wasm');
+  const response=await fetch('twin/twin.wasm');
   if(!response.ok)throw Error('Missing twin.wasm');
   wasm=(await WebAssembly.instantiate(await response.arrayBuffer(),{env})).instance.exports;
   function init(){
