@@ -58,6 +58,8 @@ int main(int argc, char **argv)
     static gw_server srv;
     ev_loop_init(&loop);
     int live = cfg.replay_file[0] == '\0';
+    cfg.core.simulation = live;
+    cfg.core.zone_demo = live && zone_demo;
     if (live) {
         static const uint16_t any[3] = {0, 0, 0};
         if (mock_start(&mocks, &loop, "127.0.0.1", 0, only, silent, any) != 0) return 1;
