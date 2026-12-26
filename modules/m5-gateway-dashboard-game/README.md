@@ -2,9 +2,12 @@
 
 **Team:** Mustafa Yıldız, Mert Sefa Yavuz, Efe Kaya, Ümit Gül
 
-**Stack:** C99 for the gateway, stand-ins, tests and game logic. The default dashboard runs C
-compiled to WebAssembly with clang and a small JavaScript host. The game board uses C++17
-(Arduino, PlatformIO). The optional Studio demo uses HTML, CSS and JavaScript with WebGL.
+**Stack:** Studio is the M5 dashboard. Its C99 core runs in WebAssembly.
+It handles commands, state, telemetry, markers, help and exports. Studio also implements
+controls, chart geometry, LED state and the camera in C99. HTML and CSS define its layout
+and JavaScript connects the C code to browser events, Canvas, WebGL and WebSockets.
+The gateway, stand-ins,
+tests and game logic use C99. The board firmware uses C++17 (Arduino, PlatformIO).
 
 **Status:** the S-level requirements R5.1–R5.13 pass with M5's own stand-ins (mock modules,
 recorded sessions, the virtual game board); CI runs the single command on Windows and Linux
@@ -18,7 +21,7 @@ recorded sessions, the virtual game board); CI runs the single command on Window
 | [`../../shared/contract/`](../../shared/contract/) | The message contract v1.2.0 (owned by M5): spec, C/C++ code, generated tables, vectors, validator |
 | `src/common/` | Event loop and platform layer (Windows and POSIX), WebSocket pieces, serial port, software renderer, fonts, PNG encoder |
 | `src/gateway/` | Gateway: UDP from M2/M3/M4, HTTP + WebSocket for browsers, command routing, session log, replay; `trace` (IT-07) |
-| `src/dashboard/` | Dashboard core in C (`dash.c`), its WebAssembly host (`dash_wasm.c`) and the page (`web/`) |
+| `src/dashboard/` | C core (`dash.c`), WebAssembly host (`dash_wasm.c`) and Studio (`studio/`) |
 | `src/game/core/` | Zone game logic in C99, no hardware calls (runs on the game board and natively) |
 | `src/game/firmware/`, `src/game/platformio.ini` | Game board firmware (ESP32): pins in `game_config.h`, everything else in the core |
 | `standins/mock.c`, `mock_modules_main.c` | Mock M2, M3, M4 built on the contract tables: send data, answer every command |
@@ -28,7 +31,7 @@ recorded sessions, the virtual game board); CI runs the single command on Window
 | `standins/vgame/` | Virtual game board: the real game logic driven in-process over contract frames |
 | `standins/record_demo_session.c` | Records `fixtures/session_demo.jsonl` (known changes at known times) |
 | `fixtures/session_demo.jsonl` | Recorded session used by the replay, marker and trace tests |
-| `tests/` | Gateway, dashboard, game-board and native game tests, `dash_shot` (renders the dashboard to a PNG), `m5_report` |
+| `tests/` | Gateway, dashboard, game-board and native game tests, `m5_report` |
 | `config/gateway.example.json` | Copy to `config/gateway.json` (not committed) and set the module addresses |
 | `reports/` | Curated test reports; `reports/generated/` is local output and not committed |
 
@@ -53,19 +56,20 @@ every requirement with its test, limit, measured value and result.
 
 ## Run
 
-### Studio simulation
+### Studio
 
 From the repository root with Ninja, clang and wasm-ld on PATH, run
 
 ```
 cmake --preset default -G Ninja
 cmake --build build --target studio
-build/modules/m5-gateway-dashboard-game/dev_stack --http-port 8081 --zone-demo --web-dir build/site --no-log
+build/modules/m5-gateway-dashboard-game/dev_stack --zone-demo --no-log
 ```
 
-Open http://127.0.0.1:8081/ in a WebGL browser. On Windows, append `.exe` to the program name
+Open http://127.0.0.1:8080/ in a WebGL browser. On Windows, append `.exe` to the program name
 or run `modules/m5-gateway-dashboard-game/src/dashboard/studio/Start-Studio.ps1` after building.
-The target uses the existing twin build and stages a separate site. The default panel stays on port 8080.
+The studio target places the web assets and the existing 3D twin in `build/web/`.
+Only one tab can hold control. Other tabs can watch the same session.
 
 1. Choose **Take control**, then **Reset** if the virtual board shows a power-up fault.
 2. Select **Game** while idle and press **Start**. The automatic player aims at each new zone.
@@ -75,18 +79,15 @@ The target uses the existing twin build and stages a separate site. The default 
 4. Check the seven strips against the simulated status. Orange indicates countdown, green marks
    the target boundaries, blue means the ball is inside, and red marks the end of the round.
 
-Studio is a stand-alone simulation. Its LED display represents game state and cannot verify
-physical lights. The viewer uses the existing browser twin's WebAssembly rendering interface.
+Studio uses the same interface in every mode. The gateway identifies simulated sessions and
+replays. The LEDs show reported game state and cannot verify physical lights.
+Omit `--zone-demo` to run the usual stand-ins without an automatic player.
 
-### Default dashboard
+For the raw and model curves and the oscillation over the selected window, open
+the download menu in Telemetry and choose **Show all series**. The CSV and PNG
+exports always include the extra series. Fixed safety limits are read-only in Controls.
 
-Demo without the rig (gateway + mock modules), then open http://localhost:8080/ (another port with
-`--http-port 8090` when 8080 is taken). Before a demo, `cmake --build build --target twin` once puts
-M4's 3D twin into the dashboard:
-
-```
-build/modules/m5-gateway-dashboard-game/dev_stack
-```
+### Live gateway and replay
 
 On the rig (real modules; set their addresses in `config/gateway.json`):
 
@@ -136,10 +137,9 @@ Check any log, dataset or model file against the contract with `build/shared/con
   are appended to every browser's buffer; a slow browser skips live data, never events.
 - **No allocation on the hot path**: fixed arrays for clients, pending commands and the newest
   message per sender; the session log is written through a 256 KB buffer.
-- **Dashboard drawn by C**: an immediate-mode UI over a software renderer; a frame is drawn only
-  when something changed. Dense series are drawn as one min/max span per pixel column, so
-  30 000 points cost one pass. The dashboard's memory is fixed at build time (a 15 min ring
-  buffer); CSV and PNG are encoded in C.
+- **Studio C core** keeps telemetry in a fixed 15-minute ring buffer and encodes CSV and PNG
+  downloads. The live charts use that history for the selected window and statistics.
+
 - **Table-driven CRC-16** on the boards (one lookup per byte instead of eight shift steps).
 
 ## Tests
@@ -157,6 +157,10 @@ Check any log, dataset or model file against the contract with `build/shared/con
 | R5.9 | The dashboard core on a replay: markers at their sample, CSV and PNG, fixed memory; trace on a live and a recorded session |
 | R5.10–R5.12 | Native game tests and the virtual game board driven over contract frames |
 | R5.13 | The single command on Windows and Linux in CI, plus the firmware builds |
+
+When Node.js is available, CTest also runs `m5_studio_wasm`. It loads the built
+`studio.wasm` with a test host and checks control states, chart data, LED indicators,
+camera projection and exports. It uses no npm packages.
 
 The gateway, mocks and test browsers run in one thread (the browser's wait runs the gateway's
 loop), so the tests are deterministic and need neither threads nor a real browser.
@@ -222,4 +226,4 @@ simulated ball, so the real board is played without M3.
 
 - **Contract freeze:** `shared/contract/protocol.md` v1.2.0 is *proposed for freeze*. All layouts except `game_out` are exactly M3's current ones. **M3 must adopt the 1.1.0 `game_out` (7 bytes) and fill `m1_fault_code`, `game_zone` and `game_in_zone` in status (1.2.0) and drive the blower from `knob_pm` in game mode** (protocol.md section 8).
 - **Game board firmware:** builds in CI on Windows and Linux; not yet run on the board. First flash: check the strip order with the power-up test, then measure the strip heights.
-- **Twin:** `cmake --build build --target twin` builds M4's browser twin (C++ to WebAssembly, needs clang and wasm-ld) in `build/m4_twin` and copies it to `build/web/twin/`; M4's files are not changed. The dashboard mounts it in its own error box (`mount`) and hands it every WebSocket frame as it is: the twin reads the contract's field names.
+- **Twin:** `cmake --build build --target twin` builds M4's browser twin (C++ to WebAssembly, needs clang and wasm-ld) in `build/m4_twin` and copies it to `build/web/twin/`; M4's files are not changed. Studio uses the WebGL host in `viewer.js` and forwards the gateway frames to the twin unchanged.

@@ -332,6 +332,8 @@ int gw_connect(gw_core *g)
     uj_w_init(&w, g->out, sizeof g->out);
     uj_w_obj(&w);
     uj_w_key(&w, "ws"); uj_w_str(&w, "hello");
+    uj_w_key(&w, "simulation"); uj_w_bool(&w, g->cfg.simulation);
+    uj_w_key(&w, "zone_demo"); uj_w_bool(&w, g->cfg.zone_demo);
     uj_w_key(&w, "client"); uj_w_int(&w, cid);
     uj_w_key(&w, "contract"); uj_w_str(&w, UC_VERSION_STR);
     uj_w_key(&w, "replay"); uj_w_bool(&w, g->cfg.replay);

@@ -1,10 +1,6 @@
-/*
- * Dashboard tests (R5.8, R5.9): the dashboard core - the same C code the browser runs as
- * WebAssembly - connected to the real gateway and the mock modules in this process, driven
- * through its input functions (clicks and slider releases at the positions it drew), with
- * every frame drawn. Replaces the browser tests.
- *
- *   test_dashboard [--wasm PATH-TO-dashboard.wasm]
+/* Studio (R5.8, R5.9): drive the same C actions and parameter commits as
+ * studio.wasm against a local gateway with M5 stand-ins and recorded data.
+ * test_studio.cjs separately checks the compiled WebAssembly view.
  */
 #include <math.h>
 #include <stdio.h>
@@ -30,9 +26,6 @@ static mock_modules MOCKS;
 static gw_server SRV;
 static wsc WS;
 static int WS_OPEN;
-static uint32_t PX[1600 * 950];
-static rs_canvas CANVAS;
-
 static char last_download_name[128];
 static size_t last_download_len;
 static char *last_download;
@@ -79,7 +72,7 @@ static void pump(double ms)
                 dash_on_message(m, n, ev_now_ms());
             }
         }
-        dash_render(&CANVAS, ev_now_ms());
+        dash_tick(ev_now_ms());
     } while (ev_now_ms() < end);
 }
 
@@ -109,7 +102,6 @@ static int start(const char *silent, const char *replay)
     wsc_idle_hook = hook;
     char url[64];
     snprintf(url, sizeof url, "ws://127.0.0.1:%u/ws", SRV.cfg.http_port);
-    rs_init(&CANVAS, PX, 1600, 950);
     dash_init();
     dash_on_conn(DASH_CONNECTING, ev_now_ms());
     if (wsc_connect(&WS, url, 3000) != 0) return -1;
@@ -130,11 +122,7 @@ static void stop(void)
 
 static int click(const char *id)
 {
-    int x, y;
-    if (!dash_find(id, &x, &y)) return 0;
-    dash_mouse(x, y, 0, ev_now_ms());
-    dash_mouse(x, y, DASH_MOUSE_LEFT, ev_now_ms());
-    dash_mouse(x, y, 0, ev_now_ms());
+    if (!dash_action(id, ev_now_ms())) return 0;
     pump(30);
     return 1;
 }
@@ -158,19 +146,19 @@ static void t_R5_8_parameters(void)
         return;
     }
     /* buttons follow the state: disabled without control */
-    int start_disabled_without_control = dash_enabled("b-start") == 0;
+    int start_disabled_without_control = dash_action_enabled("b-start") == 0;
     click("b-control");
     pump(200);
     dash_view v;
     dash_get_view(&v);
     int have_control = v.controller == v.client && v.client;
-    int reset_only_in_fault = dash_enabled("b-reset") == 1 && dash_enabled("b-start") == 0;
+    int reset_only_in_fault = dash_action_enabled("b-reset") == 1 && dash_action_enabled("b-start") == 0;
     click("b-reset");
     wait_state("idle", 2000);
-    int start_in_idle = dash_enabled("b-start") == 1 && dash_enabled("b-reset") == 0;
+    int start_in_idle = dash_action_enabled("b-start") == 1 && dash_action_enabled("b-reset") == 0;
     click("b-start");
     wait_state("run", 3000);
-    int stop_in_run = dash_enabled("b-stop") == 1 && dash_enabled("b-start") == 0;
+    int stop_in_run = dash_action_enabled("b-stop") == 1 && dash_action_enabled("b-start") == 0;
 
     /* every live parameter: a new value inside its range, sent as the slider sends it */
     int n = 0, ok = 0, helped = 0;
@@ -238,7 +226,7 @@ static void t_R5_8_parameters(void)
     /* restore defaults: dialog, then every changed parameter back to its default */
     click("b-defaults");
     pump(50);
-    int dialog = dash_enabled("dlg-yes") == 1;
+    int dialog = dash_action_enabled("dlg-yes") == 1;
     click("dlg-yes");
     pump(3000);
     int at_default = 0;
@@ -249,12 +237,22 @@ static void t_R5_8_parameters(void)
     snprintf(value, sizeof value, "dialog %s; %d/%d at their default", dialog ? "yes" : "no", at_default, uc_n_params);
     res_record("R5.8", "restore_defaults", "Restore defaults: every changed parameter back, confirmed", value,
                dialog && at_default == uc_n_params, "speed limits and centre first, then the rest");
+    /* The only browser still owns control when the gateway shuts down.
+     * Its release notification has no remaining recipient. */
+    long before_close = SRV.frames_sent;
+    int was_owner = SRV.core.controller != 0 && SRV.core.nclients == 1;
     stop();
+    snprintf(value, sizeof value, "%ld frames sent to closing client", SRV.frames_sent - before_close);
+    res_record("R5.5", "controller_disconnect", "control released without sending to a closed socket", value,
+               was_owner && !SRV.core.controller && !SRV.core.nclients && SRV.frames_sent == before_close, "");
 }
 
 static void t_R5_8_unconfirmed(void)
 {
-    start("m4", NULL);
+    if (start("m4", NULL) != 0) {
+        res_record("R5.8", "missing_ack_shown_unconfirmed", "", "harness startup failed", 0, "");
+        return;
+    }
     click("b-control");
     pump(200);
     double t0 = ev_now_ms(), c, s;
@@ -263,7 +261,11 @@ static void t_R5_8_unconfirmed(void)
     double end = ev_now_ms() + 2000;
     do {
         pump(2);
-        dash_param("freq_hz", &c, &s, &badge);
+        if (!dash_param("freq_hz", &c, &s, &badge)) {
+            res_record("R5.8", "missing_ack_shown_unconfirmed", "", "missing freq_hz in hello", 0, "");
+            stop();
+            return;
+        }
     } while (strcmp(badge, "unconfirmed") != 0 && ev_now_ms() < end);
     double ms = ev_now_ms() - t0;
     int ok = !strcmp(badge, "unconfirmed") && ms >= 450 && ms <= 650 && (isnan(c) ? fabs(s - 0.2) < 1 : fabs(s - c) < 1e-9);
@@ -360,7 +362,7 @@ static void t_R5_9_markers_export(void)
     if (mem) {
         snprintf(value, sizeof value, "%.1f MB, fixed at build time (no allocation; 15 min ring buffer)", mem / 1048576.0);
         res_record("R5.9", "dashboard_memory_constant", "memory does not grow over a long run", value, mem < 64u << 20,
-                   "WebAssembly linear memory of dashboard.wasm, plus the frame buffer of the window size");
+                   "Initial WebAssembly linear memory of studio.wasm");
     }
 }
 

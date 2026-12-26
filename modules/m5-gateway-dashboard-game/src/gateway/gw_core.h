@@ -51,6 +51,7 @@ typedef struct {
     double offline_ms;       /* 3000 */
     double health_period_ms; /* 1000 */
     int replay;
+    int simulation, zone_demo; /* local browser labels, off for the rig */
 } gw_config;
 
 typedef struct {

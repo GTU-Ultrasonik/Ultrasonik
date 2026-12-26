@@ -103,7 +103,7 @@ int main(int argc, char **argv)
     snprintf(r13->value, sizeof r13->value, "%d results, %d failed", n - 1, failed);
     r13->pass = failed == 0 && n > 1;
     fprintf(f, "# M5 test report \xe2\x80\x94 %s, %s\n\n", os, stamp);
-    fprintf(f, "Contract %s. Every part is C or C++, built and run by one command "
+    fprintf(f, "Contract %s. Native C/C++ tests and the Studio core are built and run by one command "
                "(`cmake --workflow --preset default`).\n\n", UC_VERSION_STR);
     fprintf(f, "| Req | Requirement | Result | Test | Limit | Measured |\n|---|---|---|---|---|---|\n");
     for (int q = 0; q < NREQ; q++) {
