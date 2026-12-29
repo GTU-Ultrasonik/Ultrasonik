@@ -20,6 +20,7 @@ void m3_ctrl_default_cfg(m3_ctrl_cfg_t *cfg)
     cfg->launch_rpm = cfg->hover_rpm * M3_LAUNCH_FACTOR;
     cfg->launch_ramp_rpm_s = 2000.0f;
     cfg->target_rate_mm_s = 250.0f; /* a step command becomes a ramp; M4 waves (<= 190 mm/s) pass */
+    cfg->fast_fan = false;
     cfg->range_lo_mm = 100.0f; /* provisional, until the rig is measured */
     cfg->range_hi_mm = 850.0f;
 }
@@ -30,6 +31,7 @@ void m3_ctrl_init(m3_ctrl_t *c, const m3_ctrl_cfg_t *cfg, uint32_t session, uint
     c->cfg = *cfg;
     m3_pid_init(&c->pid, &cfg->pid);
     m3_pid_reset(&c->pid, 0.0f);
+    m3_ff_default(&c->ff.cfg);
     m3_hgate_init(&c->hgate);
     m3_fsm_init(&c->fsm, now_ms);
     m3_tbuf_init(&c->tbuf);
@@ -48,7 +50,7 @@ m3_cond_t m3_ctrl_conditions(const m3_ctrl_t *c, uint32_t now)
     k.estop = c->have_fs && c->fs.state == M1_ESTOP;
     k.target_valid = m3_tbuf_valid(&c->tbuf);
     k.game_mode = c->game_mode;
-    k.ball_mm = c->h_used_mm;
+    k.ball_mm = c->h_used_mm - c->h_rest_mm;
     return k;
 }
 
@@ -112,7 +114,7 @@ static void build_cmd(m3_ctrl_t *c, uint32_t now, ct_fan_cmd_t *cmd, uint32_t *s
     /* Last guard (CR-M1-03): a running blower never gets 1-799 rpm, which M1 treats as off. */
     if (rpm > 0u && rpm < M3_BLOWER_ON_MIN_RPM) rpm = M3_BLOWER_ON_MIN_RPM;
     cmd->bottom_rpm = rpm;
-    cmd->top_level = o.enable ? c->top_level : 0;
+    cmd->top_level = !o.enable ? 0 : c->no_dither ? 3 : c->top_level;
     cmd->flags = (uint8_t)((o.enable ? CT_FCMD_ENABLE : 0) | (o.rearm ? CT_FCMD_REARM : 0));
     *seq = c->out_seq++;
     c->have_sent = true;
@@ -152,8 +154,8 @@ bool m3_ctrl_on_height(m3_ctrl_t *c, uint32_t session, const ct_height_t *m, uin
             /* The ball is already past the ramp on its way to the target (it is still
              * rising from the launch): the ramp catches up with the ball instead of
              * pulling it back down to the ramp. */
-            if (goal > ref && g.h_mm > ref) ref = g.h_mm < goal ? g.h_mm : goal;
-            if (goal < ref && g.h_mm < ref) ref = g.h_mm > goal ? g.h_mm : goal;
+            if (!c->cfg.fast_fan && goal > ref && g.h_mm > ref) ref = g.h_mm < goal ? g.h_mm : goal;
+            if (!c->cfg.fast_fan && goal < ref && g.h_mm < ref) ref = g.h_mm > goal ? g.h_mm : goal;
             float d = goal - ref;
             if (d > max_step) d = max_step;
             if (d < -max_step) d = -max_step;
@@ -170,6 +172,10 @@ bool m3_ctrl_on_height(m3_ctrl_t *c, uint32_t session, const ct_height_t *m, uin
             float push = c->cfg.launch_rpm +
                          c->cfg.launch_ramp_rpm_s * (float)m3_elapsed_ms(now, c->fsm.launch_start_ms) * 1e-3f;
             c->n_wanted = push < c->pid.cfg.n_max ? push : c->pid.cfg.n_max;
+            m3_ff_reset(&c->ff);
+        } else if (c->cfg.fast_fan) {
+            c->n_wanted = m3_ff_step(&c->ff, t.target_mm, g.h_mm, g.dt_s, c->cfg.hover_rpm,
+                                     c->pid.cfg.n_min, c->pid.cfg.n_max);
         } else {
             c->n_wanted = n_pid;
         }

@@ -17,6 +17,7 @@
 
 
 #include "m3_fan_config.h"
+#include "m3_fast_fan.h"
 #include "m3_contract.h"
 #include "m3_fsm.h"
 #include "m3_height_gate.h"
@@ -47,6 +48,7 @@ typedef struct {
                                 (so a hover speed far from the model still lifts the ball) */
     float target_rate_mm_s; /* fastest change of the target the PID sees (0 = no limit): a step
                                command becomes a ramp, so the ball does not overshoot */
+    bool fast_fan;      /* Run uses m3_fast_fan (brushless motor) instead of the PID */
     float range_lo_mm;  /* usable height range, sent to the game board in game_in */
     float range_hi_mm;
 } m3_ctrl_cfg_t;
@@ -54,6 +56,9 @@ typedef struct {
 typedef struct {
     m3_ctrl_cfg_t cfg;
     m3_pid_t pid;
+    m3_ff_t ff;
+    bool no_dither;     /* asks M1 (M1_ESC build) for a steady ESC pulse, through top_level 3 */
+    float h_rest_mm;    /* where the ball lies on the grille: the lift is measured from here (0 = not set) */
     m3_hgate_t hgate;
     m3_fsm_t fsm;
     m3_tbuf_t tbuf;
