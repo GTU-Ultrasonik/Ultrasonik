@@ -86,6 +86,8 @@ static void update(m1_ctrl_t *c, uint32_t now)
     float want = 0.0f;
     if (c->bench) {
         want = c->bench_pm;
+    } else if (on && c->esc) {
+        want = c->rpm_cmd * 1000.0f / M1_RPM_MAX;   /* the command is a throttle: 6000 = 1000 per mille */
     } else if (on) {
         float step = c->rate_rpm_s * dt;
         if (c->rpm_sp < c->rpm_cmd) c->rpm_sp = c->rpm_sp + step > c->rpm_cmd ? c->rpm_cmd : c->rpm_sp + step;
@@ -242,9 +244,10 @@ void m1_ctrl_tick(m1_ctrl_t *c, uint32_t now)
         latch(c, M1_OFF, M1F_LINK_LOST);
     }
 
-    c->rpm_meas = m1_speed_now(&c->speed, now);
+    /* ESC: no speed signal exists; fan_state carries the applied throttle in the units of the command */
+    c->rpm_meas = c->esc ? c->out.bottom_pm * M1_RPM_MAX / 1000.0f : m1_speed_now(&c->speed, now);
 
-    if (c->state == M1_RUN && c->switched_on) {
+    if (!c->esc && c->state == M1_RUN && c->switched_on) {
         int32_t on_for_s = since(now, c->on_since_us);      /* on_since_us may be a pulse time just after now */
         uint32_t on_for = on_for_s < 0 ? 0u : (uint32_t)on_for_s;
         if (c->speed.pulses == 0) {
