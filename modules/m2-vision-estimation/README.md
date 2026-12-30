@@ -40,6 +40,9 @@ build/m2 receive udp 5010                                  plays M5: prints the 
 build/m2 send hand_follow 1                                plays M5: hand mode on
 ```
 
+The window puts a black dot with a white ring and a number on every calibration mark it finds in the current picture ("marks
+now: 10 of 10"), so a wrong or doubled mark is seen at once.
+
 Keys in the window: `h` hand mode, `c` calibrate, `b` learn the empty background, `+` `-` threshold, `s` save a
 picture, `q` quit. Own settings go into `config/m2_config.json` (not committed); it needs only the values that
 differ from `config/m2_config.example.json`.

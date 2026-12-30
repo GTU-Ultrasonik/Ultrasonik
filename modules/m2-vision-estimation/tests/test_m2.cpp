@@ -4,12 +4,14 @@
 #include <algorithm>
 #include <cstdio>
 #include <numeric>
+#include <opencv2/imgproc.hpp>
 #include <set>
 #include <sstream>
 
 #include "delay.hpp"
 #include "report.hpp"
 #include "ultrasonik_contract.h"
+#include "view.hpp"
 #ifndef _WIN32
 #include <fcntl.h>
 #include <stdlib.h>
@@ -369,6 +371,31 @@ void wide_and_shifted_marks() {
             heights.push_back(low.filtered[i]);
     measured("resting ball, lowest mark 30 mm below the grille: distance from 20 mm",
              std::fabs(median(heights) - 20), "<", 3, "mm");
+}
+
+// The window puts a black dot on every mark that the program finds now, wrong ones included.
+void marks_in_the_window() {
+    const Config c = settings();
+    VisionCore core(c);
+    View view(c);
+    Synth video(scenario(hold_path(), 1));
+    Frame f;
+    f.image = video.next().image;
+    cv::rectangle(f.image, {45, c.geometry.mark_band.y0 - 4}, {50, c.geometry.mark_band.y1 + 4},
+                  cv::Scalar(40, 220, 230), cv::FILLED);  // a wrong mark between 0 and 100 mm
+    const std::vector<double> found =
+        find_marks(f.image, c.geometry.mark_band, c.detection.mark_threshold);
+    view.push(HeightMsg{}, Measurement{}, f);
+    const cv::Mat window = view.draw(core);
+    size_t dots = 0;
+    for (double col : found) {
+        const int x = 16 + (c.geometry.mark_band.y0 + c.geometry.mark_band.y1) / 2;
+        const int y = 48 + c.camera.width - 1 - static_cast<int>(std::lround(col));
+        dots += cv::norm(window.at<cv::Vec3b>(y, x)) < 30;
+    }
+    measured("marks found, one wrong mark added to the 11", static_cast<double>(found.size()),
+             "==", 12, "");
+    measured("dots in the window", static_cast<double>(dots), "==", 12, "");
 }
 
 void no_ball_or_slow_camera() {
@@ -1037,6 +1064,7 @@ int main(int argc, char** argv) {
     add("R2.9", "camera was moved", moved_camera);
     add("R2.9", "no marks: the ball is only shown", seen_without_marks);
     add("R2.4", "tape marks as on the rig", wide_and_shifted_marks);
+    add("R2.4", "the window shows the marks found", marks_in_the_window);
     add("R2.9", "no ball, slow camera", no_ball_or_slow_camera);
     add("R2.10", "camera delay is compensated", delay_compensated);
     add("R2.11", "live settings and acks", live_settings);
