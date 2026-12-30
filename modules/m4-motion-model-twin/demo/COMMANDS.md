@@ -62,6 +62,33 @@ M4 stops its wave and keeps the settings sent meanwhile for when the game ends.
 smoothly. A new amplitude, ratio or mode starts at the next lowest point of the wave, so at
 0.2 Hz it can take up to 5 s.
 
+## A hand to follow
+
+On the rig the camera module (M2) measures a hand beside the tube and sends its height to M4 as the new
+centre. In a scenario `[[hand]]` blocks say where the hand is, and M2's part is simulated:
+
+```toml
+[[hand]]
+at_s = 5
+height = 500                                 # a hand comes to the tube at 500 mm
+
+[[hand]]
+at_s = 8
+height = 700                                 # it has moved up smoothly by then
+
+[[hand]]
+at_s = 12                                    # no height: the hand is taken away
+```
+
+- Between two heights the hand moves smoothly. To hold it still, write the same height twice.
+- The blocks are in the order of their times; heights are 0 to 1000 mm.
+- As on the rig, the ball follows after the hand was seen for a quarter of a second, the target stays
+  between 100 and 900 mm, and the ball stays where it is when the hand is gone.
+- With a `[[hand]]` block hand mode is on for the whole flight: the ball holds and starts no wave. Do not
+  mix it with `centre` or `mode` in a `[[command]]`, both would move the ball.
+- The answer says how far the ball is behind the hand, for example `The ball follows the hand 0.5 s later,
+  15 mm beside its way (RMS)`.
+
 ## Why a command is refused
 
 The terminal and the twin show the reason; the ball keeps the last good setting.
@@ -86,6 +113,7 @@ The terminal says what is wrong and which line; fix it and save again.
 | a misspelt setting, e.g. `amplitude = 50` | unknown setting 'amplitude'; allowed: mode, centre, ... |
 | `duration_s` written after a `[[command]]` | unknown setting 'duration_s'; allowed: mode, centre, ... (it belongs above the first `[[command]]`) |
 | `at_s = 40` in a 30 s flight | at_s 40 is outside the flight (0 to 30 s) |
+| `[[hand]]` blocks out of order | hand 3: the [[hand]] blocks must be in the order of their times |
 | `mode = sine` (no quotes) | not valid TOML (line and column) |
 
 ## Ready-made scenarios
@@ -96,6 +124,7 @@ The terminal says what is wrong and which line; fix it and save again.
 | `2_refusals.toml` | five refusals with their reasons; the top blower makes a refused command possible |
 | `3_game.toml` | the zone game with a simulated player: countdown, scoring, game over, wave again |
 | `4_fault.toml` | a fault of the control board: the ball falls, the twin shows FAULT |
+| `5_hand.toml` | hand tracking: the ball follows a simulated hand and stays when it is taken away |
 | `scenario_blank.toml` | empty: write your own |
 
 ## The model file

@@ -1,3 +1,26 @@
+# Changes: the hand in the twin (December 2026)
+
+Hand mode (M2) moves the ball to the height of a hand beside the tube. So far only M2's own window
+showed the hand; the twin showed a ball that moved for no visible reason. No other module and no message
+is changed: M2 already sends the hand's height, and the gateway passes it on.
+
+- **Both twins draw the hand** at the height that M2 measured, its way behind the ball, and its height
+  next to the target's. A lost hand fades where it was seen last; no motion is made up. The hand is made
+  from code (`twin/hand.hpp`), there is no model file.
+- **`demo/5_hand.toml` and `[[hand]]` blocks in scenario files:** the hand tracking without a camera. The
+  stand-in sends its heights as M2 does (`src/hand.cpp` there), and `m4 scenario` prints how far the ball
+  is behind the hand.
+- **Streams of commands** (the hand sends up to ten heights a second, the phone app sixty) are one line
+  below the flight, not a tick for each.
+- **Commands of M2 and M5 with the same number** are kept apart in the twin: both count from 1, and the
+  second answer was dropped before.
+- The phone app does not draw the hand: its slider stands there.
+
+Measured (`reports/test_report.md`): the ball follows the simulated hand 0.5 s later, 15 mm beside its way;
+the twin shows the hand within 0.2 mm of the measured height. Not run: a real hand on the rig.
+
+---
+
 # Changes: M4 in C++ (December 2026)
 
 Everything in M4 is C++17 now: the Python programs became `m4`, the browser twin (TypeScript, Three.js)

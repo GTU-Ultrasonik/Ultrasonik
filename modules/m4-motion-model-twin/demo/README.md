@@ -11,6 +11,7 @@ How to write commands, every setting and every reason for a refusal: **`COMMANDS
 | `2_refusals.toml` | five refusals with their reasons; the top blower makes a refused command possible |
 | `3_game.toml` | the zone game with a simulated player: countdown, scoring, game over, wave again |
 | `4_fault.toml` | a fault of the control board: the ball falls, the twin shows FAULT |
+| `5_hand.toml` | hand tracking: the ball goes to the height of a simulated hand and stays when it is gone |
 | `scenario_easy.toml` | 60 s flight, 9 commands, 1 refused |
 | `scenario_hard.toml` | 120 s flight, every mode, 30 commands, 5 refused |
 | `scenario_game.toml` | 70 s flight: the zone game on and off, with a simulated player; M4 keeps the settings sent during the game |
