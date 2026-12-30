@@ -24,9 +24,10 @@ namespace {
 
 const double PI = std::acos(-1.0);
 const fs::path TEMP = fs::temp_directory_path() / "m4_tests";
-// The shipped settings, with the start values the Python reference was recorded with.
+// The shipped settings with the limits of the simulated rig, and the start values the Python
+// reference was recorded with.
 const Config CONFIG = [] {
-    Config c = load_config();
+    Config c = stand_in_limits(load_config());
     c.defaults.upper_amplitude = c.defaults.lower_amplitude = 100;
     c.defaults.frequency = 0.1;
     c.defaults.rise_fall_ratio = 1;
@@ -693,6 +694,70 @@ void test_refusals() {
     }
 }
 
+void test_rig_limits() {
+    UT_CASE("R4.3 on the rig no wave is faster than the control board moves its target") {
+        const Config rig = load_config();
+        const double most = rig.wave_speed_max;
+        UT_CHECK(most > 0);
+        // Every accepted wave is flown for two periods and measured.
+        int flown = 0, too_fast = 0;
+        double fastest = 0;
+        for (const char* mode : {"sine", "asymmetric"}) {
+            for (double frequency : {0.05, 0.1, 0.15, 0.2, 0.3}) {
+                for (double amplitude : {30.0, 60.0, 100.0, 150.0, 250.0}) {
+                    for (double ratio : {0.2, 0.5, 1.0}) {
+                        Trajectory wave(rig, {});
+                        for (auto& [parameter, value] : Commands{{"frequency", frequency},
+                                                                 {"upper_amplitude", amplitude},
+                                                                 {"lower_amplitude", amplitude},
+                                                                 {"rise_fall_ratio", ratio}}) {
+                            UT_CHECK(wave.request(0, parameter, value).accepted);
+                        }
+                        const Decision answer = wave.request(0, "mode", text(mode));
+                        if (!answer.accepted) {
+                            UT_CHECKF(contains(answer.reason, format("at most %g mm/s", most)),
+                                      "%s", answer.reason.c_str());
+                            ++too_fast;
+                            continue;
+                        }
+                        ++flown;
+                        for (double t = 0; t < 2 / frequency; t += 0.02)
+                            fastest = std::max(fastest, std::fabs(wave.sample(t).velocity));
+                    }
+                }
+            }
+        }
+        UT_CHECKF(flown > 0 && too_fast > 0, "%d flown, %d refused", flown, too_fast);
+        result(
+            "R4.3", format("no wave above %g mm/s with config/m4.toml", most),
+            format("fastest of %d accepted waves %.1f mm/s; %d refused", flown, fastest, too_fast),
+            fastest <= most + 0.01);
+
+        // The frequency named in the refusal is accepted.
+        Config slow = rig;
+        slow.wave_speed_max = 100;
+        Trajectory sine(slow, {});
+        const std::string reason = sine.request(0, "mode", text("sine")).reason;
+        UT_CHECKF(contains(reason, "188 mm/s") && contains(reason, "up to 0.10 Hz"), "%s",
+                  reason.c_str());
+        UT_CHECK(sine.request(0, "frequency", 0.1).accepted);
+        UT_CHECK(sine.request(0, "mode", text("sine")).accepted);
+        sine.sample(12);
+        // In the middle of the wave a faster one is refused and the wave goes on.
+        UT_CHECK(!sine.request(12, "frequency", 0.15).accepted);
+        UT_CHECK(sine.settings().frequency == 0.1 && sine.settings().mode == "sine");
+    }
+    UT_CASE("on the rig the heights stay where the control board flies") {
+        const Config rig = load_config();
+        Trajectory hold(rig, {});
+        for (double height : {rig.usable_min, rig.usable_max})
+            UT_CHECK(hold.request(0, "centre", height).accepted);
+        for (double height : {rig.usable_min - 10, rig.usable_max + 10})
+            UT_CHECK(
+                contains(hold.request(0, "centre", height).reason, "outside the usable range"));
+    }
+}
+
 // --- R4.4: steady target stream ------------------------------------------------------------------
 
 void test_board_address() {
@@ -1257,7 +1322,8 @@ void test_files() {
             {"trajectory_port = 5006", "trajectory_port = 70000", "trajectory_port"},
             {"send_rate_hz = 30", "send_rate_hz = 0", "send_rate_hz"},
             {"point_interval_ms = 20", "point_interval_ms = 30", "multiple"},
-            {"usable_min_mm = 50.0", "usable_min_mm = 2000.0", "usable_min_mm"},
+            {"usable_min_mm = 150.0", "usable_min_mm = 2000.0", "usable_min_mm"},
+            {"wave_speed_max_mm_s = 100.0", "wave_speed_max_mm_s = -1", "wave_speed_max_mm_s"},
             {"steady_share = 0.80", "steady_share = 0.95", "shares"},
             {"reset_gap_mm = 100.0", "", "reset_gap_mm"},
             {"[ghost]", "[ghost]\nextra_key = 1", "unknown keys"},
@@ -1332,7 +1398,8 @@ void test_scenarios() {
     UT_CASE("demo scenarios do what their comments say") {
         auto fly = [](const char* name) {
             const Flight flight = load_scenario(MODULE_DIR / "demo" / name);
-            return simulate(load_config(), load_model(flight.model_file), SYNTHETIC_RIG, flight);
+            return simulate(stand_in_limits(load_config()), load_model(flight.model_file),
+                            SYNTHETIC_RIG, flight);
         };
         auto refused = [](const FlightResult& flight) {
             std::string list;
@@ -1820,6 +1887,7 @@ int main(int count, char** values) {
     test_hard_hand();
     test_change_delay();
     test_refusals();
+    test_rig_limits();
     test_target_stream();
     test_board_address();
     test_fit();

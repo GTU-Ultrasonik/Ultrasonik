@@ -16,7 +16,8 @@
 //  - a change starts only after the last moment already handed out, so sent targets stay true.
 //
 // A setting the ball cannot follow is refused with a reason: the model gives the largest upward and
-// downward acceleration at every velocity, and the motion must stay inside them.
+// downward acceleration at every velocity, and the motion must stay inside them. A wave must also
+// not move faster than the control board moves its target.
 //
 // Times are seconds on the generator's own clock, heights are mm.
 #pragma once

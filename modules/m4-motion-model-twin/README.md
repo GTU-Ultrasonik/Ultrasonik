@@ -181,6 +181,11 @@ place that translates. A command is checked against the contract's range first, 
 ball can follow (`infeasible`). The session log, the dataset and the model file are the contract's too; a
 test runs the contract's validators over everything M4 writes.
 
+On the rig a wave must not be faster than M3 moves its target (`wave_speed_max_mm_s`, 100 mm/s), and
+the heights stay between 150 and 800 mm; both are in `config/m4.toml`. The refusal names the highest
+frequency that the asked shape can be flown at. The start values are the contract's, so a sine is refused
+until the frequency is 0.1 Hz or lower. The demo scenarios fly a simulated rig without these two limits.
+
 The board gets its address from the network, so `control_board_host = "auto"` in `config/m4.toml`
 sends the targets to the address its `status` comes from (the board sends it to M4's ports). Until the
 first one arrives no targets go to the board; `m4 receive` sends a status of its own for that. A fixed
