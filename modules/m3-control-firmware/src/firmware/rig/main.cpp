@@ -5,7 +5,9 @@
  *   Serial2    : M1. M3 GPIO17 -> M1 GPIO16, M3 GPIO16 <- M1 GPIO17, GND - GND.
  *   BOOT button: start / stop.
  * Commands: basla, dur, hedef 40, sinus, denge 1082.8 (us), kp 1, ki 0.3, kd 0.5, kf 0.6, sertlik 100, durum,
+ *           mod el / mod dugme (who sets the target: "hedef" from the hand bridge, or the knob),
  *           titresim 0 / 1 (M1 moves the pulse between two ESC steps), kiyas (four settings in turn at 50 cm)
+ *   Knob       : 10k potentiometer, ends to 3V3 and GND, wiper to GPIO34.
  * Throttle in the contract's rpm field: ESC pulse = 1000 us + value / 20.
  */
 #include <Arduino.h>
@@ -17,7 +19,7 @@ extern "C" {
 #include "m3_ctrl.h"
 }
 
-static const int M1_RX = 16, M1_TX = 17, PIN_BOOT = 0;
+static const int M1_RX = 16, M1_TX = 17, PIN_BOOT = 0, PIN_KNOB = 34;
 static const float START_MAX_MM = 150.0f;  /* the ball must lie on the grille at the start */
 static const float TOP_MM = 900.0f;        /* above this for TOP_MS: stop */
 static const uint32_t TOP_MS = 2500;
@@ -46,6 +48,19 @@ static bool sine;
 static uint32_t sine_ms;
 
 static int stiff = 100;                    /* percent */
+
+/* Only one source sets the target at a time. Hand mode after a reset: a board without a knob works as before. */
+static bool knob_mode;
+static float knob_raw = -1.0f;             /* filtered ADC value, -1 before the first reading */
+static const float KNOB_LO = 100.0f, KNOB_HI = 4000.0f;     /* the ADC is not linear near its ends */
+static const float KNOB_MIN_MM = 150.0f, KNOB_MAX_MM = 800.0f; /* the range of "hedef" */
+static const float KNOB_STEP_MM = 5.0f;    /* smaller changes are noise */
+
+static float knob_mm(float raw)
+{
+    const float x = (raw - KNOB_LO) / (KNOB_HI - KNOB_LO);
+    return KNOB_MIN_MM + (x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x) * (KNOB_MAX_MM - KNOB_MIN_MM);
+}
 
 static m3_ff_cfg_t gains;                  /* 100 percent */
 
@@ -265,12 +280,32 @@ static void flight_run()
         m3_ctrl_set_hold_target(&c, 500.0f + 150.0f * sinf((float)(g_now - sine_ms) * 0.001f * 2.0f * (float)M_PI / 15.0f));
 }
 
+/* one reading every 5 ms, filtered over about 50 ms */
+static void knob_run()
+{
+    static uint32_t read_ms;
+    static float sent_mm;
+    if (g_now - read_ms < 5) return;
+    read_ms = g_now;
+    const float raw = (float)analogRead(PIN_KNOB);
+    knob_raw = knob_raw < 0.0f ? raw : knob_raw + 0.1f * (raw - knob_raw);
+    if (!knob_mode) {
+        sent_mm = 0.0f;                    /* the next "mod dugme" takes the knob's place at once */
+        return;
+    }
+    const float mm = knob_mm(knob_raw);
+    if (fabsf(mm - sent_mm) < KNOB_STEP_MM) return;
+    sent_mm = mm;
+    m3_ctrl_set_hold_target(&c, mm);
+}
+
 /* ---- text commands ---- */
 static void status()
 {
-    Serial.printf("KAMERA: saniyede %u yukseklik, %u tanesinde top var, top %.1f cm, bozuk %u | M1: %s | M3: %s | denge %.2f us | M1 hatti bozuk %u\n",
+    Serial.printf("KAMERA: saniyede %u yukseklik, %u tanesinde top var, top %.1f cm, bozuk %u | M1: %s | M3: %s | denge %.2f us | M1 hatti bozuk %u | mod %s, dugme %.0f cm\n",
                   (unsigned)rate_h, (unsigned)rate_v, c.h_used_mm * 0.1f, (unsigned)dec_m2.crc_errors, m1_text(),
-                  m3_state_name(c.fsm.state), to_us(c.cfg.hover_rpm), (unsigned)(dec_m1.crc_errors + n_m1_bad));
+                  m3_state_name(c.fsm.state), to_us(c.cfg.hover_rpm), (unsigned)(dec_m1.crc_errors + n_m1_bad),
+                  knob_mode ? "dugme" : "el", knob_mm(knob_raw) * 0.1f);
 }
 
 static void command(String s)
@@ -280,6 +315,16 @@ static void command(String s)
     if (s == "basla") flight_start();
     else if (s == "dur") flight_stop("DURDU");
     else if (s == "durum") status();
+    else if (s == "mod el" || s == "mod dugme") {
+        if (turn >= 0) {                   /* end a comparison with the normal settings */
+            turn = -1;
+            c.no_dither = false;
+            stiffness(100);
+        }
+        sine = false;
+        knob_mode = s == "mod dugme";
+        Serial.printf("MOD %s\n", knob_mode ? "DUGME" : "EL");
+    } else if (knob_mode && (s == "kiyas" || s == "sinus")) Serial.println("once: mod el");
     else if (s == "titresim 0" || s == "titresim 1") {
         turn = -1;
         c.no_dither = s == "titresim 0";
@@ -300,6 +345,7 @@ static void command(String s)
         } else Serial.println("once: basla");
     } else if (s.startsWith("hedef ")) {
         int cm = s.substring(6).toInt();
+        if (knob_mode) return;             /* the hand bridge sends many of these a second: no text */
         if (cm < 15 || cm > 80) Serial.println("hedef 15..80 cm");
         else {
             sine = false;
@@ -394,6 +440,7 @@ static void control_task(void *)
         m1_rx();
         usb_rx(&cmd, &seq);
         button();
+        knob_run();
         flight_run();
         if (m3_ctrl_on_tick(&c, g_now, &cmd, &seq)) send_cmd(cmd, seq);
         if (g_now - rate_ms >= 1000) {
@@ -439,7 +486,7 @@ void setup()
     c.ff.cfg.kff = 0.30f;
     stiffness(100);
     m3_ctrl_set_hold_target(&c, 500.0f);
-    Serial.println("\nM3 FIRCASIZ MOTOR, SURUM 12. Komutlar: basla, dur, hedef 40, sinus, denge 1082.8, kp 0.85, ki 0.3, kd 0.5, kf 0.3, sertlik 100, titresim 0 / 1, kiyas, durum. BOOT dugmesi: basla / dur");
+    Serial.println("\nM3 FIRCASIZ MOTOR, SURUM 13. Komutlar: basla, dur, mod el, mod dugme, hedef 40, sinus, denge 1082.8, kp 0.85, ki 0.3, kd 0.5, kf 0.3, sertlik 100, titresim 0 / 1, kiyas, durum. BOOT dugmesi: basla / dur");
     xTaskCreatePinnedToCore(control_task, "control", 12288, nullptr, configMAX_PRIORITIES - 2, nullptr, 1);
 }
 
