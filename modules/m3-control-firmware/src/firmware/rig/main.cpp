@@ -5,6 +5,7 @@
  *   Serial2    : M1. M3 GPIO17 -> M1 GPIO16, M3 GPIO16 <- M1 GPIO17, GND - GND.
  *   BOOT button: start / stop.
  * Commands: basla, dur, hedef 40, sinus (35..65 cm, 15 s), sinus 3 15 50 (3 s, 15 cm around 50 cm), sinir 30 50 (the fastest sine), denge 1082.8 (us), kp 1, ki 0.3, kd 0.5, kf 0.6, sertlik 100, durum,
+ *           hizli 0 / 1 (the ball goes to a new height with up to 40 cm/s, only with the cap; 0: with 10 cm/s, as before),
  *           titresim 0 / 1 (M1 moves the pulse between two ESC steps), kapak 0 / 1 / oto,
  *           mod el / mod dugme (who sets the target: "hedef" from the hand bridge, or the knob),
  *           olc [cm] (holds the ball there, 80 if not given, and measures for 2 minutes), kiyas (three stiffnesses in turn)
@@ -20,6 +21,7 @@
 extern "C" {
 #include "m3_contract.h"
 #include "m3_ctrl.h"
+#include "m3_move.h"
 #include "m3_sine.h"
 }
 
@@ -86,13 +88,36 @@ static void fast_clear()
     gas_hi = 0.0f;
 }
 
+/* fast move: with the cap, "hedef" and the knob move the ball with m3_move instead of the slow ramp */
+static const uint32_t MOVE_AFTER_MS = 6000;                       /* after the lift the slow ramp brings the ball to its height */
+static bool move_wanted = true, move_on;                           /* "hizli 0 / 1"; running now */
+static m3_move_t move;
+static float move_goal;
+static uint32_t move_us;
+
 static void fast_off()
 {
     fast_t = 0.0f;
     fast_go = limit_on = false;
+    c.pid.cfg.n_min = GAS_MIN;
+    if (move_on) return;                   /* it uses them too: "hedef" comes in the middle of a move */
     c.ff.ahead = 0;
     c.cfg.target_rate_mm_s = TARGET_RATE;
-    c.pid.cfg.n_min = GAS_MIN;
+}
+
+static void move_off()
+{
+    if (!move_on) return;
+    move_on = false;
+    c.ff.ahead = 0;
+    c.cfg.target_rate_mm_s = TARGET_RATE;
+}
+
+/* the height that "hedef" or the knob asks for */
+static void set_goal(float mm)
+{
+    move_goal = mm;
+    if (!move_on) m3_ctrl_set_hold_target(&c, mm);
 }
 
 static int stiff = 100;                    /* percent */
@@ -433,9 +458,35 @@ static void fast_run()
     fast_clear();
 }
 
+/* a test or a sine sets the target itself */
+static void move_run()
+{
+    if (!move_wanted || !cap || go != GO_FLY || g_now - go_ms < MOVE_AFTER_MS || sine || fast_t > 0.0f || turn >= 0 || meas_cm) {
+        move_off();
+        return;
+    }
+    const uint32_t us = micros();
+    if (!move_on) {
+        m3_move_cfg_t k;
+        m3_move_default(&k);
+        k.ball_s = BALL_S[1];
+        k.ball_u = BALL_UNITS[1];
+        move_goal = c.tbuf.out.target_mm;
+        m3_move_start(&move, &k, c.target_mm, c.ff.ref_vel);
+        c.cfg.target_rate_mm_s = FAST_RATE;
+        move_on = true;
+    } else m3_move_step(&move, move_goal, (float)(us - move_us) * 1e-6f);
+    move_us = us;
+    c.ff.ahead = 1;
+    c.ff.ahead_ff = move.ff;
+    c.ff.ahead_vel = move.ref_vel;
+    m3_ctrl_set_hold_target(&c, move.ref);
+}
+
 /* reset -> fan_config -> start, as an operator would do it */
 static void flight_run()
 {
+    if (go != GO_FLY) move_off();
     if (go == GO_RESET) {
         if (c.fsm.state == ST_IDLE) {
             ct_fan_config_t k = {0, 0, 20000, 900}; /* M1 runs open loop: there is no speed signal */
@@ -495,6 +546,7 @@ static void flight_run()
             Serial.println("KAPAK ANLASILDI: KAPAKLI ayara gecildi");
         }
     }
+    move_run();
     if (go == GO_FLY && fast_t > 0.0f) fast_run();
     if (go == GO_FLY && sine)
         m3_ctrl_set_hold_target(&c, 500.0f + 150.0f * sinf((float)(g_now - sine_ms) * 0.001f * 2.0f * (float)M_PI / 15.0f));
@@ -516,7 +568,7 @@ static void knob_run()
     const float mm = knob_mm(knob_raw);
     if (fabsf(mm - sent_mm) < KNOB_STEP_MM) return;
     sent_mm = mm;
-    m3_ctrl_set_hold_target(&c, mm);
+    set_goal(mm);
 }
 
 /* ---- text commands ---- */
@@ -552,6 +604,7 @@ static void command(String s)
         else if (cm < 15 || cm > 80) Serial.println("olc 15..80 cm");
         else {
             tests_off();
+            move_off();
             sine = false;
             m3_ctrl_set_hold_target(&c, (float)cm * 10.0f);
             if (s == "kiyas") {
@@ -577,6 +630,7 @@ static void command(String s)
     else if (s == "sinus") {
         if (go == GO_FLY) {
             tests_off();
+            move_off();
             sine = true;
             sine_ms = g_now;
         } else Serial.println("once: basla");
@@ -596,6 +650,7 @@ static void command(String s)
                 Serial.println("bu hiz fizigin disinda: top o kadar hizli dusemez. Sureyi uzatin");
             else {
                 tests_off();
+                move_off();
                 sine = false;
                 fast_begin(t, amp, mid, limit);
                 Serial.printf("%s: %.0f-%.0f cm, tur %.2f s ile basliyor\n", limit ? "SINIR ARANIYOR" : "SINUS", (mid - amp) * 0.1f, (mid + amp) * 0.1f, t);
@@ -608,7 +663,7 @@ static void command(String s)
         else {
             sine = false;
             if (meas_cm != cm || fast_t > 0.0f) tests_off();
-            m3_ctrl_set_hold_target(&c, (float)cm * 10.0f);
+            set_goal((float)cm * 10.0f);
             Serial.printf("HEDEF %d cm\n", cm);
         }
     } else if (s.startsWith("denge ")) {
@@ -628,6 +683,13 @@ static void command(String s)
             (s[1] == 'p' ? g.kp : s[1] == 'i' ? g.ki : s[1] == 'd' ? g.kd : g.kff) = k;
             stiffness(stiff);
             Serial.printf("%s KP %.3f KI %.3f KD %.3f KF %.3f\n", cap ? "KAPAKLI" : "KAPAKSIZ", c.ff.cfg.kp, c.ff.cfg.ki, c.ff.cfg.kd, c.ff.cfg.kff);
+        }
+    }
+    else if (s == "hizli 0" || s == "hizli 1") {
+        if (go != GO_OFF) Serial.println("hizli: ucus yokken");
+        else {
+            move_wanted = s == "hizli 1";
+            Serial.printf("HIZLI %d\n", move_wanted);
         }
     }
     else if (s.startsWith("sertlik ")) {
@@ -755,7 +817,7 @@ void setup()
     m3_ff_capped(&gains[1]);
     use_cap(false);
     m3_ctrl_set_hold_target(&c, 500.0f);
-    Serial.println("\nM3 FIRCASIZ MOTOR, SURUM 22 SINIR. Komutlar: basla, dur, mod el, mod dugme, hedef 40, olc 80, sinus, sinus 3 15 50, sinir 30 50, kapak 0 / 1 / oto, denge 1082.8, kp 0.85, ki 0.3, kd 0.5, kf 0.3, sertlik 100, titresim 0 / 1, kiyas, durum. BOOT dugmesi: basla / dur");
+    Serial.println("\nM3 FIRCASIZ MOTOR, SURUM 23 HIZLI. Komutlar: basla, dur, mod el, mod dugme, hedef 40, olc 80, sinus, sinus 3 15 50, sinir 30 50, hizli 0 / 1, kapak 0 / 1 / oto, denge 1082.8, kp 0.85, ki 0.3, kd 0.5, kf 0.3, sertlik 100, titresim 0 / 1, kiyas, durum. BOOT dugmesi: basla / dur");
     xTaskCreatePinnedToCore(control_task, "control", 12288, nullptr, configMAX_PRIORITIES - 2, nullptr, 1);
 }
 
