@@ -7,6 +7,7 @@ HEDEF="$HOME/ultrasonik_baslat"
 mkdir -p "$HEDEF"
 command -v gcc >/dev/null || { echo "gcc yok: sudo apt install build-essential"; exit 1; }
 gcc -O2 -Wall -o "$HEDEF/hand_bridge" "$KAYNAK/hand_bridge.c"
+g++ -std=c++17 -O2 -Wall -o "$HEDEF/phone_bridge" "$KAYNAK/phone_bridge.cpp"
 [ "$KAYNAK" = "$HEDEF" ] || cp "$KAYNAK/start_rig.sh" "$HEDEF/start_rig.sh"
 chmod +x "$HEDEF/start_rig.sh"
 M2="$(cd "$KAYNAK/../../modules/m2-vision-estimation" 2>/dev/null && pwd)" || { echo "M2 bulunamadi: bu dosyayi repodaki scripts/rig icinden calistirin"; exit 1; }
