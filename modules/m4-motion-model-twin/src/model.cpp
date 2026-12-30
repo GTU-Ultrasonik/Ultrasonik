@@ -46,10 +46,9 @@ Ball advance_ball(const Model& model, Ball ball, Blowers from, Blowers to, doubl
 }
 
 void Plant::step(double wanted_rpm, double top_power, double dt) {
-    double wanted = std::clamp(wanted_rpm, 0.0, model.bottom_max_rpm);
-    double end_rpm = model.bottom_after(bottom_rpm, wanted, dt);
-    ball = advance_ball(model, ball, {bottom_rpm, top_power}, {end_rpm, top_power}, dt, rig, 0.002);
-    bottom_rpm = end_rpm;
+    bottom_rpm = std::clamp(wanted_rpm, 0.0, model.bottom_max_rpm);
+    const Blowers blowers{bottom_rpm, top_power};
+    ball = advance_ball(model, ball, blowers, blowers, dt, rig, 0.002);
 }
 
 }  // namespace m4

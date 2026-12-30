@@ -170,7 +170,7 @@ namespace {
 using Vector = std::vector<double>;
 using Matrix = std::vector<Vector>;
 
-// Solves A x = b by Gauss elimination (A is at most 4 x 4).
+// Solves A x = b by Gauss elimination (A is at most 5 x 5).
 Vector solve(Matrix a, Vector b) {
     const size_t n = b.size();
     for (size_t i = 0; i < n; ++i) {
@@ -206,15 +206,15 @@ using Residuals = std::function<Vector(size_t k, const Vector& shared, double ow
 
 struct Solution {
     Unknowns x;
-    double sum = 0;    // sum of the squared residuals
-    size_t count = 0;  // how many residuals
-    Matrix normal;     // the 4 x 4 matrix S below at the solution; its inverse is the covariance
+    double sum = 0;          // sum of the squared residuals
+    size_t count = 0;        // how many residuals
+    Matrix normal;           // the matrix S below at the solution; its inverse is the covariance
     std::vector<bool> felt;  // whether each shared unknown changes any residual at the solution
 };
 
 // Levenberg-Marquardt. The start velocity of a run changes only that run's residuals, so the normal
 // equations are almost empty: a small block A for the shared unknowns, a diagonal D for the runs'
-// own ones and a border B between them. Eliminating D leaves a system of at most 4 x 4:
+// own ones and a border B between them. Eliminating D leaves a system of at most 5 x 5:
 //     S = A - B D^-1 B^T
 // `scale` is the typical size of each shared unknown, `low` and `high` are its limits.
 // A shared unknown that changes nothing at the moment (the top blower's lag while its strength is
@@ -337,12 +337,7 @@ Solution least_squares(const Residuals& residuals, Unknowns x, const Vector& low
     return s;
 }
 
-// --- The three steps -----------------------------------------------------------------------------
-
-bool speed_changes(const Run& run) {
-    auto [low, high] = std::minmax_element(run.wanted_rpm.begin(), run.wanted_rpm.end());
-    return *high > *low && run.time.size() >= 10;
-}
+// --- The two steps -------------------------------------------------------------------------------
 
 // Median speed in the second half of every stretch with a constant wanted speed.
 Vector steady_speeds(const std::vector<Run>& runs) {
@@ -364,29 +359,23 @@ Vector steady_speeds(const std::vector<Run>& runs) {
     return speeds;
 }
 
-Vector lag_difference(const Run& run, double tau) {
-    double speed = (run.bottom_rpm[0] + run.bottom_rpm[1] + run.bottom_rpm[2]) / 3;
-    Vector out{speed - run.bottom_rpm[0]};
-    for (size_t i = 0; i + 1 < run.time.size(); ++i) {
-        speed = run.wanted_rpm[i] +
-                (speed - run.wanted_rpm[i]) * std::exp(-(run.time[i + 1] - run.time[i]) / tau);
-        out.push_back(speed - run.bottom_rpm[i + 1]);
-    }
-    return out;
-}
-
 // Height of the model minus the measured height, for samples begin..end. The model starts at height
 // 0; the unknown start height is removed by the caller.
 Vector height_difference(const Model& model, const Run& run, double start_velocity, size_t begin,
                          size_t end) {
     Vector out;
     out.reserve(end - begin);
-    Ball ball{0, start_velocity, run.top_power[begin]};
+    double bottom_effect = run.bottom_rpm[0];
+    for (size_t i = 1; i <= begin; ++i) {
+        const double rpm = run.bottom_rpm[i - 1];
+        bottom_effect = rpm + (bottom_effect - rpm) *
+                                  std::exp((run.time[i - 1] - run.time[i]) / model.tau_bottom);
+    }
+    Ball ball{0, start_velocity, run.top_power[begin], bottom_effect};
     for (size_t i = begin; i < end; ++i) {
         if (i > begin) {
-            ball =
-                rk4_step(model, ball, {run.bottom_rpm[i - 1], run.top_power[i - 1]},
-                         {run.bottom_rpm[i], run.top_power[i - 1]}, run.time[i] - run.time[i - 1]);
+            const Blowers applied{run.bottom_rpm[i - 1], run.top_power[i - 1]};
+            ball = rk4_step(model, ball, applied, applied, run.time[i] - run.time[i - 1]);
         }
         if (std::isfinite(run.height[i]))
             out.push_back(ball.height - run.height[i]);
@@ -435,33 +424,22 @@ FitResult fit_model(const std::vector<Run>& measured, double camera_delay_s, con
             "no speed sweep in the dataset: speed limits kept from the start values");
     }
 
-    // 2. lag of the bottom blower
-    std::vector<Run> moving, balls;
-    for (const Run& run : measured) {
-        if (speed_changes(run))
-            moving.push_back(run);
+    std::vector<Run> balls;
+    for (const Run& run : measured)
         if (run.has_ball())
             balls.push_back(undo_delay(run, camera_delay_s));
-    }
-    if (moving.empty())
-        throw Error("no run changes the wanted bottom-blower speed; the lag cannot be fitted");
     if (balls.empty())
         throw Error("the dataset has no run with ball heights; the ball cannot be fitted");
-    Solution lag = least_squares(
-        [&](size_t k, const Vector& x, double) { return lag_difference(moving[k], x[0]); },
-        {{start.tau_bottom}, Vector(moving.size())}, {0.005}, {5.0}, 0, 0);
-    model.tau_bottom = lag.x.shared[0];
-    fit.speed_rms = std::sqrt(lag.sum / lag.count);
-    fit.fitted.push_back("tau_bottom_s");
 
-    // 3. ball; every run's start velocity is fitted too
+    // 2. ball; every run's start velocity is fitted too
     struct Wanted {
         double Model::*value;
         const char* name;
         double low, high;
     };
     std::vector<Wanted> wanted{{&Model::hover_rpm, "hover_rpm", 100, 50000},
-                               {&Model::terminal_velocity, "terminal_velocity_mm_s", 300, 30000}};
+                               {&Model::terminal_velocity, "terminal_velocity_mm_s", 300, 30000},
+                               {&Model::tau_bottom, "tau_bottom_s", 0.02, 1}};
     auto uses_top = [](const Run& r) {
         return *std::max_element(r.top_power.begin(), r.top_power.end()) > 0;
     };
@@ -480,8 +458,14 @@ FitResult fit_model(const std::vector<Run>& measured, double camera_delay_s, con
     };
     Unknowns x;
     Vector low, high;
+    // The first guess of the hover throttle comes from the data: a ball that stays in the tube is
+    // carried by about the median throttle. From a far guess the search can stop at a wrong answer.
+    Vector throttles;
+    for (const Run& run : balls)
+        throttles.insert(throttles.end(), run.bottom_rpm.begin(), run.bottom_rpm.end());
+    const double usual = median(throttles);
     for (const Wanted& w : wanted) {
-        x.shared.push_back(std::max(start.*w.value, 1e-3));
+        x.shared.push_back(std::max(w.value == &Model::hover_rpm ? usual : start.*w.value, 1e-3));
         low.push_back(w.low);
         high.push_back(w.high);
     }
@@ -589,10 +573,9 @@ std::string FitResult::json() const {
     for (auto& note : notes)
         words += (words.empty() ? "\"" : ", \"") + note + "\"";
     return format(
-        "{\n    \"height_rms_mm\": %.3f,\n    \"height_noise_mm\": %.3f,\n    \"speed_rms_rpm\": "
-        "%.2f,\n"
+        "{\n    \"height_rms_mm\": %.3f,\n    \"height_noise_mm\": %.3f,\n"
         "    \"relative_error\": {%s},\n    \"notes\": [%s]\n  }",
-        height_rms, height_noise, speed_rms, errors.c_str(), words.c_str());
+        height_rms, height_noise, errors.c_str(), words.c_str());
 }
 
 }  // namespace m4

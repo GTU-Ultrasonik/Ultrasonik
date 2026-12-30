@@ -1,10 +1,10 @@
 // Characterization dataset and the fit of the plant model to it.
 //
-// The fit has three steps, each on the runs that determine it:
-//  1. speed limits:  lowest and highest steady speed of the speed sweeps;
-//  2. bottom lag:    replay the wanted speed through the lag, compare with the measured speed;
-//  3. ball:          replay every run with a ball through the model, compare the heights.
-// Steps 2 and 3 are nonlinear least squares (Levenberg-Marquardt).
+// The fit has two steps, each on the runs that determine it:
+//  1. speed limits:  lowest and highest speed of the speed sweeps;
+//  2. ball:          replay every run with a ball through the model, compare the heights
+//                    (nonlinear least squares, Levenberg-Marquardt).
+// The motor has no speed signal, so its lag shows only in the ball's motion and is fitted there.
 #pragma once
 #include <map>
 
@@ -36,7 +36,7 @@ void split_holdout(const std::vector<Run>& runs, int every, std::vector<Run>& tr
 struct FitResult {
     Model model;
     std::vector<std::string> fitted;  // names of the fitted numbers; the others keep their start
-    double height_rms = 0, height_noise = 0, speed_rms = 0;
+    double height_rms = 0, height_noise = 0;
     std::map<std::string, double> relative_error;  // standard error / value, per ball coefficient
     std::vector<std::string> notes;                // what to be careful about
 

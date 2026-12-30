@@ -80,6 +80,13 @@ struct Player {
 
 // --- The closed loop -----------------------------------------------------------------------------
 
+Config stand_in_limits(Config config) {
+    config.usable_min = 50;
+    config.usable_max = 950;
+    config.wave_speed_max = 0;
+    return config;
+}
+
 FlightResult simulate(const Config& config, const Model& believed, const Model& truth,
                       const Flight& flight) {
     constexpr double RATE = 60, DT = 1 / RATE;
@@ -94,7 +101,8 @@ FlightResult simulate(const Config& config, const Model& believed, const Model& 
     GhostBall ghost(config, believed);
     Plant plant{truth,
                 config.rig,
-                {flight.from_grille ? config.rig.floor : trajectory.sample(0).position},
+                {flight.from_grille ? config.rig.floor : trajectory.sample(0).position, 0, 0,
+                 flight.from_grille ? 0 : truth.hover_rpm},
                 flight.from_grille ? 0 : truth.hover_rpm};
     ZoneGame game;
     Player player{1000 * truth.hover_rpm / truth.bottom_max_rpm};
@@ -110,7 +118,7 @@ FlightResult simulate(const Config& config, const Model& believed, const Model& 
         const long long t_ms = rounded(t * 1000);
 
         for (; next < flight.changes.size() && flight.changes[next].time <= t; ++next) {
-            // As a message, so a scenario is refused exactly what the dashboard would be refused.
+            // As a message, so a scenario goes through the same checks as the dashboard's commands.
             const Change& change = flight.changes[next];
             const std::string sent =
                 write_command(GATEWAY, t_ms, next + 1, change.parameter, change.value);
@@ -228,7 +236,7 @@ double FlightResult::tracking_error(double skip_s) const {
 // --- Synthetic characterization ------------------------------------------------------------------
 
 std::vector<Run> characterize(const Model& truth, const Rig& rig, unsigned seed,
-                              double height_noise, double rpm_noise) {
+                              double height_noise) {
     struct Part {
         double seconds, rpm, top_power;
     };
@@ -239,10 +247,11 @@ std::vector<Run> characterize(const Model& truth, const Rig& rig, unsigned seed,
     // One run: the blowers follow the plan; start_height 0 means there is no ball in the tube.
     auto measure = [&](const char* test, const std::vector<Part>& plan, double start_height = 0) {
         const double start_rpm = plan[0].rpm;
-        Plant plant{truth,
-                    rig,
-                    {start_height, start_height > 0 ? truth.steady_velocity(start_rpm) : 0},
-                    start_rpm};
+        Plant plant{
+            truth,
+            rig,
+            {start_height, start_height > 0 ? truth.steady_velocity(start_rpm) : 0, 0, start_rpm},
+            start_rpm};
         Run run;
         run.number = static_cast<int>(runs.size()) + 1;
         run.test = test;
@@ -250,7 +259,7 @@ std::vector<Run> characterize(const Model& truth, const Rig& rig, unsigned seed,
             for (long long i = 0; i < rounded(part.seconds * 60); ++i) {
                 run.time.push_back(run.time.size() / 60.0);
                 run.wanted_rpm.push_back(part.rpm);
-                run.bottom_rpm.push_back(plant.bottom_rpm + random.normal(rpm_noise));
+                run.bottom_rpm.push_back(part.rpm);
                 run.top_power.push_back(part.top_power);
                 run.height.push_back(start_height > 0
                                          ? plant.ball.height + random.normal(height_noise)

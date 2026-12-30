@@ -67,12 +67,17 @@ struct FlightResult {
     double tracking_error(double skip_s) const;    // RMS (mm)
 };
 
+// The limits of the simulated rig. Its blower is stronger than the real motor and nothing slows its
+// target down, so the demo scenarios may go higher and faster than config/m4.toml allows on the
+// rig.
+Config stand_in_limits(Config config);
+
 // `believed` is the model M4 works with, `plant` the simulated truth.
 FlightResult simulate(const Config& config, const Model& believed, const Model& plant,
                       const Flight& flight);
 
 std::vector<Run> characterize(const Model& truth, const Rig& rig, unsigned seed = 396,
-                              double height_noise = 1.5, double rpm_noise = 12);
+                              double height_noise = 1.5);
 
 Flight load_scenario(const fs::path& path);  // throws Error
 std::string summary(const Flight& flight,

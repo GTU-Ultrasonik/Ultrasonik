@@ -59,6 +59,7 @@ struct Config {
     // [limits]
     double usable_min = 0, usable_max = 0;
     double frequency_min = 0, frequency_max = 0;
+    double wave_speed_max = 0;  // 0: no limit
     double ratio_min = 0, ratio_max = 0;
     // [feasibility]
     double steady_share = 0, centre_step_share = 0, frequency_ramp_share = 0;

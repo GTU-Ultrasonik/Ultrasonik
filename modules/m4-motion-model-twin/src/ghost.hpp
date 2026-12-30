@@ -1,11 +1,11 @@
-// Ghost ball: the height the plant model predicts from the measured blower speeds.
+// Ghost ball: the height the plant model predicts from the applied blower powers.
 //
-// Every status message moves the model ball on from the message before it. The bottom speed is
-// taken as a straight line between the two; the top power holds until the next message. The
-// prediction starts again from the measured height when the rig starts, after a long silence, after
-// a restart of the control board and when the gap grows above reset_gap. In between the model runs
-// on its own, so the gap to the real ball shows how good the model is. No ghost ball while idle or
-// in fault.
+// Every status message moves the model ball on from the message before it. The motor gets
+// the throttle of the new message for the whole time in between. M3 changes the throttle twice as
+// often as it reports it, so quick changes leave a gap of a few millimetres. The prediction starts
+// again from the measured height when the rig starts, after a long silence, after a restart of the
+// control board and when the gap grows above reset_gap. In between the model runs on its own, so
+// the gap to the real ball shows how good the model is. No ghost ball while idle or in fault.
 #pragma once
 #include <deque>
 #include <optional>

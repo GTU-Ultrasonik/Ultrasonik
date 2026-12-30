@@ -47,6 +47,10 @@ frequency = 0.2                              # two settings at once: sent one af
 | `top_assist` | 0 to 1000 | 0 | how much the top blower may help (0 = never, 1000 = fully) |
 | `feed_forward` | 0 or 1 | 1 | 1 = the blower speed a motion needs is sent along with the heights |
 
+The simulated rig of the scenarios is stronger than the real one. On the rig `m4 trajectory` keeps to
+the limits in `config/m4.toml`: heights of 150 to 800 mm and waves of at most 100 mm/s, because M3
+moves its target no faster. A sine of 150 mm is then accepted up to 0.1 Hz.
+
 The dashboard shows the same settings in the contract's names and units (`amp_up_mm`, `freq_hz`;
 `top_assist` from 0 to 1). The ranges are the contract's.
 

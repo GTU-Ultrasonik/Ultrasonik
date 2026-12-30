@@ -1,12 +1,13 @@
 // Plant model of the rig: blowers, air and ball (documentation, Section 7.3).
 //
-//   n_eff = n_bottom + top_gain * top_effect / 1000     effective blower speed (rpm)
+//   n_eff = bottom_effect + top_gain * top_effect / 1000   effective blower speed (rpm)
 //   x     = n_eff / hover_rpm - v / terminal_velocity   relative air speed (1 at hover)
 //   dv/dt = g * (x * |x| - 1)                           air pushes up, gravity pulls down
 //   dh/dt = v
 //
-// The bottom blower follows its wanted speed with a first-order lag (tau_bottom). The top blower
-// has no speed signal: its effect follows its applied power with a lag too (tau_top).
+// The brushless motor below the ball has no speed signal: M1 reports the throttle it applies, in
+// the contract's rpm field. Its effect on the air follows that throttle with a first-order lag
+// (tau_bottom). The top blower's effect follows its applied power with a lag too (tau_top).
 #pragma once
 #include <array>
 
@@ -44,9 +45,6 @@ struct Model {
     }
     // Velocity the ball settles at when the blowers hold this speed.
     double steady_velocity(double rpm) const { return terminal_velocity * (rpm / hover_rpm - 1.0); }
-    double bottom_after(double rpm, double wanted, double dt) const {
-        return wanted + (rpm - wanted) * std::exp(-dt / tau_bottom);
-    }
 };
 
 // The numbers of the model with their names in the model file.
@@ -65,7 +63,9 @@ inline constexpr ModelField MODEL_FIELDS[] = {
 };
 
 struct Ball {
-    double height = 0, velocity = 0, top_effect = 0;  // mm, mm/s, per mille
+    double height = 0, velocity = 0;  // mm, mm/s
+    double top_effect = 0;            // per mille, top power behind its lag
+    double bottom_effect = 0;         // rpm, throttle behind its lag
 };
 
 struct Blowers {
@@ -76,26 +76,28 @@ struct Blowers {
 // `from` to `to`. Defined here so the compiler can inline it: the fit calls it millions of times.
 inline Ball rk4_step(const Model& m, Ball ball, Blowers from, Blowers to, double dt) {
     struct Slope {
-        double acceleration, effect;
+        double acceleration, top, bottom;
     };
-    auto slope = [&m](double velocity, double effect, Blowers b) {
-        return Slope{m.acceleration(b.bottom_rpm + m.top_rpm(effect), velocity),
-                     (b.top_power - effect) / m.tau_top};
+    auto slope = [&m](double velocity, double top, double bottom, Blowers b) {
+        return Slope{m.acceleration(bottom + m.top_rpm(top), velocity),
+                     (b.top_power - top) / m.tau_top, (b.bottom_rpm - bottom) / m.tau_bottom};
     };
     const Blowers middle{0.5 * (from.bottom_rpm + to.bottom_rpm),
                          0.5 * (from.top_power + to.top_power)};
-    const double half = 0.5 * dt, sixth = dt / 6.0, v1 = ball.velocity;
-    Slope k1 = slope(v1, ball.top_effect, from);
+    const double half = 0.5 * dt, sixth = dt / 6.0;
+    const double v1 = ball.velocity, top = ball.top_effect, bottom = ball.bottom_effect;
+    Slope k1 = slope(v1, top, bottom, from);
     double v2 = v1 + half * k1.acceleration;
-    Slope k2 = slope(v2, ball.top_effect + half * k1.effect, middle);
+    Slope k2 = slope(v2, top + half * k1.top, bottom + half * k1.bottom, middle);
     double v3 = v1 + half * k2.acceleration;
-    Slope k3 = slope(v3, ball.top_effect + half * k2.effect, middle);
+    Slope k3 = slope(v3, top + half * k2.top, bottom + half * k2.bottom, middle);
     double v4 = v1 + dt * k3.acceleration;
-    Slope k4 = slope(v4, ball.top_effect + dt * k3.effect, to);
+    Slope k4 = slope(v4, top + dt * k3.top, bottom + dt * k3.bottom, to);
     ball.height += sixth * (v1 + 2 * v2 + 2 * v3 + v4);
     ball.velocity +=
         sixth * (k1.acceleration + 2 * k2.acceleration + 2 * k3.acceleration + k4.acceleration);
-    ball.top_effect += sixth * (k1.effect + 2 * k2.effect + 2 * k3.effect + k4.effect);
+    ball.top_effect += sixth * (k1.top + 2 * k2.top + 2 * k3.top + k4.top);
+    ball.bottom_effect += sixth * (k1.bottom + 2 * k2.bottom + 2 * k3.bottom + k4.bottom);
     return ball;
 }
 
@@ -112,7 +114,7 @@ struct Plant {
     Model model;
     Rig rig;
     Ball ball;
-    double bottom_rpm = 0;
+    double bottom_rpm = 0;  // the throttle M1 applies
 
     void step(double wanted_rpm, double top_power, double dt);
 };
