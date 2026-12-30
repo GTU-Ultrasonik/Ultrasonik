@@ -2,6 +2,7 @@
 # Starts the camera (M2 in hand mode), the recording and the hand bridge together. Closing the camera window ends all.
 # The texts for the operator are Turkish.
 KLASOR="$(cd "$(dirname "$0")" && pwd)"
+[ -n "$M2" ] || M2="$(cat "$KLASOR/m2_path.txt" 2>/dev/null)"   # written by install_rig.sh
 M2="${M2:-$HOME/ultrasonik/repo/modules/m2-vision-estimation}"
 KAYIT="$HOME/ucuslar"
 ISLER=()
@@ -49,15 +50,16 @@ ISLER+=("$KAMERA")
 sleep 3
 kill -0 "$KAMERA" 2>/dev/null || { tail -n 5 "$KAYIT/m2_son.txt"; hata "kamera acilmadi (takili mi, baska program kullaniyor mu?)"; }
 
-"$KLASOR/hand_bridge" "$PORT" > "$KAYIT/kopru_son.txt" 2>&1 &
-ISLER+=($!)
+el_ac() { "$KLASOR/hand_bridge" "$PORT" > "$KAYIT/kopru_son.txt" 2>&1 & KOPRU=$!; ISLER+=("$KOPRU"); }
+el_kapat() { [ -n "$KOPRU" ] && kill "$KOPRU" 2>/dev/null && wait "$KOPRU" 2>/dev/null; KOPRU=""; }
+el_ac
 # everything into the file, only the important lines on the screen
 (exec cat "$PORT") > "$LOG" &
 ISLER+=($!)
-tail --pid=$$ -n +1 -f "$LOG" 2>/dev/null | grep -a --line-buffered -E "KAMERA:|KALKIS|TOP KALKTI|DURDU|BASLAMADI|kapatti|KIYAS SONUC" &
+tail --pid=$$ -n +1 -f "$LOG" 2>/dev/null | grep -a --line-buffered -E "KAMERA:|KALKIS|TOP KALKTI|DURDU|BASLAMADI|kapatti|OLCUM|SONUC|KAPAK ANLASILDI|HAT UYARISI" &
 ISLER+=($!)
 sleep 1
-kill -0 "${ISLER[1]}" 2>/dev/null || { cat "$KAYIT/kopru_son.txt"; echo "UYARI: el koprusu calismiyor, top 50 cm'de durur"; }
+kill -0 "$KOPRU" 2>/dev/null || { cat "$KAYIT/kopru_son.txt"; echo "UYARI: el koprusu calismiyor, top 50 cm'de durur"; }
 
 cat <<S
 
@@ -66,7 +68,20 @@ HAZIR ($PORT). Asagida "60 yukseklik, 60 tanesinde top var" yazmali.
   2. M3'teki BOOT dugmesine basin: top 50 cm'ye cikar
   3. Elinizi borunun yanina getirin (en cok 70 cm)
   4. Durdurmak icin yine BOOT, sonra 12 V'u cekin
+
+OLCUM: top 50 cm'de durunca buraya  olc  yazip Enter'a basin (80 cm, 2 dakika 12 saniye).
+       Olcumde el takibi kapanir; geri acmak icin  el  yazin.
 Kapatmak icin once motoru durdurun, sonra kamera penceresinde q'ya basin.
 
 S
-wait "$KAMERA"
+# what is typed here goes to M3: olc, dur, hedef 40, durum ...
+while kill -0 "$KAMERA" 2>/dev/null; do
+    if read -r -t 1 SATIR; then
+        case "$SATIR" in
+            "") ;;
+            el) el_kapat; el_ac; echo "EL TAKIBI ACIK" ;;
+            *) case "$SATIR" in olc*|kiyas) el_kapat ;; esac
+               printf '\n%s\n' "$SATIR" > "$PORT" ;;
+        esac
+    elif [ $? -le 128 ]; then wait "$KAMERA"; fi       # no keyboard
+done

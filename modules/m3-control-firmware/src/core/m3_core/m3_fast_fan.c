@@ -13,6 +13,19 @@ void m3_ff_default(m3_ff_cfg_t *c)
     c->i_max = 200.0f; /* 10 us */
 }
 
+/* With the cap the ball answers a throttle step about half as much (33 instead of 70 mm/s per us, 0.4 s), measured in the
+ * flights of 30 December at 80 cm: kp 2.2 ki 2.0 kd 0.85 gave 0.79 cm mean error, 70 % of it 0.76 cm, 140 % swung (1.94 cm).
+ * These values lie in between and keep a margin when the cap or the air changes: 0.26 cm once M1 wrote every pulse in
+ * time. On an open tube they swing. */
+void m3_ff_capped(m3_ff_cfg_t *c)
+{
+    c->kp = 1.7f;
+    c->ki = 1.0f;
+    c->kd = 0.80f;
+    c->kff = 0.70f;
+    c->i_max = 500.0f; /* 25 us */
+}
+
 void m3_ff_reset(m3_ff_t *s)
 {
     s->have = 0;

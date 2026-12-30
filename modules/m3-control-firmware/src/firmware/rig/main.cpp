@@ -5,8 +5,11 @@
  *   Serial2    : M1. M3 GPIO17 -> M1 GPIO16, M3 GPIO16 <- M1 GPIO17, GND - GND.
  *   BOOT button: start / stop.
  * Commands: basla, dur, hedef 40, sinus, denge 1082.8 (us), kp 1, ki 0.3, kd 0.5, kf 0.6, sertlik 100, durum,
+ *           titresim 0 / 1 (M1 moves the pulse between two ESC steps), kapak 0 / 1 / oto,
  *           mod el / mod dugme (who sets the target: "hedef" from the hand bridge, or the knob),
- *           titresim 0 / 1 (M1 moves the pulse between two ESC steps), kiyas (four settings in turn at 50 cm)
+ *           olc [cm] (holds the ball there, 80 if not given, and measures for 2 minutes), kiyas (three stiffnesses in turn)
+ * Cap: with the perforated cap on the tube the ball lifts at a much higher throttle. "oto" (the default) takes the
+ * settings for the cap when the ball lifts above CAP_FROM, and the ones for the open tube below it.
  *   Knob       : 10k potentiometer, ends to 3V3 and GND, wiper to GPIO34.
  * Throttle in the contract's rpm field: ESC pulse = 1000 us + value / 20.
  */
@@ -27,6 +30,12 @@ static float to_us(float n) { return 1000.0f + n * 0.05f; }
 static float from_us(float us) { return (us - 1000.0f) * 20.0f; }
 static const float LAUNCH_UNDER = 70.0f, LAUNCH_RAMP = 20.0f, LIFT_OVER = 10.0f; /* 3.5 us, 1 us/s, 0.5 us */
 static const float HOVER_BAND = 60.0f;     /* 3 us */
+static const float CAP_FROM = 1800.0f;     /* 1090 us: an open tube lifted the ball at 1084.0 to 1085.2 us in all flights */
+static const float FAST_FROM = 1760.0f, FAST_RAMP = 60.0f; /* above 1088 us the launch rises by 3 us/s */
+static const float CAP_SURE = 1900.0f;     /* 1095 us for CAP_SURE_MS soon after the lift: there is a cap, whatever the launch said */
+static const uint32_t CAP_SURE_MS = 2000, CAP_LOOK_MS = 20000; /* later the hover throttle of an open tube may have drifted */
+static const float CAP_LIFT_OVER = 50.0f;  /* 2.5 us */
+static const float GAS_MAX_OPEN = 2200.0f, GAS_MAX_CAP = 3200.0f;  /* 1110 us, 1160 us */
 static float hover_set = 1656.0f;          /* what "denge" set: the launch starts below it */
 
 static m3_ctrl_t c;
@@ -35,20 +44,21 @@ static ct_seq_track_t height_seq;
 static uint32_t g_now;                     /* one clock reading per loop: printing takes time */
 static uint32_t n_state, n_height, n_valid, rx_rpm;
 static uint32_t n_m1_bad;                  /* starts of M1 frames with a wrong type or length: noise on the wire */
+static uint32_t rate_s, rate_s0;           /* fan_state messages from M1 per second: 100 */
 static uint32_t rate_ms, rate_h0, rate_v0, rate_h, rate_v;
 static uint16_t rpm_hist[7];
 static uint8_t rpm_n;
 
 enum { GO_OFF, GO_RESET, GO_CONFIG, GO_START, GO_FLY };
 static int go;
-static uint32_t go_ms, top_since;
+static uint32_t go_ms, top_since, high_since;
 static uint32_t seen_ms;
+static float seen_mm;                      /* the last height at which the camera really saw the ball */
 static bool hidden;                        /* the camera sends pictures, but no ball: it lies in the black collar */
 static bool sine;
 static uint32_t sine_ms;
 
 static int stiff = 100;                    /* percent */
-
 /* Only one source sets the target at a time. Hand mode after a reset: a board without a knob works as before. */
 static bool knob_mode;
 static float knob_raw = -1.0f;             /* filtered ADC value, -1 before the first reading */
@@ -62,31 +72,48 @@ static float knob_mm(float raw)
     return KNOB_MIN_MM + (x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x) * (KNOB_MAX_MM - KNOB_MIN_MM);
 }
 
-static m3_ff_cfg_t gains;                  /* 100 percent */
+static m3_ff_cfg_t gains[2];               /* 100 percent: [0] open tube, [1] with the cap */
+static bool cap;                           /* the settings in use */
+static int cap_mode = -1;                  /* 0, 1, or -1: the lift-off throttle decides */
 
 static void stiffness(int percent)
 {
     stiff = percent;
     const float g = (float)percent * 0.01f;
-    c.ff.cfg.kp = gains.kp * g;
-    c.ff.cfg.kd = gains.kd * g;
-    c.ff.cfg.ki = gains.ki * g * g;
+    c.ff.cfg = gains[cap];
+    c.ff.cfg.kp *= g;
+    c.ff.cfg.kd *= g;
+    c.ff.cfg.ki *= g * g;
 }
 
-/* kiyas: four settings in turn at the same height and in the same air, 25 s each; the first 5 s are not counted */
-static const uint32_t TURN_MS = 25000, TURN_SKIP_MS = 5000;
-static const struct { bool dither; int stiff; } SETS[4] = {{false, 100}, {true, 100}, {false, 60}, {true, 60}};
+static void use_cap(bool on)
+{
+    cap = on;
+    c.pid.cfg.n_max = on ? GAS_MAX_CAP : GAS_MAX_OPEN;
+    stiffness(stiff);
+}
+
+/* the throttle that lifted the ball is the best guess of the throttle that carries it */
+static float hover_guess(float lift)
+{
+    const float n = lift - (cap ? CAP_LIFT_OVER : LIFT_OVER);
+    const float lo = cap ? hover_set : hover_set - HOVER_BAND, hi = cap ? GAS_MAX_CAP : hover_set + HOVER_BAND;
+    return n < lo ? lo : n > hi ? hi : n;
+}
+
+/* kiyas: three settings in turn at the same height and in the same air, 40 s each; the first 5 s are not counted */
+static const uint32_t TURN_MS = 40000, TURN_SKIP_MS = 5000;
+static const int SETS[3] = {100, 70, 140};
 static int turn = -1;                      /* -1: no comparison running */
-static uint32_t turn_ms, turn_n[4];
-static float turn_sum[4], turn_max[4];
+static uint32_t turn_ms, turn_n[3];
+static float turn_sum[3], turn_max[3];
 
 static void turn_begin(int k)
 {
     turn = k;
     turn_ms = g_now;
-    c.no_dither = !SETS[k].dither;
-    stiffness(SETS[k].stiff);
-    Serial.printf("KIYAS: titresim %d, sertlik %d\n", SETS[k].dither, SETS[k].stiff);
+    stiffness(SETS[k]);
+    Serial.printf("KIYAS: sertlik %d\n", SETS[k]);
 }
 
 /* called every 100 ms while the ball flies */
@@ -100,9 +127,45 @@ static void turn_run()
         if (e > turn_max[turn]) turn_max[turn] = e;
     }
     if (in < TURN_MS) return;
-    Serial.printf("KIYAS SONUC: titresim %d, sertlik %d: ort %.2f cm, en cok %.1f cm (%u s)\n", SETS[turn].dither, SETS[turn].stiff,
+    Serial.printf("KIYAS SONUC: sertlik %d: ort %.2f cm, en cok %.1f cm (%u s)\n", SETS[turn],
                   turn_sum[turn] * 0.1f / turn_n[turn], turn_max[turn] * 0.1f, (unsigned)(turn_n[turn] / 10));
-    turn_begin((turn + 1) % 4);
+    turn_begin((turn + 1) % 3);
+}
+
+/* olc: one measurement at one height */
+static const uint32_t MEAS_WAIT_MS = 12000, MEAS_MS = 120000;
+static int meas_cm;                        /* 0: no measurement running */
+static uint32_t meas_ms, meas_n;
+static float meas_sum, meas_max, meas_gas;
+static uint16_t meas_hist[400];            /* 0.5 mm each */
+
+static void meas_run()
+{
+    const uint32_t in = g_now - meas_ms;
+    if (in < MEAS_WAIT_MS) return;
+    const float e = fabsf(c.h_used_mm - c.target_mm);
+    const int k = (int)(e * 2.0f);
+    meas_hist[k < 399 ? k : 399]++;
+    meas_sum += e;
+    meas_gas += (float)rx_rpm;
+    meas_n++;
+    if (e > meas_max) meas_max = e;
+    if (in < MEAS_WAIT_MS + MEAS_MS) return;
+    int p = 0;
+    for (uint32_t n = meas_hist[0]; n * 100 < meas_n * 95 && p < 399; n += meas_hist[++p]) {}
+    /* scripts/rig/start_rig.sh shows the lines with SONUC */
+    Serial.printf("KIYAS SONUC: olcum %d cm, %s, sertlik %d: ort %.2f cm, zamanin %%95'inde %.1f cm icinde, en cok %.1f cm, gaz %.2f us (%u s)\n",
+                  meas_cm, cap ? "KAPAKLI" : "KAPAKSIZ", stiff, meas_sum * 0.1f / meas_n, (p + 1) * 0.05f, meas_max * 0.1f,
+                  to_us(meas_gas / meas_n), (unsigned)(meas_n / 10));
+    meas_cm = 0;
+}
+
+static void tests_off()
+{
+    if (meas_cm) Serial.println("OLCUM IPTAL: ayar ya da hedef degisti");
+    if (turn >= 0) stiffness(100);
+    turn = -1;
+    meas_cm = 0;
 }
 
 static const char *m1_text()
@@ -176,14 +239,22 @@ static bool m1_next(ct_frame_t *f)
 
 static void m1_rx()
 {
+    static uint32_t n_bytes, bytes0, seq0;   /* since the last good frame */
     ct_frame_t f;
     while (Serial2.available()) {
+        n_bytes++;
         for (bool got = ct_decoder_feed(&dec_m1, (uint8_t)Serial2.read(), &f) || m1_next(&f); got; got = m1_next(&f)) {
             ct_fan_state_t s;
             if (f.type != CT_FAN_STATE || !ct_unpack_fan_state(f.payload, f.len, &s)) continue;
             s.bottom_rpm = speed_filter(s.bottom_rpm);
             rx_rpm = s.bottom_rpm;
             n_state++;
+            const uint32_t quiet = g_now - c.fs_rx_ms;
+            if (c.have_fs && quiet > M3_FAN_STATE_TIMEOUT_MS && quiet < 5000)
+                Serial.printf("HAT UYARISI: M1 %u ms sustu, bu arada M1 %d mesaj gondermis, M3'e %u bayt gelmis\n", (unsigned)quiet,
+                              (int)(f.seq - seq0) - 1, (unsigned)(n_bytes - bytes0));
+            bytes0 = n_bytes;
+            seq0 = f.seq;
             m3_ctrl_on_fan_state(&c, f.session, f.seq, &s, g_now);
         }
     }
@@ -202,8 +273,9 @@ static void flight_start()
         return;
     }
     sine = false;
-    turn = -1;
-    c.h_rest_mm = c.h_used_mm;
+    tests_off();
+    /* not h_used_mm: it is 0 when the camera misses the ball in this very picture, and the next picture looks like a lift */
+    c.h_rest_mm = seen_mm;
     if (!knob_mode) m3_ctrl_set_hold_target(&c, 500.0f); /* the knob's height stays: knob_run sends only changes */
     /* M1 switched off while M3 was idle: Start and Reset are both refused then */
     if (c.fsm.state == ST_IDLE && c.fs.state != M1_ARMED) m3_fsm_init(&c.fsm, g_now);
@@ -223,6 +295,7 @@ static void flight_stop(const char *why)
     m3_ctrl_event(&c, EV_STOP, g_now);
     go = GO_OFF;
     sine = false;
+    tests_off();
     Serial.println(why);
 }
 
@@ -242,28 +315,33 @@ static void flight_run()
             Serial.printf("BASLAMADI: M1 hazir olmadi. M1: %s\n", m1_text());
         }
     } else if (go == GO_CONFIG && g_now - go_ms > 100) {
-        c.cfg.hover_rpm = hover_set;
         c.cfg.launch_rpm = hover_set - LAUNCH_UNDER;
+        c.cfg.launch_fast_from = cap_mode == 0 ? 0.0f : FAST_FROM;
+        rx_rpm = 0; /* what M1 reported before this flight does not count */
         m3_result_t r = m3_ctrl_event(&c, EV_START, g_now);
         go = r == RES_OK ? GO_START : GO_OFF;
         go_ms = g_now;
         if (r == RES_OK) Serial.printf("KALKIS: fan hizlaniyor, top %.1f cm'de duruyor. s,hedef_mm,top_mm,istenen_us,uygulanan_us,denge_us\n", c.h_rest_mm * 0.1f);
         else Serial.printf("BASLAMADI: %s. M1: %s\n", reason_text(r), m1_text());
+    } else if (go == GO_START && c.fsm.state == ST_LAUNCH) {
+        /* everything is ready before the ball lifts: the first control step already uses it */
+        use_cap(cap_mode < 0 ? (float)rx_rpm > CAP_FROM : cap_mode == 1);
+        c.cfg.hover_rpm = hover_guess((float)rx_rpm);
+        if (cap_mode != 0) c.pid.cfg.n_max = GAS_MAX_CAP; /* the push may rise until the ball lifts */
     } else if (go == GO_START && c.fsm.state == ST_RUN) {
-        /* the speed that lifted the ball is the best guess of the speed that carries it */
-        float n = (float)rx_rpm - LIFT_OVER;
-        c.cfg.hover_rpm = n < hover_set - HOVER_BAND ? hover_set - HOVER_BAND : n > hover_set + HOVER_BAND ? hover_set + HOVER_BAND : n;
-        stiffness(stiff);
-        Serial.printf("TOP KALKTI, gaz %.2f us, denge %.2f us alindi\n", to_us((float)rx_rpm), to_us(c.cfg.hover_rpm));
+        use_cap(cap);
+        Serial.printf("TOP KALKTI, gaz %.2f us, denge %.2f us alindi, %s ayari%s\n", to_us((float)rx_rpm), to_us(c.cfg.hover_rpm),
+                      cap ? "KAPAKLI" : "KAPAKSIZ", cap_mode < 0 ? "" : " (elle secildi)");
         go = GO_FLY;
         go_ms = g_now;
-        top_since = g_now;
+        top_since = high_since = g_now;
     }
     if (go < GO_START) return;
     if (c.fsm.state == ST_FAULT) {
         Serial.printf("UCUS DURDU: %s. M1: %s\n", cause_text(c.fsm.cause), m1_text());
         go = GO_OFF;
         sine = false;
+        tests_off();
         return;
     }
     if (g_now - go_ms > 1000 && c.fs.state == M1_OFF) { /* M3's own state machine does not notice this */
@@ -275,6 +353,13 @@ static void flight_run()
     if (g_now - top_since > TOP_MS) {
         flight_stop("UCUS DURDU: top tepede kaldi");
         return;
+    }
+    if (go == GO_FLY && cap_mode < 0 && !cap && g_now - go_ms < CAP_LOOK_MS) {
+        if ((float)rx_rpm < CAP_SURE) high_since = g_now;
+        else if (g_now - high_since > CAP_SURE_MS) {
+            use_cap(true);
+            Serial.println("KAPAK ANLASILDI: KAPAKLI ayara gecildi");
+        }
     }
     if (go == GO_FLY && sine)
         m3_ctrl_set_hold_target(&c, 500.0f + 150.0f * sinf((float)(g_now - sine_ms) * 0.001f * 2.0f * (float)M_PI / 15.0f));
@@ -302,9 +387,10 @@ static void knob_run()
 /* ---- text commands ---- */
 static void status()
 {
-    Serial.printf("KAMERA: saniyede %u yukseklik, %u tanesinde top var, top %.1f cm, bozuk %u | M1: %s | M3: %s | denge %.2f us | M1 hatti bozuk %u | mod %s, dugme %.0f cm\n",
+    Serial.printf("KAMERA: saniyede %u yukseklik, %u tanesinde top var, top %.1f cm, bozuk %u | M1: %s | M3: %s | denge %.2f us | kapak %s | M1 saniyede %u mesaj, bozuk %u | mod %s, dugme %.0f cm\n",
                   (unsigned)rate_h, (unsigned)rate_v, c.h_used_mm * 0.1f, (unsigned)dec_m2.crc_errors, m1_text(),
-                  m3_state_name(c.fsm.state), to_us(c.cfg.hover_rpm), (unsigned)(dec_m1.crc_errors + n_m1_bad),
+                  m3_state_name(c.fsm.state), to_us(c.cfg.hover_rpm),
+                  cap_mode < 0 ? "oto" : cap_mode ? "1" : "0", (unsigned)rate_s, (unsigned)(dec_m1.crc_errors + n_m1_bad),
                   knob_mode ? "dugme" : "el", knob_mm(knob_raw) * 0.1f);
 }
 
@@ -316,30 +402,46 @@ static void command(String s)
     else if (s == "dur") flight_stop("DURDU");
     else if (s == "durum") status();
     else if (s == "mod el" || s == "mod dugme") {
-        if (turn >= 0) {                   /* end a comparison with the normal settings */
-            turn = -1;
-            c.no_dither = false;
-            stiffness(100);
-        }
+        tests_off();
         sine = false;
         knob_mode = s == "mod dugme";
         Serial.printf("MOD %s\n", knob_mode ? "DUGME" : "EL");
-    } else if (knob_mode && (s == "kiyas" || s == "sinus")) Serial.println("once: mod el");
+    } else if (knob_mode && (s == "kiyas" || s == "sinus" || s == "olc" || s.startsWith("olc "))) Serial.println("once: mod el");
     else if (s == "titresim 0" || s == "titresim 1") {
-        turn = -1;
+        tests_off();
         c.no_dither = s == "titresim 0";
         Serial.printf("TITRESIM %d\n", !c.no_dither);
-    } else if (s == "kiyas") {
-        if (go == GO_FLY) {
+    } else if (s == "kiyas" || s == "olc" || s.startsWith("olc ")) {
+        const int cm = s.startsWith("olc ") ? (int)s.substring(4).toInt() : 80;
+        if (go != GO_FLY) Serial.println("once: basla");
+        else if (cm < 15 || cm > 80) Serial.println("olc 15..80 cm");
+        else {
+            tests_off();
             sine = false;
-            m3_ctrl_set_hold_target(&c, 500.0f);
-            for (int i = 0; i < 4; i++) turn_n[i] = 0, turn_sum[i] = turn_max[i] = 0.0f;
-            turn_begin(0);
-        } else Serial.println("once: basla");
+            m3_ctrl_set_hold_target(&c, (float)cm * 10.0f);
+            if (s == "kiyas") {
+                for (int i = 0; i < 3; i++) turn_n[i] = 0, turn_sum[i] = turn_max[i] = 0.0f;
+                turn_begin(0);
+            } else {
+                memset(meas_hist, 0, sizeof meas_hist);
+                meas_n = 0;
+                meas_sum = meas_max = meas_gas = 0.0f;
+                meas_ms = g_now;
+                meas_cm = cm;
+                Serial.printf("OLCUM BASLADI: %d cm, 2 dakika 12 saniye surer\n", cm);
+            }
+        }
+    } else if (s == "kapak 0" || s == "kapak 1" || s == "kapak oto") {
+        if (go != GO_OFF) Serial.println("kapak: ucus yokken");
+        else {
+            cap_mode = s == "kapak oto" ? -1 : s == "kapak 1";
+            if (cap_mode >= 0) use_cap(cap_mode == 1);
+            Serial.printf("KAPAK %s\n", cap_mode < 0 ? "oto" : cap_mode ? "1" : "0");
+        }
     }
     else if (s == "sinus") {
         if (go == GO_FLY) {
-            turn = -1;
+            tests_off();
             sine = true;
             sine_ms = g_now;
         } else Serial.println("once: basla");
@@ -349,6 +451,7 @@ static void command(String s)
         if (cm < 15 || cm > 80) Serial.println("hedef 15..80 cm");
         else {
             sine = false;
+            if (meas_cm != cm) tests_off();
             m3_ctrl_set_hold_target(&c, (float)cm * 10.0f);
             Serial.printf("HEDEF %d cm\n", cm);
         }
@@ -362,18 +465,20 @@ static void command(String s)
         }
     } else if (s.startsWith("kp ") || s.startsWith("ki ") || s.startsWith("kd ") || s.startsWith("kf ")) {
         const float k = s.substring(3).toFloat();
-        if (k < 0.0f || k > 2.0f || (k == 0.0f && s[3] != '0')) Serial.println("kp, ki, kd, kf: 0..2");
+        if (k < 0.0f || k > 5.0f || (k == 0.0f && s[3] != '0')) Serial.println("kp, ki, kd, kf: 0..5");
         else {
-            (s[1] == 'p' ? gains.kp : s[1] == 'i' ? gains.ki : s[1] == 'd' ? gains.kd : c.ff.cfg.kff) = k;
+            tests_off();
+            m3_ff_cfg_t &g = gains[cap];
+            (s[1] == 'p' ? g.kp : s[1] == 'i' ? g.ki : s[1] == 'd' ? g.kd : g.kff) = k;
             stiffness(stiff);
-            Serial.printf("KP %.3f KI %.3f KD %.3f KF %.3f\n", c.ff.cfg.kp, c.ff.cfg.ki, c.ff.cfg.kd, c.ff.cfg.kff);
+            Serial.printf("%s KP %.3f KI %.3f KD %.3f KF %.3f\n", cap ? "KAPAKLI" : "KAPAKSIZ", c.ff.cfg.kp, c.ff.cfg.ki, c.ff.cfg.kd, c.ff.cfg.kff);
         }
     }
     else if (s.startsWith("sertlik ")) {
         int k = s.substring(8).toInt();
         if (k < 30 || k > 150) Serial.println("sertlik 30..150 (yuzde)");
         else {
-            turn = -1;
+            tests_off();
             stiffness(k);
             Serial.printf("SERTLIK %d\n", k);
         }
@@ -396,7 +501,10 @@ static void usb_rx(ct_fan_cmd_t *cmd, uint32_t *seq)
             const bool seen = (h.flags & (CT_HFLAG_RAW_VALID | CT_HFLAG_FILT_VALID)) != 0;
             if ((h.flags & CT_HFLAG_RAW_VALID) && !(h.flags & CT_HFLAG_BRIDGED)) n_valid++;
             hidden = !seen;
-            if (seen) seen_ms = g_now;
+            if (seen) {
+                seen_ms = g_now;
+                seen_mm = (h.flags & CT_HFLAG_RAW_VALID) ? h.raw_mm : h.filt_mm;
+            }
             /* until the ball has lifted, a ball that is not seen lies at the bottom */
             if (!seen && go != GO_FLY && c.fsm.state != ST_RUN) {
                 h.raw_mm = h.filt_mm = 0;
@@ -447,12 +555,15 @@ static void control_task(void *)
             rate_ms = g_now;
             rate_h = n_height - rate_h0;
             rate_v = n_valid - rate_v0;
+            rate_s = n_state - rate_s0;
+            rate_s0 = n_state;
             rate_h0 = n_height;
             rate_v0 = n_valid;
         }
         if ((int32_t)(g_now - next_print) >= 0) {
             next_print = g_now + (go >= GO_START ? 100 : 3000);
             if (turn >= 0 && go == GO_FLY) turn_run();
+            if (meas_cm && go == GO_FLY) meas_run();
             if (go >= GO_START)
                 Serial.printf("%.1f,%d,%d,%.2f,%.2f,%.2f\n", (float)g_now * 0.001f, (int)c.target_mm, (int)c.h_used_mm,
                               to_us(c.n_wanted), to_us((float)rx_rpm), to_us(c.cfg.hover_rpm + c.ff.integ));
@@ -479,14 +590,16 @@ void setup()
     cfg.launch_ramp_rpm_s = LAUNCH_RAMP;
     cfg.target_rate_mm_s = 100.0f;
     cfg.pid.n_min = 1200.0f;           /* 1060 us: the motor keeps turning in flight (it starts at 1050) */
-    cfg.pid.n_max = 2200.0f;           /* 1110 us */
+    cfg.pid.n_max = GAS_MAX_OPEN;
+    cfg.launch_fast_rpm_s = FAST_RAMP;
     m3_ctrl_init(&c, &cfg, esp_random() | 1u, millis());
-    m3_ff_default(&gains);
-    gains.kp = 0.85f;                  /* flown on 30 December: overshoot 3..7 cm instead of 7..11 cm */
-    c.ff.cfg.kff = 0.30f;
-    stiffness(100);
+    m3_ff_default(&gains[0]);
+    gains[0].kp = 0.85f;               /* flown on 30 December: overshoot 3..7 cm instead of 7..11 cm */
+    gains[0].kff = 0.30f;
+    m3_ff_capped(&gains[1]);
+    use_cap(false);
     m3_ctrl_set_hold_target(&c, 500.0f);
-    Serial.println("\nM3 FIRCASIZ MOTOR, SURUM 14. Komutlar: basla, dur, mod el, mod dugme, hedef 40, sinus, denge 1082.8, kp 0.85, ki 0.3, kd 0.5, kf 0.3, sertlik 100, titresim 0 / 1, kiyas, durum. BOOT dugmesi: basla / dur");
+    Serial.println("\nM3 FIRCASIZ MOTOR, SURUM 19 KAPAK. Komutlar: basla, dur, mod el, mod dugme, hedef 40, olc 80, sinus, kapak 0 / 1 / oto, denge 1082.8, kp 0.85, ki 0.3, kd 0.5, kf 0.3, sertlik 100, titresim 0 / 1, kiyas, durum. BOOT dugmesi: basla / dur");
     xTaskCreatePinnedToCore(control_task, "control", 12288, nullptr, configMAX_PRIORITIES - 2, nullptr, 1);
 }
 

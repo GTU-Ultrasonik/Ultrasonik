@@ -44,6 +44,10 @@ void ct_decoder_init(ct_decoder_t *d)
     d->state = S_START0;
 }
 
+/* The longest message on this link. Without this limit a length byte changed by noise makes the decoder swallow up to
+ * 267 bytes with all good frames in them: longer than the 98 ms after which M1 switches the motor off. */
+#define LONGEST_PAYLOAD CT_FAN_STATE_LEN
+
 bool ct_decoder_feed(ct_decoder_t *d, uint8_t byte, ct_frame_t *out)
 {
     switch (d->state) {
@@ -56,6 +60,11 @@ bool ct_decoder_feed(ct_decoder_t *d, uint8_t byte, ct_frame_t *out)
         return false;
     case S_HEAD:
         d->buf[d->pos++] = byte;
+        if (d->pos == 2u && byte > LONGEST_PAYLOAD) {
+            d->crc_errors++;
+            d->state = byte == CT_START0 ? S_START1 : S_START0;
+            return false;
+        }
         if (d->pos == CT_HEADER_LEN) {
             d->need = (uint16_t)(CT_HEADER_LEN + d->buf[1] + 2u);
             d->state = S_BODY;

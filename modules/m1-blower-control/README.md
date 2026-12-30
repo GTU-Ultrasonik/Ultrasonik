@@ -146,6 +146,10 @@ T-Motor AT2312 KV1150 with a Skywalker ESC at 12 V. `pio run -e esp32_esc -t upl
   are off in this build; link loss, re-arm, limits and E-stop work as before (`test_esc`).
 - The ESC reads its pulse in steps of about 3 us, too coarse for the ball. M1 moves the pulse between neighbouring steps
   (`m1_dither.h`). `top_level` 3 switches that off; this rig has no top blower.
+- The pulse width is written once per pulse, in the last 2 ms before the pulse starts. Do not call `ledcWrite()` more
+  often: Arduino core 4.0.0 waits up to one PWM period (20 ms) in it (the core pinned in `platformio.ini` does not). On the
+  board flown until 30 December, built with the Arduino IDE, that had slowed the 1 kHz control task: 25 `fan_state`/s, and
+  flights stopped with "M1'den ses kesildi". M3 prints the rate (`M1 saniyede N mesaj`): 100 is right.
 - Calibrate the throttle range of a new ESC (1000..2000 us) once, with the propeller off.
 
 ## Requirement traceability

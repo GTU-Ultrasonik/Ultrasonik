@@ -19,6 +19,7 @@ void m3_ctrl_default_cfg(m3_ctrl_cfg_t *cfg)
     cfg->hover_rpm = 3000.0f;
     cfg->launch_rpm = cfg->hover_rpm * M3_LAUNCH_FACTOR;
     cfg->launch_ramp_rpm_s = 2000.0f;
+    cfg->launch_fast_from = cfg->launch_fast_rpm_s = 0.0f;
     cfg->target_rate_mm_s = 250.0f; /* a step command becomes a ramp; M4 waves (<= 190 mm/s) pass */
     cfg->fast_fan = false;
     cfg->range_lo_mm = 100.0f; /* provisional, until the rig is measured */
@@ -171,6 +172,9 @@ bool m3_ctrl_on_height(m3_ctrl_t *c, uint32_t session, const ct_height_t *m, uin
         if (o.launch_push) {
             float push = c->cfg.launch_rpm +
                          c->cfg.launch_ramp_rpm_s * (float)m3_elapsed_ms(now, c->fsm.launch_start_ms) * 1e-3f;
+            const float from = c->cfg.launch_fast_from;
+            if (from > 0.0f && push > from)
+                push = from + (push - from) * c->cfg.launch_fast_rpm_s / c->cfg.launch_ramp_rpm_s;
             c->n_wanted = push < c->pid.cfg.n_max ? push : c->pid.cfg.n_max;
             m3_ff_reset(&c->ff);
         } else if (c->cfg.fast_fan) {

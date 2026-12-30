@@ -46,6 +46,8 @@ typedef struct {
     float launch_rpm;   /* launch push starts here ... */
     float launch_ramp_rpm_s; /* ... and rises at this rate, capped at n_max, until the ball lifts
                                 (so a hover speed far from the model still lifts the ball) */
+    float launch_fast_from;  /* above this the push rises at launch_fast_rpm_s (0 = never) */
+    float launch_fast_rpm_s;
     float target_rate_mm_s; /* fastest change of the target the PID sees (0 = no limit): a step
                                command becomes a ramp, so the ball does not overshoot */
     bool fast_fan;      /* Run uses m3_fast_fan (brushless motor) instead of the PID */
