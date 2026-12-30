@@ -53,7 +53,8 @@ float m3_ff_step(m3_ff_t *s, float target, float h, float dt, float hover, float
     }
     s->r_prev = target;
     const float e = target - h;
-    const float pd = hover + s->cfg.kp * e + s->cfg.kd * (s->ref_vel - s->v) + s->cfg.kff * s->ref_vel;
+    const float pd = hover + s->cfg.kp * e + (s->ahead ? s->cfg.kd * (s->ahead_vel - s->v) + s->ahead_ff
+                                                      : s->cfg.kd * (s->ref_vel - s->v) + s->cfg.kff * s->ref_vel);
     if (ok) {
         const float next = clampf(s->integ + s->cfg.ki * e * dt, -s->cfg.i_max, s->cfg.i_max);
         const float n = pd + next;

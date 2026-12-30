@@ -20,6 +20,9 @@ typedef struct {
     m3_ff_cfg_t cfg;
     int have;
     float h, v, integ, r_prev, ref_vel;
+    /* a target that is known in advance (fast sine): its speed now and the throttle it needs, instead of ref_vel and kff */
+    int ahead;
+    float ahead_vel, ahead_ff;
 } m3_ff_t;
 
 void m3_ff_default(m3_ff_cfg_t *cfg); /* open tube */
