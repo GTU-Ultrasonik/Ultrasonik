@@ -10,7 +10,8 @@ namespace m2 {
 
 namespace {
 
-const cv::Scalar INK(40, 40, 40), GREY(150, 150, 150), LIGHT(225, 225, 225), WHITE(255, 255, 255);
+const cv::Scalar INK(40, 40, 40), GREY(150, 150, 150), LIGHT(225, 225, 225), WHITE(255, 255, 255),
+    BLACK(0, 0, 0);
 const cv::Scalar ORANGE(30, 130, 240), BLUE(190, 95, 25), GREEN(70, 170, 40), RED(50, 50, 215),
     VIOLET(170, 60, 150);
 constexpr double SECONDS = 8;
@@ -117,6 +118,7 @@ cv::Mat View::draw(const VisionCore& core) const {
     // What M2 looks at and what it found, drawn into the camera's picture before it is turned.
     const Band &strip = c_.geometry.ball_strip, &marks = c_.geometry.mark_band,
                &zone = c_.hand.zone;
+    const cv::Mat clean = picture.clone();
     auto box = [&](const Band& b, const cv::Scalar& colour) {
         cv::rectangle(picture, {b.x0, b.y0}, {b.x1 - 1, b.y1 - 1}, colour);
     };
@@ -140,7 +142,22 @@ cv::Mat View::draw(const VisionCore& core) const {
     }
     if (msg.hand_mode && std::isfinite(msg.hand_target_mm) && core.calibration())
         across(core.calibration()->to_column(msg.hand_target_mm), strip.y0 - 14, strip.y0 + 4, RED);
+    // The marks found in this very picture: a black dot on each, with a white ring that also shows
+    // it on something dark, and its number from the bottom.
+    const std::vector<double> found = find_marks(clean, marks, c_.detection.mark_yellow);
+    const int mark_row = (marks.y0 + marks.y1) / 2, width = picture.cols;
+    for (double col : found) {
+        const cv::Point at(static_cast<int>(std::lround(col)), mark_row);
+        cv::circle(picture, at, 6, WHITE, cv::FILLED, cv::LINE_AA);
+        cv::circle(picture, at, 4, BLACK, cv::FILLED, cv::LINE_AA);
+    }
     cv::rotate(picture, picture, cv::ROTATE_90_COUNTERCLOCKWISE);  // the bottom grille is down now
+    for (size_t i = 0; i < found.size(); ++i) {
+        const cv::Point at(std::max(0, mark_row - 58),
+                           width - 1 - static_cast<int>(std::lround(found[i])) + 5);
+        write(picture, std::to_string(i + 1), at, 0.45, BLACK, 4);
+        write(picture, std::to_string(i + 1), at, 0.45, WHITE);
+    }
     const cv::Rect place(16, 48, 480, 640);
     if (picture.size() != place.size())
         cv::resize(picture, picture, place.size());
@@ -171,8 +188,12 @@ cv::Mat View::draw(const VisionCore& core) const {
                  msg.raw_valid ? "raw valid" : ("raw invalid: " + msg.reason).c_str(),
                  msg.bridged ? "   BRIDGED" : ""),
           {x, 84}, 0.48, INK);
+    const size_t expected = c_.geometry.mark_heights_mm.size();
+    write(window,
+          format("marks now: %d of %d", static_cast<int>(found.size()), static_cast<int>(expected)),
+          {x, 106}, 0.48, found.size() == expected ? GREEN : RED);
     if (!core.calibrated() && !core.calibration_result().empty())
-        write(window, "marks: " + core.calibration_result(), {x, 106}, 0.48, RED);
+        write(window, "last calibration: " + core.calibration_result(), {x + 200, 106}, 0.48, RED);
 
     std::vector<double> t;
     std::vector<Series> lines = {{"true (synthetic)", GREY, {}, false, 5},

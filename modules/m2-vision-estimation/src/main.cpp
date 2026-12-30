@@ -200,7 +200,7 @@ int calibrate(Arguments args) {
     if (!f)
         throw Error("the camera sends no pictures");
     const auto marks =
-        find_marks(f->image, config.geometry.mark_band, config.detection.mark_threshold);
+        find_marks(f->image, config.geometry.mark_band, config.detection.mark_yellow);
     std::printf("marks found at columns:");
     for (double m : marks)
         std::printf(" %.1f", m);

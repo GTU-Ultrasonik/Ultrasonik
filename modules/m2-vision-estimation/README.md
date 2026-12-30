@@ -40,6 +40,13 @@ build/m2 receive udp 5010                                  plays M5: prints the 
 build/m2 send hand_follow 1                                plays M5: hand mode on
 ```
 
+The window puts a black dot with a white ring and a number on every calibration mark it finds in the current picture ("marks
+now: 10 of 10"), so a wrong or doubled mark is seen at once.
+
+The marks are found by their yellow colour (`mark_yellow`), not by their brightness, and the levels for the ball and the
+hand follow the light. On two recordings of the rig (30 December 2026, lamps near and far, 209 pictures, the window's
+drawings removed) all 10 marks and the ball were found in every picture with the same settings.
+
 Keys in the window: `h` hand mode, `c` calibrate, `b` learn the empty background, `+` `-` threshold, `s` save a
 picture, `q` quit. Own settings go into `config/m2_config.json` (not committed); it needs only the values that
 differ from `config/m2_config.example.json`.
@@ -174,7 +181,7 @@ marks are looked for every second instead of every minute; the live window is Op
 | R2.3 rod, 10 mm | B | **not run** (camera): `m2 bench rod` |
 | R2.4 moving ball < 5 mm RMS | S | pass, wave 1.4 mm, step 0.5 mm |
 | R2.5 filtered < half the raw spread | S | pass, 0.19 |
-| R2.6 glare, LED display | S | pass, at most 0.2 % invalid, none wrong |
+| R2.6 glare, LED display, weak and strong light | S | pass, at most 0.2 % invalid, none wrong |
 | R2.7 impossible readings | S | pass, 400 of 400 refused |
 | R2.8 gaps | S | pass, bridged within 9.7 mm, invalid after 85 ms |
 | R2.9 moved camera, no ball, low fps | S | pass |

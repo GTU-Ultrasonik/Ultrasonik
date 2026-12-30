@@ -26,7 +26,7 @@
 
   "detection": {
     "threshold": 130,
-    "mark_threshold": 120,
+    "mark_yellow": 40,
     "open_kernel_px": 5,
     "area_min_ratio": 0.5,
     "area_max_ratio": 1.6,
@@ -62,6 +62,7 @@
     "_comment": "Hand mode: the ball goes to the height of a hand beside the tube, palm down. zone = rows and columns of the camera's picture where the hand is looked for; rows above 258 are the side of the tube without the marks. Values to confirm with the real camera.",
     "zone": [272, 440, 20, 620],
     "threshold": 70,
+    "above_panel": 45,
     "background_margin": 30,
     "tip_mm": 60.0,
     "thickness_min_mm": 10.0,

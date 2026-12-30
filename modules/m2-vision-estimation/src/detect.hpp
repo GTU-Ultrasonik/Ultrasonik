@@ -36,8 +36,9 @@ private:
     cv::Mat kernel_;
 };
 
-// Columns of the calibration marks, left to right.
-std::vector<double> find_marks(const cv::Mat& image, const Band& band, int threshold);
+// Columns of the yellow calibration marks, left to right. yellow_min: how much weaker than red and
+// green the blue must be, on average over the band (0 to 255).
+std::vector<double> find_marks(const cv::Mat& image, const Band& band, int yellow_min);
 
 // The part of the picture inside `band`; throws when the picture is too small for it.
 cv::Mat crop(const cv::Mat& image, const Band& band);
