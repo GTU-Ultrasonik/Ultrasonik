@@ -10,7 +10,7 @@ M4 decides where the ball goes and models how it moves.
 |---|---|
 | Trajectory program | turns the mode and settings into target heights (hold, sine, asymmetric wave), refuses settings the ball cannot follow, adds feed-forward, sends `target_points` 30 times a second, 200 ms ahead |
 | Model fit | fits the plant model to the characterization dataset, writes the model file |
-| Model program | predicts the ball's height from the measured blower speeds (the ghost ball) |
+| Model program | predicts the ball's height from the throttle the motor gets (the ghost ball) |
 | Digital twin | shows the rig, the ball and the ghost ball in 3D: a desktop program for recordings and live data, and a small version for a web page |
 
 ## Build and test
