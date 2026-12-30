@@ -22,7 +22,8 @@ typedef struct {
     float h, v, integ, r_prev, ref_vel;
 } m3_ff_t;
 
-void m3_ff_default(m3_ff_cfg_t *cfg);
+void m3_ff_default(m3_ff_cfg_t *cfg); /* open tube */
+void m3_ff_capped(m3_ff_cfg_t *cfg);  /* tube with the perforated cap on top */
 void m3_ff_reset(m3_ff_t *s);
 float m3_ff_step(m3_ff_t *s, float target, float h, float dt, float hover, float n_min, float n_max);
 

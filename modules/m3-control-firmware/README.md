@@ -158,8 +158,25 @@ Flights with the real ball, 29 December 2026 (one rig, one day; recordings are n
 | Sine 35..65 cm in 15 s, mean / largest error | not flown | 2.3 / 7.5 cm |
 | Ball to hand, 24..80 cm, mean distance | not flown | 4.0 cm |
 
-These flights used the same sources built with the Arduino ESP32 core 4.0.0. The PlatformIO builds are compiled only
-and have not flown yet. A command reaches the ball after about 0.16 s; much stronger gains swing.
+These flights used the same sources built with the Arduino ESP32 core 4.0.0. A command reaches the ball after about
+0.16 s; much stronger gains swing.
+
+### Top cap
+A printed cap with 24 holes (`hardware/mechanical/top_cap_50.2mm.stl`, about 42 % open) on the upper end of the tube makes
+the ball answer throttle changes and drafts about half as much. The ball lifts at about 1105 us instead of 1085 us; above
+1090 us the program takes the settings for the cap by itself (`kapak oto`; `kapak 0` / `kapak 1` choose by hand).
+`olc 80` holds the ball at 80 cm, measures for 2 minutes and prints the result.
+
+Flights at 80 cm, 30 December 2026, 120 s each, **one flight per row**, error against the target:
+
+| | Mean | 95 % within | Largest |
+|---|---|---|---|
+| Open tube | 1.33 cm | 3.2 cm | 6.4 cm |
+| Cap | 0.80 cm | 1.6 cm | 2.8 cm |
+| Cap, M1 writes every pulse in time, milder gains | **0.26 cm** | 0.7 cm | 1.0 cm |
+
+The boards ran the Arduino IDE build (core 4.0.0) of these sources. That build accepted 1 s without `fan_state`, because
+M1 sent only 25 messages/s until its fix; the program here keeps the fixed limit of 100 ms and has not flown yet.
 
 ## Network messages (UDP 5005, JSON; provisional field names)
 - in: `command` (M5) → checked, applied, one `ack` per command to the sender; `target_points` (M4) → target buffer
