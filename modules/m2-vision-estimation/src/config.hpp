@@ -38,7 +38,7 @@ struct Config {
     } geometry;
 
     struct {
-        int threshold, mark_threshold, open_kernel_px;
+        int threshold, mark_yellow, open_kernel_px;
         double area_min_ratio, area_max_ratio, circularity_min;
     } detection;
 
@@ -61,6 +61,7 @@ struct Config {
     struct Hand {
         Band zone;              // where the hand is looked for, beside the tube
         int threshold;          // brightness of the hand above black, grey levels
+        int above_panel;        // and above the black panel, which is grey in strong light
         int background_margin;  // and above the learned background, if there is one
         double tip_mm;          // length of the hand, from the fingertips, that gives the height
         double thickness_min_mm, thickness_max_mm;

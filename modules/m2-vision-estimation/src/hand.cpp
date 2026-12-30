@@ -14,6 +14,21 @@ namespace {
 constexpr int LEARN_FRAMES = 30;
 constexpr double LENGTH_TO_THICKNESS = 1.5;  // of the hand and arm inside the zone
 constexpr int LOST_FRAMES = 6;  // the hand may be missed for a moment without starting again
+
+// The median: the panel, because a hand covers only a small part of the zone.
+int middle_grey(const cv::Mat& bright) {
+    int count[256] = {};
+    for (int y = 0; y < bright.rows; ++y) {
+        const uchar* p = bright.ptr<uchar>(y);
+        for (int x = 0; x < bright.cols; ++x)
+            ++count[p[x]];
+    }
+    const int half = bright.rows * bright.cols / 2;
+    int level = 0;
+    for (int below = count[0]; below < half && level < 255;)
+        below += count[++level];
+    return level;
+}
 }  // namespace
 
 HandDetector::HandDetector(const Config& c)
@@ -54,7 +69,8 @@ void HandDetector::learn(const cv::Mat& image) {
 
 Hand HandDetector::detect(const cv::Mat& image, const Calibration& cal) const {
     const cv::Mat bright = brightness(image);
-    cv::Mat mask = bright > s_.threshold;
+    // A lamp near the rig makes the black panel grey: the level goes up with it.
+    cv::Mat mask = bright > std::max<double>(s_.threshold, middle_grey(bright) + s_.above_panel);
     if (!background_.empty())
         mask &= bright > background_;
     static const cv::Mat small = cv::getStructuringElement(cv::MORPH_ELLIPSE, {5, 5});

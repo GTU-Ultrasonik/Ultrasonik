@@ -373,6 +373,39 @@ void wide_and_shifted_marks() {
              std::fabs(median(heights) - 20), "<", 3, "mm");
 }
 
+// The same rig with the lamps far away (dark) and near (the black panel turns grey): the colour of
+// the marks, the ball and the hand must be found with the same settings.
+void weak_and_strong_light() {
+    const Config c = settings();
+    Scenario s = scenario(wave_path(), 4);
+    s.hand.path = wave_path(500, 250, 0.2);
+    for (const auto& [name, gain, grey] :
+         {std::tuple{"weak light", 0.6, 0.0}, std::tuple{"strong light", 1.0, 45.0}}) {
+        Synth video(s);
+        const BallDetector ball(c);
+        const HandDetector hand(c);
+        int marks = 0, balls = 0, hands = 0;
+        const int n = 200;
+        for (int i = 0; i < n; ++i) {
+            const SynthFrame f = video.next();
+            cv::Mat image;
+            f.image.convertTo(image, -1, gain, grey);
+            const auto found = find_marks(image, c.geometry.mark_band, c.detection.mark_yellow);
+            if (found.size() != c.geometry.mark_heights_mm.size())
+                continue;
+            ++marks;
+            const Calibration cal = Calibration::fit(found, c);
+            const Detection d = ball.detect(image);
+            balls += d.valid && std::fabs(cal.to_height(d.col) - f.seen_mm) < 10;
+            const Hand h = hand.detect(image, cal);
+            hands += h.valid && std::fabs(h.height_mm - f.hand_mm) < 15;
+        }
+        measured(std::string(name) + ": pictures with all marks", 100.0 * marks / n, ">=", 99, "%");
+        measured(std::string(name) + ": ball within 10 mm", 100.0 * balls / n, ">=", 99, "%");
+        measured(std::string(name) + ": hand within 15 mm", 100.0 * hands / n, ">=", 99, "%");
+    }
+}
+
 // The window puts a black dot on every mark that the program finds now, wrong ones included.
 void marks_in_the_window() {
     const Config c = settings();
@@ -381,10 +414,10 @@ void marks_in_the_window() {
     Synth video(scenario(hold_path(), 1));
     Frame f;
     f.image = video.next().image;
-    cv::rectangle(f.image, {45, c.geometry.mark_band.y0 - 4}, {50, c.geometry.mark_band.y1 + 4},
+    cv::rectangle(f.image, {58, c.geometry.mark_band.y0 - 4}, {63, c.geometry.mark_band.y1 + 4},
                   cv::Scalar(40, 220, 230), cv::FILLED);  // a wrong mark between 0 and 100 mm
     const std::vector<double> found =
-        find_marks(f.image, c.geometry.mark_band, c.detection.mark_threshold);
+        find_marks(f.image, c.geometry.mark_band, c.detection.mark_yellow);
     view.push(HeightMsg{}, Measurement{}, f);
     const cv::Mat window = view.draw(core);
     size_t dots = 0;
@@ -1065,6 +1098,7 @@ int main(int argc, char** argv) {
     add("R2.9", "no marks: the ball is only shown", seen_without_marks);
     add("R2.4", "tape marks as on the rig", wide_and_shifted_marks);
     add("R2.4", "the window shows the marks found", marks_in_the_window);
+    add("R2.6", "lamps far away and near", weak_and_strong_light);
     add("R2.9", "no ball, slow camera", no_ball_or_slow_camera);
     add("R2.10", "camera delay is compensated", delay_compensated);
     add("R2.11", "live settings and acks", live_settings);

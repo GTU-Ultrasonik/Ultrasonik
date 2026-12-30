@@ -144,7 +144,7 @@ cv::Mat View::draw(const VisionCore& core) const {
         across(core.calibration()->to_column(msg.hand_target_mm), strip.y0 - 14, strip.y0 + 4, RED);
     // The marks found in this very picture: a black dot on each, with a white ring that also shows
     // it on something dark, and its number from the bottom.
-    const std::vector<double> found = find_marks(clean, marks, c_.detection.mark_threshold);
+    const std::vector<double> found = find_marks(clean, marks, c_.detection.mark_yellow);
     const int mark_row = (marks.y0 + marks.y1) / 2, width = picture.cols;
     for (double col : found) {
         const cv::Point at(static_cast<int>(std::lround(col)), mark_row);

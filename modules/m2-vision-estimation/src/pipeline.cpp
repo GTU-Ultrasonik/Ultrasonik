@@ -54,7 +54,7 @@ std::string VisionCore::calibration_result() const {
 void VisionCore::calibrate(const cv::Mat& image) {
     std::string problem;
     try {
-        use(Calibration::fit(find_marks(image, c_.geometry.mark_band, c_.detection.mark_threshold),
+        use(Calibration::fit(find_marks(image, c_.geometry.mark_band, c_.detection.mark_yellow),
                              c_));
         cal_ok_ = true;
         moved_ = false;
@@ -78,7 +78,7 @@ void VisionCore::check_marks(const cv::Mat& image, bool wanted) {
         calibrate(image);
         return;
     }
-    const auto found = find_marks(image, c_.geometry.mark_band, c_.detection.mark_threshold);
+    const auto found = find_marks(image, c_.geometry.mark_band, c_.detection.mark_yellow);
     if (cal_->moved_px(found) > c_.checks.mark_tolerance_px)
         moved_ = true;  // until a new calibration
     cal_ok_ = !moved_;

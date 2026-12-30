@@ -48,8 +48,8 @@ Config Config::load(const std::string& file) {
                   g.num("tube_max_mm"),         g.whole("calibration_degree")};
 
     const Json& d = all.at("detection");
-    c.detection = {d.whole("threshold"),    d.whole("mark_threshold"), d.whole("open_kernel_px"),
-                   d.num("area_min_ratio"), d.num("area_max_ratio"),   d.num("circularity_min")};
+    c.detection = {d.whole("threshold"),    d.whole("mark_yellow"),  d.whole("open_kernel_px"),
+                   d.num("area_min_ratio"), d.num("area_max_ratio"), d.num("circularity_min")};
 
     const Json& k = all.at("checks");
     c.checks = {k.num("jump_limit_mm"),    k.whole("reacquire_frames"),
@@ -65,23 +65,15 @@ Config Config::load(const std::string& file) {
         e.num("bridge_max_s"),    e.whole("warmup_frames"),   e.num("camera_delay_ms")};
 
     const Json& h = all.at("hand");
-    c.hand = {band(h, "zone"),
-              h.whole("threshold"),
-              h.whole("background_margin"),
-              h.num("tip_mm"),
-              h.num("thickness_min_mm"),
-              h.num("thickness_max_mm"),
-              h.num("width_min_mm"),
-              h.whole("acquire_frames"),
-              h.num("jump_limit_mm"),
-              h.num("smooth_s"),
-              h.num("offset_mm"),
-              h.num("target_min_mm"),
-              h.num("target_max_mm"),
-              h.num("deadband_mm"),
-              h.num("send_interval_s"),
-              h.num("repeat_s"),
-              h.str_or("target_host", "127.0.0.1"),
+    c.hand = {band(h, "zone"),           h.whole("threshold"),
+              h.whole("above_panel"),    h.whole("background_margin"),
+              h.num("tip_mm"),           h.num("thickness_min_mm"),
+              h.num("thickness_max_mm"), h.num("width_min_mm"),
+              h.whole("acquire_frames"), h.num("jump_limit_mm"),
+              h.num("smooth_s"),         h.num("offset_mm"),
+              h.num("target_min_mm"),    h.num("target_max_mm"),
+              h.num("deadband_mm"),      h.num("send_interval_s"),
+              h.num("repeat_s"),         h.str_or("target_host", "127.0.0.1"),
               h.whole("target_port")};
 
     const Json& o = all.at("outputs");
