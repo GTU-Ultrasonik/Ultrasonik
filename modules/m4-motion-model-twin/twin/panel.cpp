@@ -11,7 +11,8 @@ namespace {
 constexpr float SIDE = 44;  // free space at the left and right border
 
 const Color CHALK = colour(m4::CHALK), GREY = colour(m4::GREY),
-            ORANGE_BALL = colour(m4::ORANGE_BALL), SKY = colour(m4::SKY), ALARM = colour(m4::ALARM);
+            ORANGE_BALL = colour(m4::ORANGE_BALL), SKY = colour(m4::SKY), LILAC = colour(m4::LILAC),
+            ALARM = colour(m4::ALARM);
 
 // A word that can be pressed; it ends at x.
 bool word_button(const Layout& l, const std::string& text, float x, float y) {
@@ -85,14 +86,19 @@ void draw_values(const Layout& l, const View& view, const std::string& source) {
         write(more, after + 10, y, 16, CHALK);
         y += 25;
     };
+    auto from_ball = [&](double height) {  // where it is, seen from the ball
+        const long gap = view.ball ? std::lround(height - *view.ball) : 0;
+        return gap ? format("%ld mm %s", std::labs(gap), gap > 0 ? "above" : "below")
+                   : std::string();
+    };
+    if (view.hand_mode && view.hand_note.empty() && view.hand)
+        row("Hand", centimetres(*view.hand) + " cm", from_ball(*view.hand), &LILAC);
+    else if (view.hand_mode)
+        row("Hand", view.hand_note, "", &LILAC);
     if (view.status && view.status->target)
         row("Target", centimetres(*view.status->target) + " cm", "", &ORANGE_BALL);
-    if (view.ghost) {
-        const long gap = view.ball ? std::lround(*view.ghost - *view.ball) : 0;
-        row("Model", centimetres(*view.ghost) + " cm",
-            gap ? format("%ld mm %s", std::labs(gap), gap > 0 ? "above" : "below") : std::string(),
-            &SKY);
-    }
+    if (view.ghost)
+        row("Model", centimetres(*view.ghost) + " cm", from_ball(*view.ghost), &SKY);
     if (!view.status)
         return;
     row("Bottom blower", format("%.0f rpm", view.status->bottom_rpm), "", nullptr);
@@ -151,9 +157,23 @@ std::string outcome(const CommandLine& c) {
     }
 }
 
-// What became of a command, and of those sent together with it.
+// What became of a command, and of those sent together with it. Of a stream of commands only the
+// told one is written; while the stream goes on, with the moment it began.
 void draw_outcome(const View& view, const CommandLine& told, float x, float right, float y) {
-    for (const CommandLine& c : view.commands) {
+    double since = 0;
+    for (size_t i = 0; i < view.commands.size(); ++i) {
+        const CommandLine& c = view.commands[i];
+        const bool followed = i + 1 < view.commands.size() && view.commands[i + 1].goes_on;
+        if (!c.goes_on)
+            since = c.at_s;
+        if ((c.goes_on || followed) && &c != &told)
+            continue;
+        if (c.goes_on && c.age_s >= 0 && c.age_s < 2.5 && (!view.hand_mode || view.hand)) {
+            const float after = write(c.text, x, y, 15, CHALK);
+            const char* why = view.hand_mode ? "follows the hand since" : "moves since";
+            write(format("%s %.1f s", why, since), after + 9, y, 15, GREY);
+            return;
+        }
         const bool both_past =
             (c.state == CommandLine::UPCOMING) == (told.state == CommandLine::UPCOMING);
         if (!both_past || std::fabs(c.at_s - told.at_s) > 0.5)
@@ -206,19 +226,35 @@ std::optional<double> draw_time(const Layout& l, const RigData& data, const View
                        Fade(CHALK, ms <= now ? 0.95f : 0.32f));
         before = here;
     }
+    // The hand's way, thinner.
+    before = data.heights_at(from).hand;
+    for (float at = t.x + STEP; at <= t.x + t.width; at += STEP) {
+        const double ms = from + (at - t.x) / t.width * (to - from);
+        const std::optional<double> here = data.heights_at(ms).hand;
+        if (before && here)
+            DrawLineEx({at - STEP, y(*before)}, {at, y(*here)}, 1.2f,
+                       Fade(LILAC, ms <= now ? 0.95f : 0.4f));
+        before = here;
+    }
     const float now_x = x(std::clamp(now, from, to));
     DrawCircleV({now_x, y(view.ball.value_or(0))}, 6, CHALK);
 
-    // The commands: a tick each. The latest is told, or the one under the mouse.
+    // The commands: a tick each, and a thin line along a stream of them. The latest is told, or the
+    // one under the mouse.
     const CommandLine *told = nullptr, *pointed = nullptr;
+    float last_at = t.x;
     for (const CommandLine& c : view.commands) {
         const float at = std::round(x(data.first + c.at_s * 1000));
         if (at < t.x)
             continue;
         const bool is_refused = c.state == CommandLine::REFUSED;
         const bool is_past = c.state != CommandLine::UPCOMING;
-        DrawRectangleRec({at - 1, t.y + t.height + 10, 2, is_refused ? 14.0f : 10.0f},
-                         is_refused ? ALARM : Fade(CHALK, is_past ? 0.9f : 0.35f));
+        const Color tone = is_refused ? ALARM : Fade(CHALK, is_past ? 0.9f : 0.35f);
+        if (c.goes_on)
+            DrawRectangleRec({last_at, t.y + t.height + 14, at - last_at, 2}, tone);
+        else
+            DrawRectangleRec({at - 1, t.y + t.height + 10, 2, is_refused ? 14.0f : 10.0f}, tone);
+        last_at = at;
         if (is_past)
             told = &c;
         if (CheckCollisionPointRec(l.mouse, {at - 6, t.y, 12, t.height + 26}))

@@ -49,6 +49,7 @@ public:
         if (next - samples_.begin() > 1)
             samples_.erase(samples_.begin(), next - 1);
     }
+    bool empty() const { return samples_.empty(); }
 
 private:
     std::vector<Sample> samples_;
@@ -58,6 +59,7 @@ struct SentCommand {
     long long id = 0;
     double time = 0, answered_at = -1;  // receive times (ms)
     std::string text;                   // "frequency = 0.2"
+    std::string setting;                // "frequency"
     bool accepted = false;
     std::string reason;
 };
@@ -67,6 +69,7 @@ struct CommandLine {
     enum State { UPCOMING, SENT, ACCEPTED, REFUSED } state;
     double at_s, age_s;  // when it was sent, counted from the first message; how long ago
     std::string text, reason;
+    bool goes_on = false;  // one of a stream: the hand or the phone moves the same setting on
 };
 
 // The rig at one moment.
@@ -75,6 +78,10 @@ struct View {
     std::optional<Status> status;
     std::optional<double> ball, ghost;  // heights (mm)
     std::vector<CommandLine> commands;  // all that are known, oldest first
+    bool hand_mode = false;             // M2 looks for a hand
+    std::optional<double> hand;         // its height (mm)
+    double hand_cover = 0;              // 0 to 1: a hand that comes or goes fades
+    std::string hand_note;              // why there is no hand
 
     bool fault() const { return status && status->state == "fault"; }
     bool game() const { return status && status->mode == "game"; }
@@ -87,7 +94,7 @@ struct View {
 
 // Heights (mm) at one moment.
 struct Heights {
-    std::optional<double> ball, ghost, target;
+    std::optional<double> ball, ghost, target, hand;
 };
 
 class RigData {
@@ -113,7 +120,8 @@ private:
     static std::optional<double> height_at(const Timeline<double>& samples, double t,
                                            double max_age);
 
-    Timeline<double> heights_, ghosts_;
+    Timeline<double> heights_, ghosts_, hands_;
+    Timeline<HandReading> hand_mode_;  // empty as long as no message had a hand
     Timeline<Status> statuses_;
     std::vector<SentCommand> commands_;
 };

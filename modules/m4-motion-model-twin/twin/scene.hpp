@@ -1,6 +1,7 @@
 // The 3D picture of the window: the rig in a studio, and the flight of the last seconds behind the
 // ball, as a camera with a flashing lamp would take it.
 #pragma once
+#include "hand.hpp"
 #include "model.hpp"
 #include "raylib.h"
 #include "rig.hpp"
@@ -20,7 +21,9 @@ private:
 
 class Scene {
 public:
-    Scene(std::vector<Part> parts, const Model& model);
+    // Without `with_hand` the hand of the hand tracking is not drawn: the phone app has its slider
+    // there.
+    Scene(std::vector<Part> parts, const Model& model, bool with_hand = true);
     // `now` is the moment shown, in the time of `data`; `step` the seconds since the last picture.
     // With `fine`, the picture is drawn twice as large and then made smaller: smooth edges, also on
     // a computer without a graphics card.
@@ -40,10 +43,12 @@ private:
                    float thinnest) const;
     void draw_flashes(Shapes& shapes, const RigData& data, double now, float seen) const;
     void draw_air(Shapes& shapes, const View& view, double step);
+    void draw_level(Shapes& shapes, const View& view, float thinnest) const;
 
     std::vector<Part> parts_;
     Model model_;
-    std::vector<Vertex> moving_;
+    std::vector<Vertex> moving_, hand_space_;
+    HandShape hand_;  // empty without a hand
     Buffer rig_, changing_;
     unsigned paper_ = 0, thin_ = 0, glass_ = 0, solid_ = 0;  // the GPU programs
     RenderTexture2D large_{};
