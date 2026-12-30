@@ -204,7 +204,7 @@ static void flight_start()
     sine = false;
     turn = -1;
     c.h_rest_mm = c.h_used_mm;
-    m3_ctrl_set_hold_target(&c, 500.0f);
+    if (!knob_mode) m3_ctrl_set_hold_target(&c, 500.0f); /* the knob's height stays: knob_run sends only changes */
     /* M1 switched off while M3 was idle: Start and Reset are both refused then */
     if (c.fsm.state == ST_IDLE && c.fs.state != M1_ARMED) m3_fsm_init(&c.fsm, g_now);
     if (c.fsm.state != ST_IDLE) {
@@ -486,7 +486,7 @@ void setup()
     c.ff.cfg.kff = 0.30f;
     stiffness(100);
     m3_ctrl_set_hold_target(&c, 500.0f);
-    Serial.println("\nM3 FIRCASIZ MOTOR, SURUM 13. Komutlar: basla, dur, mod el, mod dugme, hedef 40, sinus, denge 1082.8, kp 0.85, ki 0.3, kd 0.5, kf 0.3, sertlik 100, titresim 0 / 1, kiyas, durum. BOOT dugmesi: basla / dur");
+    Serial.println("\nM3 FIRCASIZ MOTOR, SURUM 14. Komutlar: basla, dur, mod el, mod dugme, hedef 40, sinus, denge 1082.8, kp 0.85, ki 0.3, kd 0.5, kf 0.3, sertlik 100, titresim 0 / 1, kiyas, durum. BOOT dugmesi: basla / dur");
     xTaskCreatePinnedToCore(control_task, "control", 12288, nullptr, configMAX_PRIORITIES - 2, nullptr, 1);
 }
 
