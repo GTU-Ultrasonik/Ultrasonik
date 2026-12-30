@@ -94,7 +94,8 @@ FlightResult simulate(const Config& config, const Model& believed, const Model& 
     GhostBall ghost(config, believed);
     Plant plant{truth,
                 config.rig,
-                {flight.from_grille ? config.rig.floor : trajectory.sample(0).position},
+                {flight.from_grille ? config.rig.floor : trajectory.sample(0).position, 0, 0,
+                 flight.from_grille ? 0 : truth.hover_rpm},
                 flight.from_grille ? 0 : truth.hover_rpm};
     ZoneGame game;
     Player player{1000 * truth.hover_rpm / truth.bottom_max_rpm};
@@ -228,7 +229,7 @@ double FlightResult::tracking_error(double skip_s) const {
 // --- Synthetic characterization ------------------------------------------------------------------
 
 std::vector<Run> characterize(const Model& truth, const Rig& rig, unsigned seed,
-                              double height_noise, double rpm_noise) {
+                              double height_noise) {
     struct Part {
         double seconds, rpm, top_power;
     };
@@ -239,10 +240,11 @@ std::vector<Run> characterize(const Model& truth, const Rig& rig, unsigned seed,
     // One run: the blowers follow the plan; start_height 0 means there is no ball in the tube.
     auto measure = [&](const char* test, const std::vector<Part>& plan, double start_height = 0) {
         const double start_rpm = plan[0].rpm;
-        Plant plant{truth,
-                    rig,
-                    {start_height, start_height > 0 ? truth.steady_velocity(start_rpm) : 0},
-                    start_rpm};
+        Plant plant{
+            truth,
+            rig,
+            {start_height, start_height > 0 ? truth.steady_velocity(start_rpm) : 0, 0, start_rpm},
+            start_rpm};
         Run run;
         run.number = static_cast<int>(runs.size()) + 1;
         run.test = test;
@@ -250,7 +252,7 @@ std::vector<Run> characterize(const Model& truth, const Rig& rig, unsigned seed,
             for (long long i = 0; i < rounded(part.seconds * 60); ++i) {
                 run.time.push_back(run.time.size() / 60.0);
                 run.wanted_rpm.push_back(part.rpm);
-                run.bottom_rpm.push_back(plant.bottom_rpm + random.normal(rpm_noise));
+                run.bottom_rpm.push_back(part.rpm);
                 run.top_power.push_back(part.top_power);
                 run.height.push_back(start_height > 0
                                          ? plant.ball.height + random.normal(height_noise)

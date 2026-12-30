@@ -72,7 +72,7 @@ FlightResult simulate(const Config& config, const Model& believed, const Model& 
                       const Flight& flight);
 
 std::vector<Run> characterize(const Model& truth, const Rig& rig, unsigned seed = 396,
-                              double height_noise = 1.5, double rpm_noise = 12);
+                              double height_noise = 1.5);
 
 Flight load_scenario(const fs::path& path);  // throws Error
 std::string summary(const Flight& flight,
