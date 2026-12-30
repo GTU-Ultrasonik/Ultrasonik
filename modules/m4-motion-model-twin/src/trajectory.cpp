@@ -402,6 +402,15 @@ std::string Trajectory::problem(const Settings& wanted, double from) const {
                              frequency / s.rise_share});
         }
         for (const Move& move : moves) {
+            const double speed = PI / 2 * std::fabs(move.distance) * move.rate;
+            const double most = config_.wave_speed_max;
+            if (most > 0 && speed > most) {
+                return format(
+                    "%s at %g Hz moves at up to %.0f mm/s, and the rig follows at most %g mm/s; "
+                    "this shape can be flown up to %.2f Hz",
+                    move.name, frequency, speed, most,
+                    std::floor(100 * frequency * most / speed) / 100);
+            }
             std::string reason =
                 cannot_follow(model_, window, half_cosine(move.distance, move.rate));
             if (!reason.empty())

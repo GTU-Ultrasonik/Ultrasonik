@@ -249,6 +249,7 @@ Config load_config(const fs::path& path) {
         .read("usable_max_mm", c.usable_max)
         .read("frequency_min_hz", c.frequency_min)
         .read("frequency_max_hz", c.frequency_max)
+        .read("wave_speed_max_mm_s", c.wave_speed_max)
         .read("rise_fall_ratio_min", c.ratio_min)
         .read("rise_fall_ratio_max", c.ratio_max)
         .finish();
@@ -288,6 +289,7 @@ Config load_config(const fs::path& path) {
     require(c.usable_min < c.usable_max, "[limits] usable_min_mm must be below usable_max_mm");
     require(0 < c.frequency_min && c.frequency_min < c.frequency_max,
             "[limits] frequency range is invalid");
+    require(c.wave_speed_max >= 0, "[limits] wave_speed_max_mm_s must not be negative");
     require(0 < c.ratio_min && c.ratio_min <= c.ratio_max,
             "[limits] rise_fall_ratio range is invalid");
     require(c.steady_share > 0 && c.centre_step_share > 0 && c.frequency_ramp_share > 0 &&
