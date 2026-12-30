@@ -85,6 +85,7 @@ typedef struct {
     m1_outputs_t out;
     /* heartbeat and fan_state */
     uint32_t hb_last_us;
+    bool esc;               /* brushless motor behind an ESC: open loop, there is no speed signal (M1_ESC build) */
     uint32_t session;
     uint32_t tx_seq;
     uint32_t next_state_us;

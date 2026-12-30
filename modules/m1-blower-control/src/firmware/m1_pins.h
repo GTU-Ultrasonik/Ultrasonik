@@ -34,6 +34,12 @@
 #define PIN_ESTOP 35
 #define ESTOP_PRESSED_LEVEL HIGH
 
+/* M1_ESC build: signal of the brushless motor's ESC instead of the blower outputs. One step is 0.02 us. */
+#define PIN_ESC 18
+#define PWM_CH_ESC 2
+#define ESC_HZ 50
+#define ESC_BITS 20
+
 /* Heartbeat to the hardware watchdog (Section 3, H5): toggled by the control loop */
 #define PIN_HEARTBEAT 32
 

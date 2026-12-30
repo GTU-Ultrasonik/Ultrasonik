@@ -15,7 +15,9 @@
 extern "C" {
 #endif
 
+#ifndef M3_LAUNCH_TIMEOUT_MS /* the rig build ramps up slowly and allows more */
 #define M3_LAUNCH_TIMEOUT_MS 1500u
+#endif
 #define M3_LAUNCH_LIFT_MM 30.0f
 #define M3_FAN_STATE_TIMEOUT_MS 100u
 #define M3_REARM_TIMEOUT_MS 1000u

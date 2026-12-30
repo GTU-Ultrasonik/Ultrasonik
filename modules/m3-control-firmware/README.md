@@ -143,6 +143,24 @@ board through pseudo serial ports.
 Wi-Fi does not connect: `pio run -e esp32_wifidiag -t upload` prints the networks the
 board sees, the connection attempts and the disconnect reasons on its USB serial (115200).
 
+## Brushless motor rig
+`pio run -e esp32_rig -t upload` builds a small firmware of its own (`src/firmware/rig/main.cpp`) for the rig with M1's
+`esp32_esc` build. It uses this module's core with `m3_fast_fan` instead of the PID; `esp32` and `esp32_simball` do not
+change. Heights and text commands arrive on USB, BOOT starts and stops, `scripts/rig` has the programs for the laptop.
+In this build `fan_cmd.bottom_rpm` is a throttle (M1 README, "Brushless motor"). Wi-Fi, M4, M5 and the game board are
+not connected.
+
+Flights with the real ball, 29 December 2026 (one rig, one day; recordings are not in the repository):
+
+| | Old blower | Brushless motor |
+|---|---|---|
+| Rest at 50 cm, mean / largest error | 7.6 / 30.9 cm | 1.3 / 3.6 cm |
+| Sine 35..65 cm in 15 s, mean / largest error | not flown | 2.3 / 7.5 cm |
+| Ball to hand, 24..80 cm, mean distance | not flown | 4.0 cm |
+
+These flights used the same sources built with the Arduino ESP32 core 4.0.0. The PlatformIO builds are compiled only
+and have not flown yet. A command reaches the ball after about 0.16 s; much stronger gains swing.
+
 ## Network messages (UDP 5005, JSON; provisional field names)
 - in: `command` (M5) → checked, applied, one `ack` per command to the sender; `target_points` (M4) → target buffer
 - out: `status` at 30 Hz to the gateway (5010) and M4 (5006), broadcast by default

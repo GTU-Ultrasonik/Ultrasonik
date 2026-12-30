@@ -136,6 +136,18 @@ The settings of the real blower (speed curve, kp 0.1, ki 0.2, 3 s start-up time)
 PWM 25 kHz on GPIO25 (bottom) / 26 (top), enables GPIO27 / 14, speed signal GPIO34 (pull-up on the driver board). The bottom PWM is inverted (BC337),
 E-stop state GPIO35, heartbeat GPIO32. The USB serial prints one status line per second.
 
+### Brushless motor
+The PC blower answered a command only after about 0.5 s, and the ball wandered (mean error 7.6 cm). The rig now uses a
+T-Motor AT2312 KV1150 with a Skywalker ESC at 12 V. `pio run -e esp32_esc -t upload` builds M1 for it:
+
+- ESC signal on **GPIO18**, ESC ground to M1 ground; the ESC's 5 V wire stays open. GPIO35 to GND as before (E-stop).
+- **`bottom_rpm` carries a throttle, not a speed:** pulse = 1000 us + value / 20, at most 1270 us (the 90 % limit).
+  `fan_state.bottom_rpm` is the applied throttle in the same units. The motor has no speed signal, so the speed faults
+  are off in this build; link loss, re-arm, limits and E-stop work as before (`test_esc`).
+- The ESC reads its pulse in steps of about 3 us, too coarse for the ball. M1 moves the pulse between neighbouring steps
+  (`m1_dither.h`). `top_level` 3 switches that off; this rig has no top blower.
+- Calibrate the throttle range of a new ESC (1000..2000 us) once, with the propeller off.
+
 ## Requirement traceability
 | Req | Level | Tests | Issue | State |
 |---|---|---|---|---|

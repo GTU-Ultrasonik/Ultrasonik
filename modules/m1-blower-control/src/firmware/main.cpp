@@ -17,6 +17,8 @@
  *                    tools (m1 characterize, m1 manual) without a second USB-UART adapter.
  *   esp32_bench      -D M1_BENCH_CONSOLE=1: the real board without M3. Text commands on the USB serial
  *                    (on, off, rpm 3000, power 60) become fan_cmd frames, so every check still applies.
+ *   esp32_esc        -D M1_ESC=1: the rig with a brushless motor behind an ESC instead of the blower. bottom_rpm is then
+ *                    a throttle: pulse = 1000 us + value / 20 (1656 = 1082.8 us). No speed signal, so no speed faults.
  */
 #include <Arduino.h>
 #include <esp_random.h>
@@ -26,6 +28,7 @@ extern "C" {
 #include "m1_blower_sim.h"
 #include "m1_contract.h"
 #include "m1_ctrl.h"
+#include "m1_dither.h"
 #include "m1_limits.h"
 #include "m1_real_blower.h"
 }
@@ -44,7 +47,7 @@ static m1_ctrl_t g_ctrl;
 static volatile uint32_t g_pulse_t[PULSE_RING];
 static volatile uint32_t g_pulse_w, g_pulse_r, g_pulse_lost;
 
-#ifndef M1_SIM_BLOWER
+#if !defined(M1_SIM_BLOWER) && !defined(M1_ESC)
 static void IRAM_ATTR tach_isr()
 {
     static uint32_t last;
@@ -79,6 +82,16 @@ static void write_bottom_pwm(float pm)
     uint32_t duty = (uint32_t)(pm * full / 1000.0f + 0.5f);
     ledcWrite(PWM_CH_BOTTOM, BOTTOM_PWM_INVERTED ? full - duty : duty);
 }
+
+#ifdef M1_ESC
+static void write_esc(float pm)
+{
+    float us = 1000.0f + pm * 0.3f;                 /* 0..1000 per mille = 1000..1300 us; 1000 us = off */
+    /* top_level 3 asks for a steady pulse: the rig has no top blower */
+    if (pm > 0.0f && g_ctrl.top_level != 3) us += m1_dither_us((uint32_t)(esp_timer_get_time() / (1000000 / ESC_HZ)));
+    ledcWrite(PWM_CH_ESC, (uint32_t)(us * (float)(1UL << ESC_BITS) * (float)ESC_HZ / 1e6f + 0.5f));
+}
+#endif
 
 #ifdef M1_BENCH_CONSOLE
 /* ---- bench console: plays M3 inside the board, one fan_cmd every 10 ms ---- */
@@ -156,6 +169,11 @@ static bool console_command(String s)
 
 static void write_outputs(const m1_outputs_t &o)
 {
+#ifdef M1_ESC
+    write_esc(o.bottom_enable ? o.bottom_pm : 0.0f);
+    digitalWrite(PIN_HEARTBEAT, o.heartbeat ? HIGH : LOW);
+    return;
+#endif
     const uint32_t full = (1u << PWM_BITS) - 1u;
     write_bottom_pwm(o.bottom_enable ? o.bottom_pm : 0.0f);
     ledcWrite(PWM_CH_TOP, o.top_enable ? (uint32_t)(o.top_pm * full / 1000.0f + 0.5f) : 0u);
@@ -234,6 +252,11 @@ static void control_task(void *)
 
 void setup()
 {
+#ifdef M1_ESC
+    ledcSetup(PWM_CH_ESC, ESC_HZ, ESC_BITS);                /* the ESC sees "off" before anything else */
+    write_esc(0.0f);
+    ledcAttachPin(PIN_ESC, PWM_CH_ESC);
+#endif
     /* outputs off before anything else (the driver board also defaults to off) */
     pinMode(PIN_BOTTOM_EN, OUTPUT);
     pinMode(PIN_TOP_EN, OUTPUT);
@@ -256,13 +279,17 @@ void setup()
     Serial2.begin(M3_BAUD, SERIAL_8N1, PIN_M3_RX, PIN_M3_TX);
     pinMode(PIN_TACH, INPUT);
     pinMode(PIN_ESTOP, INPUT);
+#ifndef M1_ESC
     attachInterrupt(digitalPinToInterrupt(PIN_TACH), tach_isr, FALLING);
+#endif
 #endif
     M3_LINK.setTimeout(0);
     uint32_t session = esp_random();
     if (!session) session = 1;
     m1_ctrl_init(&g_ctrl, session, now_us());
-#ifndef M1_SIM_BLOWER
+#if defined(M1_ESC)
+    g_ctrl.esc = true;
+#elif !defined(M1_SIM_BLOWER)
     m1_real_blower_apply(&g_ctrl);
 #endif
 #ifdef M1_BENCH_CONSOLE
