@@ -32,6 +32,7 @@ static ct_decoder_t dec_m1, dec_m2;
 static ct_seq_track_t height_seq;
 static uint32_t g_now;                     /* one clock reading per loop: printing takes time */
 static uint32_t n_state, n_height, n_valid, rx_rpm;
+static uint32_t n_m1_bad;                  /* starts of M1 frames with a wrong type or length: noise on the wire */
 static uint32_t rate_ms, rate_h0, rate_v0, rate_h, rate_v;
 static uint16_t rpm_hist[7];
 static uint8_t rpm_n;
@@ -144,11 +145,25 @@ static void send_cmd(const ct_fan_cmd_t &m, uint32_t seq)
     Serial2.write(f, ct_encode_frame(f, CT_FAN_CMD, c.session, seq, p, n));
 }
 
+/* M1 sends only fan_state, always CT_FAN_STATE_LEN long. The decoder believes the length byte: when noise changes it, up to
+ * 269 bytes (more than 100 ms) are waited for and the good frames in between come too late ("M1'den ses kesildi").
+ * A start with another type or length is dropped at once and the search goes on one byte later. */
+static bool m1_next(ct_frame_t *f)
+{
+    for (;;) {
+        if (ct_decoder_poll(&dec_m1, f)) return true;
+        if (dec_m1.n < 4 || (dec_m1.buf[2] == CT_FAN_STATE && dec_m1.buf[3] == CT_FAN_STATE_LEN)) return false;
+        dec_m1.n--;
+        memmove(dec_m1.buf, dec_m1.buf + 1, dec_m1.n);
+        n_m1_bad++;
+    }
+}
+
 static void m1_rx()
 {
     ct_frame_t f;
     while (Serial2.available()) {
-        for (bool got = ct_decoder_feed(&dec_m1, (uint8_t)Serial2.read(), &f); got; got = ct_decoder_poll(&dec_m1, &f)) {
+        for (bool got = ct_decoder_feed(&dec_m1, (uint8_t)Serial2.read(), &f) || m1_next(&f); got; got = m1_next(&f)) {
             ct_fan_state_t s;
             if (f.type != CT_FAN_STATE || !ct_unpack_fan_state(f.payload, f.len, &s)) continue;
             s.bottom_rpm = speed_filter(s.bottom_rpm);
@@ -253,9 +268,9 @@ static void flight_run()
 /* ---- text commands ---- */
 static void status()
 {
-    Serial.printf("KAMERA: saniyede %u yukseklik, %u tanesinde top var, top %.1f cm, bozuk %u | M1: %s | M3: %s | denge %.2f us\n",
+    Serial.printf("KAMERA: saniyede %u yukseklik, %u tanesinde top var, top %.1f cm, bozuk %u | M1: %s | M3: %s | denge %.2f us | M1 hatti bozuk %u\n",
                   (unsigned)rate_h, (unsigned)rate_v, c.h_used_mm * 0.1f, (unsigned)dec_m2.crc_errors, m1_text(),
-                  m3_state_name(c.fsm.state), to_us(c.cfg.hover_rpm));
+                  m3_state_name(c.fsm.state), to_us(c.cfg.hover_rpm), (unsigned)(dec_m1.crc_errors + n_m1_bad));
 }
 
 static void command(String s)
@@ -420,9 +435,11 @@ void setup()
     cfg.pid.n_max = 2200.0f;           /* 1110 us */
     m3_ctrl_init(&c, &cfg, esp_random() | 1u, millis());
     m3_ff_default(&gains);
+    gains.kp = 0.85f;                  /* flown on 30 December: overshoot 3..7 cm instead of 7..11 cm */
+    c.ff.cfg.kff = 0.30f;
     stiffness(100);
     m3_ctrl_set_hold_target(&c, 500.0f);
-    Serial.println("\nM3 FIRCASIZ MOTOR, SURUM 11. Komutlar: basla, dur, hedef 40, sinus, denge 1082.8, kp 1, ki 0.3, kd 0.5, kf 0.6, sertlik 100, titresim 0 / 1, kiyas, durum. BOOT dugmesi: basla / dur");
+    Serial.println("\nM3 FIRCASIZ MOTOR, SURUM 12. Komutlar: basla, dur, hedef 40, sinus, denge 1082.8, kp 0.85, ki 0.3, kd 0.5, kf 0.3, sertlik 100, titresim 0 / 1, kiyas, durum. BOOT dugmesi: basla / dur");
     xTaskCreatePinnedToCore(control_task, "control", 12288, nullptr, configMAX_PRIORITIES - 2, nullptr, 1);
 }
 
