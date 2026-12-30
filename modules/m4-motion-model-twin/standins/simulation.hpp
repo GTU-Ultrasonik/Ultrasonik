@@ -1,10 +1,10 @@
 // Stand-in for the rest of the rig: M4 alone can be tested and shown with it.
 //
 //  - simulate():       trajectory generator -> a simple height controller (M3) -> Plant (M1 and
-//                      the ball), with camera noise, the zone game (M5) and the messages a gateway
-//                      would log;
+//                      the ball), with camera noise, the zone game (M5), the hand tracking (M2) and
+//                      the messages a gateway would log;
 //  - characterize():   the measurements M1's tool makes, on a plant with known coefficients;
-//  - load_scenario():  a flight whose commands come from a file in demo/.
+//  - load_scenario():  a flight whose commands, and a hand to follow, come from a file in demo/.
 #pragma once
 #include <random>
 
@@ -34,9 +34,16 @@ struct Change {
     Value value;
 };
 
+// Where a hand is held at one moment; nothing: it is taken away.
+struct HandPlace {
+    double time = 0;
+    std::optional<double> height;  // mm
+};
+
 struct Flight {
     double duration_s = 60, noise_mm = 0;
     std::vector<Change> changes;
+    std::vector<HandPlace> hand;       // not empty: hand mode is on, and the ball follows it
     std::optional<double> fault_at_s;  // the control board reports a fault at this moment
     bool from_grille = false;          // start idle on the bottom grille, launch after 1 s
     bool play_game = false;            // a simulated player flies the ball in game mode
@@ -50,6 +57,7 @@ struct Frame {
     double time, target, height;
     int feed_forward, assist;
     bool game;
+    std::optional<double> hand;
 };
 
 struct SessionLine {
@@ -64,7 +72,12 @@ struct FlightResult {
     std::vector<SessionLine> session;
     std::vector<Status> statuses;
     std::vector<std::pair<size_t, double>> ghost;  // frame number, height sent as model_height
-    double tracking_error(double skip_s) const;    // RMS (mm)
+    int hand_commands = 0;
+    std::vector<std::pair<double, std::string>> hand_refusals;  // time, reason
+    double tracking_error(double skip_s) const;                 // RMS (mm)
+    // How the ball follows the hand: the delay (s) with which its flight fits the hand's best, and
+    // what is left then (RMS, mm). Nothing without a hand.
+    std::optional<std::pair<double, double>> behind_hand() const;
 };
 
 // The limits of the simulated rig. Its blower is stronger than the real motor and nothing slows its
@@ -75,6 +88,26 @@ Config stand_in_limits(Config config);
 // `believed` is the model M4 works with, `plant` the simulated truth.
 FlightResult simulate(const Config& config, const Model& believed, const Model& plant,
                       const Flight& flight);
+
+// --- Hand tracking -------------------------------------------------------------------------------
+// M2 in hand mode (its src/hand.cpp, with its start values): when the hand's height becomes a
+// target. M4 gets the targets as `centre_mm`.
+class HandFollower {
+public:
+    static constexpr double LOWEST = 100, HIGHEST = 900;  // mm
+    static constexpr int SEEN_FRAMES = 15;                // before the ball follows
+    static constexpr double EVERY_S = 0.1, AGAIN_S = 2;   // a new target; the same one again
+
+    std::optional<double> step(double t, const std::optional<double>& hand);
+
+private:
+    int seen_ = 0;
+    double last_t_ = 0, last_hand_ = 0, smooth_ = 0, sent_t_ = 0;
+    std::optional<double> sent_;
+};
+
+// The hand at time t: between two places it moves smoothly.
+std::optional<double> hand_at(const std::vector<HandPlace>& places, double t);
 
 std::vector<Run> characterize(const Model& truth, const Rig& rig, unsigned seed = 396,
                               double height_noise = 1.5);

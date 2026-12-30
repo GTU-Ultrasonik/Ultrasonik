@@ -1,0 +1,68 @@
+# 5. Hand tracking: the ball goes to the height of a hand beside the tube.
+#
+# On the rig the camera module (M2) measures the hand and sends its height to M4 as the new centre.
+# Here a simulated hand does it, so no camera is needed. Watch on the twin: the hand and its way
+# (violet), the target ring that goes after it (orange) and the ball. When the hand is taken away,
+# the ball stays where it is. How to write [[hand]] blocks: demo/COMMANDS.md.
+
+duration_s = 48
+model_file = "demo/model_parameters.json"    # what M4 believes about the rig
+noise_mm = 1.0                               # camera noise (mm)
+
+[[hand]]
+at_s = 5
+height = 500                                 # a hand comes to the tube at 50 cm
+
+[[hand]]
+at_s = 7
+height = 500                                 # and waits: the ball goes to it
+
+[[hand]]
+at_s = 10
+height = 750                                 # up
+
+[[hand]]
+at_s = 13
+height = 750
+
+[[hand]]
+at_s = 17
+height = 300                                 # far down
+
+[[hand]]
+at_s = 19
+height = 300
+
+[[hand]]
+at_s = 21
+height = 450                                 # small, quick moves
+
+[[hand]]
+at_s = 22.5
+height = 350
+
+[[hand]]
+at_s = 24
+height = 480
+
+[[hand]]
+at_s = 26
+height = 480
+
+[[hand]]
+at_s = 28                                    # no height: the hand is taken away, the ball stays
+
+[[hand]]
+at_s = 34
+height = 650                                 # it comes back higher up: the ball goes there
+
+[[hand]]
+at_s = 37
+height = 650
+
+[[hand]]
+at_s = 42
+height = 400
+
+[[hand]]
+at_s = 45                                    # away

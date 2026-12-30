@@ -78,6 +78,46 @@ struct Player {
 
 }  // namespace
 
+// --- Hand tracking -------------------------------------------------------------------------------
+
+std::optional<double> HandFollower::step(double t, const std::optional<double>& hand) {
+    constexpr double SMOOTH_S = 0.15, DEADBAND = 5, LOST_S = 0.1, JUMP = 60;
+    if (!hand) {
+        if (t - last_t_ > LOST_S)
+            seen_ = 0;  // nothing is sent, so the ball stays where it is
+        return {};
+    }
+    if (std::fabs(*hand - last_hand_) > JUMP)
+        seen_ = 0;  // too fast for a hand: it is taken as another one
+    last_hand_ = *hand;
+    smooth_ =
+        seen_ ? smooth_ + (*hand - smooth_) * (1 - std::exp(-(t - last_t_) / SMOOTH_S)) : *hand;
+    ++seen_;
+    last_t_ = t;
+    if (seen_ < SEEN_FRAMES)
+        return {};
+    const double target = std::clamp(smooth_, LOWEST, HIGHEST);
+    const bool changed = !sent_ || std::fabs(target - *sent_) >= DEADBAND;
+    if (sent_ && t - sent_t_ < (changed ? EVERY_S : AGAIN_S))
+        return {};
+    if (changed)
+        sent_ = target;
+    sent_t_ = t;
+    return std::nearbyint(*sent_);
+}
+
+std::optional<double> hand_at(const std::vector<HandPlace>& places, double t) {
+    auto next = std::find_if(places.begin(), places.end(),
+                             [t](const HandPlace& place) { return place.time > t; });
+    if (next == places.begin())
+        return {};
+    const HandPlace& from = *(next - 1);
+    if (!from.height || next == places.end() || !next->height)
+        return from.height;
+    const double x = (t - from.time) / (next->time - from.time);
+    return *from.height + (*next->height - *from.height) * x * x * x * (10 + x * (6 * x - 15));
+}
+
 // --- The closed loop -----------------------------------------------------------------------------
 
 Config stand_in_limits(Config config) {
@@ -94,6 +134,7 @@ FlightResult simulate(const Config& config, const Model& believed, const Model& 
     constexpr long long BOARD = 0x3C0FFEE1, VISION = 0x2B1D0C02, MODEL = 0x4D0DE104,
                         GATEWAY = 0x5A7E1A05,
                         TRAJECTORY = 0x4D0DE103;  // session ids
+    constexpr double HAND_SHAKES = 0.6;           // mm, from one frame to the next
 
     FlightResult out;
     Random random(flight.seed);
@@ -111,6 +152,7 @@ FlightResult simulate(const Config& config, const Model& believed, const Model& 
     std::optional<double> previous;  // height one frame ago
     bool gaming = false;
     size_t next = 0;
+    HandFollower follower;
 
     const auto frames = static_cast<size_t>(rounded(flight.duration_s * RATE));
     for (size_t frame = 0; frame < frames; ++frame) {
@@ -130,6 +172,29 @@ FlightResult simulate(const Config& config, const Model& believed, const Model& 
             out.session.push_back({t_ms, sent, "m4", true});
             out.session.push_back({t_ms + 1, write_ack(TRAJECTORY, t_ms, command, answer), "m4"});
         }
+
+        HandReading hand;
+        hand.on = !flight.hand.empty();
+        hand.height = hand_at(flight.hand, t);
+        if (hand.height)
+            *hand.height += random.normal(HAND_SHAKES);
+        else
+            hand.note = "no hand";
+        auto from_camera = [&](const std::string& setting, const Value& value) {
+            // M2 sends its commands straight to M4: the gateway sees only the answers.
+            const Command command = read_command(
+                Json(write_command(VISION, t_ms, ++out.hand_commands, setting, value)));
+            const Decision answer = carry_out(trajectory, t, command);
+            if (!answer.accepted)
+                out.hand_refusals.push_back({t, answer.reason});
+            if (flight.record)
+                out.session.push_back(
+                    {t_ms + 1, write_ack(TRAJECTORY, t_ms, command, answer), "m4"});
+        };
+        if (hand.on && frame == 0)
+            from_camera("mode", std::string("hold"));  // no wave while the hand gives the height
+        if (auto wanted = hand.on ? follower.step(t, hand.height) : std::nullopt)
+            from_camera("centre", *wanted);
 
         const double measured =
             plant.ball.height + (flight.noise_mm > 0 ? random.normal(flight.noise_mm) : 0);
@@ -178,12 +243,13 @@ FlightResult simulate(const Config& config, const Model& believed, const Model& 
         } else if (state == "launch") {
             wanted = believed.hover_rpm * 1.15;
         }
-        out.frames.push_back({t, target.height, plant.ball.height, feed_forward, assist, gaming});
+        out.frames.push_back(
+            {t, target.height, plant.ball.height, feed_forward, assist, gaming, hand.height});
 
         if (flight.record) {
             out.session.push_back(
                 {t_ms + 2,
-                 write_height(VISION, t_ms, measured, plant.ball.velocity, int(frame), RATE),
+                 write_height(VISION, t_ms, measured, plant.ball.velocity, int(frame), RATE, hand),
                  "m2"});
         }
         if (flight.record && frame % 2 == 0) {
@@ -231,6 +297,25 @@ double FlightResult::tracking_error(double skip_s) const {
         }
     }
     return std::sqrt(sum / count);
+}
+
+std::optional<std::pair<double, double>> FlightResult::behind_hand() const {
+    constexpr size_t LONGEST = 180, SKIP = 180;  // frames: a delay of up to 3 s; the launch
+    std::optional<std::pair<double, double>> best;
+    for (size_t delay = 0; delay <= LONGEST; ++delay) {
+        double sum = 0, count = 0;
+        for (size_t i = SKIP + LONGEST; i < frames.size(); ++i) {
+            // Only while the hand is there, from the moment on when the ball may be with it.
+            const auto &then = frames[i - delay].hand, &before = frames[i - LONGEST].hand;
+            if (!then || !before || !frames[i].hand)
+                continue;
+            sum += (frames[i].height - *then) * (frames[i].height - *then);
+            ++count;
+        }
+        if (count > 0 && (!best || std::sqrt(sum / count) < best->second))
+            best = {delay / 60.0, std::sqrt(sum / count)};
+    }
+    return best;
 }
 
 // --- Synthetic characterization ------------------------------------------------------------------
@@ -371,11 +456,33 @@ Flight load_scenario(const fs::path& path) {
     if (flight.fault_at_s)
         in_flight(*flight.fault_at_s, "fault_at_s");
 
+    int commands = 0;
     for (size_t i = 1; i < tables.size(); ++i) {
         const TomlTable& command = tables[i];
-        const std::string label = format("command %d", int(i));
+        if (command.name == "hand" && command.is_block) {
+            HandPlace place;
+            const std::string label = format("hand %d", int(flight.hand.size()) + 1);
+            const Value *at = command.find("at_s"), *height = command.find("height");
+            for (auto& [key, value] : command.entries)
+                if (key != "at_s" && key != "height")
+                    throw Error(label + ": unknown key '" + key + "'; allowed: at_s, height");
+            if (!at)
+                throw Error(label + " has no at_s (the time the hand is there)");
+            place.time = number(*at, label + ": at_s");
+            in_flight(place.time, label + ": at_s");
+            if (!flight.hand.empty() && place.time <= flight.hand.back().time)
+                throw Error(label + ": the [[hand]] blocks must be in the order of their times");
+            if (height) {
+                place.height = number(*height, label + ": height");
+                if (*place.height < 0 || *place.height > 1000)
+                    throw Error(label + ": height must be between 0 and 1000 mm");
+            }
+            flight.hand.push_back(place);
+            continue;
+        }
+        const std::string label = format("command %d", ++commands);
         if (command.name != "command" || !command.is_block)
-            throw Error("commands are written as [[command]] blocks");
+            throw Error("commands are written as [[command]] blocks, a hand as [[hand]] blocks");
         const Value* at = command.find("at_s");
         if (!at)
             throw Error(label + " has no at_s (the time it is sent)");
@@ -402,7 +509,7 @@ std::string summary(const Flight& flight, const FlightResult& result) {
     if (flight.fault_at_s)
         text += format("Fault: the control board reports a fault at %g s\n", *flight.fault_at_s);
     text += '\n';
-    if (result.answers.empty())
+    if (result.answers.empty() && flight.hand.empty())
         text += "No commands in the scenario: the ball holds the default settings.\n";
     int refused = 0;
     for (auto& [change, answer] : result.answers) {
@@ -437,6 +544,15 @@ std::string summary(const Flight& flight, const FlightResult& result) {
     }
     if (samples > 0)
         text += format("Ghost ball vs ball (RMS): %.1f mm\n", std::sqrt(gap / samples));
+    if (!flight.hand.empty()) {
+        for (auto& [time, reason] : result.hand_refusals)
+            text += format("%6.1f s  a height of the hand was REFUSED: ", time) + reason + "\n";
+        text += format("Hand tracking: %d commands to M4, refused: %d\n", result.hand_commands,
+                       int(result.hand_refusals.size()));
+        if (auto behind = result.behind_hand())
+            text += format("The ball follows the hand %.1f s later, %.0f mm beside its way (RMS)\n",
+                           behind->first, behind->second);
+    }
     return text + format("Commands: %d, refused: %d\n", int(result.answers.size()), refused);
 }
 
