@@ -340,6 +340,37 @@ void moved_camera() {
     measured("valid outputs after that", valid_outputs(r, found), "==", 0, "frames");
 }
 
+// Tape of 2 cm and a lowest mark 30 mm below the grille, as on the real rig.
+void wide_and_shifted_marks() {
+    Scenario s = scenario(wave_path(), 6, 51);
+    s.glare = s.flicker = true;
+    double worst = 0;
+    int valid = 0, frames = 0;
+    for (double thick : {10.0, 20.0, 30.0}) {
+        s.mark_mm = thick;
+        const Run r = process(s);
+        const Difference d = difference(r.t, r.raw, r.seen, 0.5);
+        worst = std::max(worst, d.largest);
+        valid += d.count;
+        frames += count_from(r, r.raw_valid, 0.5, true) + count_from(r, r.raw_valid, 0.5, false);
+    }
+    measured("valid frames with marks of 1, 2 and 3 cm", 100.0 * valid / frames, ">=", 95, "%");
+    measured("largest error of the raw height with them", worst, "<", 10, "mm");
+
+    Config c = settings();
+    for (double& h : c.geometry.mark_heights_mm)
+        h -= 30;
+    s.mark_mm = 20;
+    s.ball = hold_path(50);  // 50 mm above the lowest mark is 20 mm above the grille
+    const Run low = process(s, c);
+    std::vector<double> heights;
+    for (size_t i = 0; i < low.size(); ++i)
+        if (low.filt_valid[i])
+            heights.push_back(low.filtered[i]);
+    measured("resting ball, lowest mark 30 mm below the grille: distance from 20 mm",
+             std::fabs(median(heights) - 20), "<", 3, "mm");
+}
+
 void no_ball_or_slow_camera() {
     Scenario s = scenario(hold_path(), 4);
     s.no_ball = true;
@@ -1005,6 +1036,7 @@ int main(int argc, char** argv) {
     add("R2.8", "gaps, wave", [] { gaps("wave", wave_path(), 15); });
     add("R2.9", "camera was moved", moved_camera);
     add("R2.9", "no marks: the ball is only shown", seen_without_marks);
+    add("R2.4", "tape marks as on the rig", wide_and_shifted_marks);
     add("R2.9", "no ball, slow camera", no_ball_or_slow_camera);
     add("R2.10", "camera delay is compensated", delay_compensated);
     add("R2.11", "live settings and acks", live_settings);
