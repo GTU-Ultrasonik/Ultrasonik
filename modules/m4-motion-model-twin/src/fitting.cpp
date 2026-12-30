@@ -458,8 +458,14 @@ FitResult fit_model(const std::vector<Run>& measured, double camera_delay_s, con
     };
     Unknowns x;
     Vector low, high;
+    // The first guess of the hover throttle comes from the data: a ball that stays in the tube is
+    // carried by about the median throttle. From a far guess the search can stop at a wrong answer.
+    Vector throttles;
+    for (const Run& run : balls)
+        throttles.insert(throttles.end(), run.bottom_rpm.begin(), run.bottom_rpm.end());
+    const double usual = median(throttles);
     for (const Wanted& w : wanted) {
-        x.shared.push_back(std::max(start.*w.value, 1e-3));
+        x.shared.push_back(std::max(w.value == &Model::hover_rpm ? usual : start.*w.value, 1e-3));
         low.push_back(w.low);
         high.push_back(w.high);
     }
