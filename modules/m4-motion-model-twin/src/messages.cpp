@@ -300,9 +300,9 @@ std::string write_status(const Status& s) {
 }
 
 std::string write_height(long long session, long long t_ms, double height, double velocity,
-                         int frame, double fps) {
-    return Message("height", "m2", session, t_ms)
-        .add("raw_mm", one_decimal(height))
+                         int frame, double fps, const HandReading& hand) {
+    Message message("height", "m2", session, t_ms);
+    message.add("raw_mm", one_decimal(height))
         .add("raw_valid", true)
         .add("filt_mm", one_decimal(height))
         .add("vel_mm_s", rounded(velocity))
@@ -310,8 +310,14 @@ std::string write_height(long long session, long long t_ms, double height, doubl
         .add("bridged", false)
         .add("frame", static_cast<long long>(frame))
         .add("capture_us", t_ms * 1000)
-        .add("fps", fps)
-        .done();
+        .add("fps", fps);
+    if (hand.on) {
+        message.add("hand_mm", number_or_null(hand.height))
+            .add("hand_valid", hand.height.has_value());
+        if (!hand.note.empty())
+            message.add("hand_reason", hand.note);
+    }
+    return message.done();
 }
 
 // --- Reading messages ----------------------------------------------------------------------------
@@ -412,6 +418,20 @@ std::optional<double> read_height(const JsonNode& m) {
     if (!m["filt_valid"].yes())
         return {};
     return m["filt_mm"].number();
+}
+
+HandReading read_hand(const JsonNode& m) {
+    try {
+        HandReading hand;
+        hand.on = !m["hand_valid"].is_null();
+        if (hand.on && m["hand_valid"].yes())
+            hand.height = m["hand_mm"].number();
+        else if (hand.on)
+            hand.note = m["hand_reason"].text_or("no hand");
+        return hand;
+    } catch (const Error&) {
+        return {};  // the ball's height in the same message is still good
+    }
 }
 
 std::vector<TargetPoint> read_target_points(const JsonNode& message) {

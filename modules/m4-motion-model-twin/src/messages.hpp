@@ -95,6 +95,14 @@ struct Status {
     std::optional<bool> game_in_zone;
 };
 
+// The hand that M2 sees in hand mode, as it writes it into `height`. These fields are not in the
+// contract, which lets a sender add some; without them, or when they cannot be read, `on` is false.
+struct HandReading {
+    bool on = false;               // hand mode is on
+    std::optional<double> height;  // of the fingers' middle (mm); nothing without a hand
+    std::string note;              // why there is none, e.g. "no hand"
+};
+
 Header read_header(const JsonNode& message);
 Command read_command(const JsonNode& message);
 Ack read_ack(const JsonNode& message);
@@ -103,6 +111,7 @@ std::vector<TargetPoint> read_target_points(const JsonNode& message);
 std::optional<double> read_model_height(
     const JsonNode& message);                                // nothing when there is no ghost ball
 std::optional<double> read_height(const JsonNode& message);  // nothing when no height was valid
+HandReading read_hand(const JsonNode& height_message);       // never throws
 
 std::string write_target_points(long long session, long long t_ms,
                                 const std::vector<TargetPoint>& points);
@@ -114,6 +123,6 @@ std::string write_command(long long session, long long t_ms, long long request_i
                           const std::string& setting, const Value& value);
 std::string write_status(const Status& status);
 std::string write_height(long long session, long long t_ms, double height, double velocity,
-                         int frame, double fps);
+                         int frame, double fps, const HandReading& hand = {});
 
 }  // namespace m4
