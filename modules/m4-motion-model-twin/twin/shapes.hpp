@@ -69,7 +69,8 @@ struct Vertex {
     int16_t normal[4];   // -32767 to 32767; HALO: the position inside the halo
     uint8_t rgba[4];     // PAPER: the place on it, 0 to 255 along both ways
     uint8_t surface[4];  // metal, rough, glow, kind; LINE and FLASH: glow is how much they cover
-    uint8_t light[4];    // how much of the main lamp and of the room's light gets here (bake.hpp)
+    uint8_t light[4];    // how much of the main lamp and of the room's light gets here (bake.hpp);
+                         // the third: 255 on the hand (hand.hpp), 0 on everything else
 };
 static_assert(sizeof(Vertex) == 32, "twin.js and twin.cpp count on this");
 
@@ -228,6 +229,34 @@ public:
     void corner(Vec place, Vec normal, const Paint& paint) {
         if (count < size_)
             put(place, normal, paint);
+    }
+
+    // Four corners whose paint changes from `first` (at a and b) to `last` (at c and d).
+    void blend(Vec a, Vec b, Vec c, Vec d, Vec na, Vec nb, const Paint& first, const Paint& last) {
+        if (count + 6 > size_)
+            return;
+        const bool turned = dot(cross(b - a, c - a), na + nb) < 0;
+        put(a, na, first);
+        turned ? put(c, nb, last) : put(b, nb, first);
+        turned ? put(b, nb, first) : put(c, nb, last);
+        put(a, na, first);
+        turned ? put(d, na, last) : put(c, nb, last);
+        turned ? put(c, nb, last) : put(d, na, last);
+    }
+
+    // Triangles that were made before, moved up; with `cover` below 1 one sees through them.
+    void copy(const Vertex* made, int corners, float up, float cover) {
+        if (count + corners > size_)
+            return;
+        for (int i = 0; i < corners; ++i) {
+            Vertex& v = vertices_[count++] = made[i];
+            v.place.y += up;
+            if (cover >= 1)
+                continue;
+            const int full = v.surface[3] == FLASH ? v.surface[2] : 255;
+            v.surface[2] = static_cast<uint8_t>(full * cover);
+            v.surface[3] = FLASH;
+        }
     }
 
     // A flat line facing the z axis; it covers what is behind it by `from` and `to` at its ends.

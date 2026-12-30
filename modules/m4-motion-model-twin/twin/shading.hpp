@@ -84,6 +84,20 @@ float ball_shadow(vec3 p) {
     return 1.0 - 0.85 * size * size * (1.0 - smoothstep(max(0.0, ball.w - soft), ball.w + soft, miss));
 }
 
+// The shadow of the hand (hand.hpp): the lamp's ray to p passes the flat hand at its height, inside
+// its outline or beside it.
+uniform vec2 hand;  // height; how much of the hand is there, 0 to 1
+float hand_shadow(vec3 p) {
+    float way = (hand.x - p.y) / LAMP.y;
+    if (hand.y <= 0.0 || way <= 0.0) return 1.0;
+    vec2 at = (p + LAMP * way).xz - vec2(80.0, 57.0);
+    at = vec2(at.x * 0.9916 + at.y * 0.1296, at.y * 0.9916 - at.x * 0.1296);  // along, across
+    float soft = 5.0 + way * 0.16, wide = 36.0 + 9.0 * smoothstep(60.0, 130.0, at.x);
+    float covered = smoothstep(-soft, soft, at.x) * (1.0 - smoothstep(wide - soft, wide + soft, abs(at.y))) *
+                    (1.0 - smoothstep(280.0, 400.0, at.x));
+    return 1.0 - 0.85 * hand.y * covered;
+}
+
 // The four programs. Each gives the colour of a point, already multiplied by how much it covers what
 // is behind it. `surface` holds metal, rough, glow and the kind; kinds are numbered in shapes.hpp.
 
@@ -93,7 +107,7 @@ vec4 shade_paper() {
     vec2 off = (place.xy - vec2(40.0, 620.0)) / vec2(820.0, 900.0);
     float pool = 1.0 / (1.0 + dot(off, off) * 0.9);
     pool *= pool;
-    float light = reached.x * (0.10 + 1.25 * pool) + reached.y * (0.10 + 0.34 * pool);
+    float light = reached.x * hand_shadow(place) * (0.10 + 1.25 * pool) + reached.y * (0.10 + 0.34 * pool);
     light *= mix(0.30, 1.0, smoothstep(0.0, 1.0, gl_FragCoord.x / max(dark_side, 1.0)));
     float grain = fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.00584)))) - 0.5;
     return vec4(film(vec3(0.085, 0.084, 0.085) * light) + grain * 0.012, 1.0);
@@ -128,11 +142,13 @@ vec4 shade_solid(vec3 eye) {
     float metal = surface.x, rough = surface.y, glow = surface.z;
     vec3 colour = kind == 1 ? board(place) : paint.rgb * paint.rgb;
     vec3 v = normalize(eye - place), n = normalize(normal);
-    if (dot(n, v) < 0.0) n = -n;
-    float away = 1.0 - dot(n, v), edge = away * away * away * away * away;
+    // On the hand's outline the normal may look away a little; turned round it would be dark there.
+    if (dot(n, v) < 0.0 && light.z < 0.5) n = -n;
+    float away = 1.0 - max(dot(n, v), 0.0), edge = away * away * away * away * away;
     vec3 f0 = mix(vec3(0.045), colour, metal);
     vec3 fresnel = f0 + (max(vec3(1.0 - rough), f0) - f0) * edge;
-    float direct = max(dot(n, LAMP) * 0.88 + 0.12, 0.0) * light.x * ball_shadow(place + n * 2.0);
+    float direct = max(dot(n, LAMP) * 0.88 + 0.12, 0.0) * light.x * ball_shadow(place + n * 2.0) *
+                   max(light.z, hand_shadow(place));
     vec3 around = mix(vec3(0.045, 0.044, 0.042), vec3(0.15, 0.153, 0.160), n.y * 0.5 + 0.5) +
                   vec3(0.16, 0.18, 0.21) * max(dot(n, vec3(0.94, 0.0, 0.34)), 0.0);
     vec3 c = colour * (1.0 - metal) * (around * light.y + vec3(1.16, 1.13, 1.08) * direct) +

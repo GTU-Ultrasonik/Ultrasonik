@@ -65,7 +65,16 @@ camera with a flashing lamp would take it: a picture of the ball every 250 ms, t
 and the model's in blue, all at their real heights. The streaks in the tube rise at the air speed that
 the model gives for the blowers' speed.
 
-The line below is the whole flight, with a tick for every command (red: refused). Click or drag there to
+In hand mode (M2) the twin also shows the hand: palm down beside the tube, its fingers at the height
+that M2 measured, with a dotted line to the tube and its way in violet behind the ball. When M2 loses
+the hand, it fades where it was seen last, and M2's reason stands in its place ("no hand", "too thick:
+hold the hand flat, palm down"). For this the twin needs only M2 and the gateway: it also shows the
+ball and the hand while M3 and M4 are not in the network, as on the rig started with
+`scripts/rig/start_rig.sh`. Start M5's gateway on the same computer and `m4_twin --live
+ws://127.0.0.1:8080/ws`; M2 sends its heights there by itself.
+
+The line below is the whole flight, with a tick for every command (red: refused). Heights that come one
+after another, from the hand or from the phone, are one line instead of many ticks. Click or drag there to
 go to a moment, and point at a tick to read what became of the command. Drag the picture to turn it,
 drag it with the middle button held to move it, use the wheel to zoom, Space to pause, the arrow keys to
 jump 2 s, V for the whole rig, R to put the picture back as it was. The twin only watches: it has no
@@ -83,7 +92,7 @@ build/web/twin/twin.wasm    the twin
 build/web/twin/*.otf        its font (Helvetica)
 ```
 
-M4 does not put them anywhere. To show them in M5's dashboard, copy the folder `twin` into the folder the
+It shows the hand as well, without its shadow on the board. M4 does not put the files anywhere. To show them in M5's dashboard, copy the folder `twin` into the folder the
 gateway serves (`src/dashboard/dist/`, after `npm run build`); the dashboard looks for `twin/twin.js`
 there and needs no change. Any other page can use them like this:
 
@@ -143,12 +152,13 @@ style; its first line is the command that applies it.
 | `src/ghost` | the ghost ball |
 | `src/fitting` | dataset file and the least-squares fit |
 | `src/programs`, `src/net` | the two programs that run during a session, sockets |
-| `standins/simulation` | stand-in rig, zone game, synthetic dataset, scenario files |
+| `standins/simulation` | stand-in rig, zone game, hand tracking, synthetic dataset, scenario files |
 | `src/messages`, `src/config`, `src/common.hpp` | JSON messages, TOML and model files, small tools |
 | `src/main` | the `m4` command |
 | `contract/` | the contract's C library (JSON, checks of messages and files), copied from M5 |
 | `twin/rig` | what the twin shows: parts of the rig, messages over time, texts |
 | `twin/shapes.hpp`, `twin/shading.hpp` | the rig as triangles, and how glass, steel and wood are lit; both twins use them |
+| `twin/hand.hpp` | the hand of the hand tracking, made from bones at the start of the twin |
 | `twin/panel`, `twin/colours.hpp` | the texts, the line of time and the buttons of the window |
 | `twin/text` | letters on the picture, for the window and the phone app |
 | `twin/scene`, `twin/bake.hpp` | the 3D picture of the window; the soft light, worked out once at the start |
@@ -176,6 +186,11 @@ datagram.
 | out | `ack`: `ok`, the value in force, the contract's reason; M4 adds `detail`, the reason as a sentence | M5 | per command |
 | out | `model_height`: the ghost ball's height | M5 | 30 Hz |
 
+In hand mode M2 adds `hand_mm`, `hand_valid` and `hand_reason` to its `height` message. They are not in
+the contract, which lets a sender add fields; the twin reads them when they are there, and a hand that
+cannot be read never costs the ball's height. M2 sends the targets of the hand to M4 as `mode hold` and
+`centre_mm`, so for the trajectory program they are commands like all others.
+
 Inside M4 the settings have their own names (`frequency` is `freq_hz`); `src/messages.cpp` is the only
 place that translates. A command is checked against the contract's range first, then against what the
 ball can follow (`infeasible`). The session log, the dataset and the model file are the contract's too; a
@@ -197,6 +212,7 @@ address works too.
 |---|---|---|
 | R4.1 – R4.12 | targets, changes, refusals, stream, fit, prediction, feed-forward, missing file, ghost ball, twin | `tests/test_m4.cpp` |
 | R4.13 | runs alone on Windows and Linux | CI |
+| Hand (no ID yet) | the ball follows the simulated hand; the twin shows the hand at the measured height | `tests/test_m4.cpp` |
 
 R4.6 is a rig-level requirement: until the rig's dataset exists it is only rehearsed on synthetic data.
 

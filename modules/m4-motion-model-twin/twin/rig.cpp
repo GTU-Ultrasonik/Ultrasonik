@@ -118,6 +118,11 @@ std::vector<Part> build_rig(const Sheet& sheet) {
 namespace {
 
 constexpr double NO_DATA_AFTER_MS = 3000, GHOST_HIDE_AFTER_MS = 500, RESTART_BACKSTEP_MS = 1000;
+constexpr double HAND_MODE_AFTER_MS = 500, HAND_FADES_MS = 240;
+constexpr int HAND_LOOKS = 12;
+// Commands for the same setting this close together are one movement: the hand tracking sends up to
+// ten heights a second and repeats the last one every 2 s, the phone app sends up to sixty.
+constexpr double STREAM_MS = 500, REPEATED_MS = 2500;
 
 std::string plain(const Value& value) {  // 200 instead of 200.0, sine instead of 'sine'
     if (auto text = std::get_if<std::string>(&value))
@@ -144,6 +149,11 @@ bool RigData::add(double rx, const JsonNode& message) {
             restarts = count;
         }
         if (type == "height") {
+            const HandReading hand = read_hand(message);
+            if (hand.on || !hand_mode_.empty())
+                hand_mode_.add(rx, hand);
+            if (hand.height)
+                hands_.add(rx, *hand.height);
             if (auto height = read_height(message))
                 heights_.add(rx, *height);
         } else if (type == "status") {
@@ -153,24 +163,31 @@ bool RigData::add(double rx, const JsonNode& message) {
                 ghosts_.add(rx, *height);
         } else if (type == "command") {
             const Command c = read_command(message);
-            commands_.push_back(
-                {c.request_id, rx, -1, line_of(c.cmd, c.parameter, c.value), false, ""});
+            commands_.push_back({c.request_id, rx, -1, line_of(c.cmd, c.parameter, c.value),
+                                 c.parameter, false, ""});
         } else if (type == "ack") {
             const Ack ack = read_ack(message);
-            auto c =
-                std::find_if(commands_.rbegin(), commands_.rend(),
-                             [&](const SentCommand& sent) { return sent.id == ack.request_id; });
-            if (c == commands_.rend()) {  // browsers see only the answer, not the command
-                commands_.push_back(
-                    {ack.request_id, rx, -1,
-                     line_of(ack.cmd, ack.parameter, ack.accepted ? ack.applied : Value()), false,
-                     ""});
-                c = commands_.rbegin();
-            }
-            if (c->answered_at < 0) {
+            const std::string setting = ack.cmd == "mode" ? "mode" : ack.parameter;
+            const std::string text =
+                line_of(ack.cmd, ack.parameter, ack.accepted ? ack.applied : Value());
+            // Numbers alone do not tell commands apart: M2 counts its own from 1, as M5 does. The
+            // contract lets an answer leave out the setting; then the number has to do.
+            const bool unnamed = ack.cmd == "set" && setting.empty();
+            auto c = std::find_if(commands_.rbegin(), commands_.rend(), [&](const SentCommand& s) {
+                return s.id == ack.request_id && (unnamed || s.setting == setting);
+            });
+            const bool known = c != commands_.rend();
+            const bool same = known && c->accepted == ack.accepted && c->reason == ack.why() &&
+                              (c->text == text || !ack.accepted || ack.cmd != "set");
+            if (known && c->answered_at < 0) {
                 c->answered_at = rx;
                 c->accepted = ack.accepted;
                 c->reason = ack.why();
+            } else if (!same) {
+                // An answer without its command: browsers see only answers, and nobody but M4 sees
+                // the commands of M2.
+                commands_.push_back(
+                    {ack.request_id, rx, rx, text, setting, ack.accepted, ack.why()});
             }
         }
         first = last < first ? rx : std::min(first, rx);
@@ -231,6 +248,7 @@ std::optional<double> RigData::height_at(const Timeline<double>& samples, double
 Heights RigData::heights_at(double t) const {
     Heights heights;
     heights.ball = height_at(heights_, t, NO_DATA_AFTER_MS);
+    heights.hand = height_at(hands_, t, DELAY_MS);
     auto [status, next] = statuses_.around(t);
     if (!status || t - status->start > NO_DATA_AFTER_MS)
         return heights;
@@ -255,14 +273,34 @@ View RigData::at(double t, bool replay) const {
     view.ghost = heights.ghost;
     view.no_data = !view.status && !view.ball;
 
+    if (auto [mode, next] = hand_mode_.around(t); mode && t - mode->start <= HAND_MODE_AFTER_MS) {
+        view.hand_mode = mode->value.on;
+        if (!heights.hand)  // a hand missed in a picture or two has not gone
+            view.hand_note = mode->value.note;
+    }
+    // A hand that has gone stays where it was seen last while it fades: no motion is made up.
+    view.hand = height_at(hands_, t, DELAY_MS + HAND_FADES_MS);
+    int seen = 0;
+    for (int i = 0; i < HAND_LOOKS; ++i)
+        seen += height_at(hands_, t - HAND_FADES_MS * i / HAND_LOOKS, DELAY_MS).has_value();
+    view.hand_cover = double(seen) / HAND_LOOKS;
+
+    const SentCommand* before = nullptr;
     for (const SentCommand& c : commands_) {
         const bool answered = c.answered_at >= 0 && c.answered_at <= t;
         auto state = c.time > t   ? CommandLine::UPCOMING
                      : !answered  ? CommandLine::SENT
                      : c.accepted ? CommandLine::ACCEPTED
                                   : CommandLine::REFUSED;
+        auto refused = [](const SentCommand& sent) {
+            return sent.answered_at >= 0 && !sent.accepted;
+        };
+        const bool goes_on =
+            before && before->setting == c.setting && !refused(*before) && !refused(c) &&
+            c.time - before->time < (before->text == c.text ? REPEATED_MS : STREAM_MS);
         view.commands.push_back(
-            {state, (c.time - first) / 1000, (t - c.time) / 1000, c.text, c.reason});
+            {state, (c.time - first) / 1000, (t - c.time) / 1000, c.text, c.reason, goes_on});
+        before = &c;
     }
     return view;
 }
@@ -270,6 +308,8 @@ View RigData::at(double t, bool replay) const {
 void RigData::forget_before(double t) {
     heights_.forget_before(t);
     ghosts_.forget_before(t);
+    hands_.forget_before(t);
+    hand_mode_.forget_before(t);
     statuses_.forget_before(t);
     commands_.erase(std::remove_if(commands_.begin(), commands_.end(),
                                    [t](const SentCommand& c) { return c.time < t; }),

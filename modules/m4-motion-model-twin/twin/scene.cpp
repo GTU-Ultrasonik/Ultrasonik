@@ -12,7 +12,7 @@ namespace m4 {
 
 namespace {
 
-constexpr int MOST_MOVING = 90000;
+constexpr int MOST_MOVING = 150000, MOST_OF_HAND = 60000;
 constexpr float SPEED = 150;  // how far the earlier pictures of the ball move away (mm/s)
 constexpr int GL_SHORT = 0x1402;
 
@@ -85,8 +85,12 @@ void Buffer::draw(int first, int end) const {
     rlDisableVertexArray();
 }
 
-Scene::Scene(std::vector<Part> parts, const Model& model)
+Scene::Scene(std::vector<Part> parts, const Model& model, bool with_hand)
     : parts_(std::move(parts)), model_(model), moving_(MOST_MOVING) {
+    if (with_hand) {
+        hand_space_.resize(MOST_OF_HAND);
+        hand_.make(hand_space_.data(), MOST_OF_HAND, 3);
+    }
     const int count = int(parts_.size());
     for (const Part& part : parts_) {
         low_ = std::min(low_, double(part.centre.y - part.size.y / 2));
@@ -226,8 +230,8 @@ void Scene::saw_board() {
     rlTextureParameters(board_, RL_TEXTURE_FILTER_ANISOTROPIC, 8);
 }
 
-// The last seconds: the ways of the target and of the model as lines, and every 250 ms a picture of
-// the ball. All of it moves to the left as time goes on, and fades.
+// The last seconds: the ways of the target, of the model and of the hand as lines, and every 250 ms
+// a picture of the ball. All of it moves to the left as time goes on, and fades.
 namespace {
 
 constexpr float TUBE = 27;  // everything begins at the wall of the tube
@@ -265,6 +269,8 @@ void Scene::draw_ways(Shapes& shapes, const RigData& data, double now, float see
         };
         piece(here.target, before.target, 2.2f, ORANGE_BALL);
         piece(here.ghost, before.ghost, 1.6f, SKY);
+        if (hand_.all() > 0)
+            piece(here.hand, before.hand, 2.0f, LILAC);
         before = here;
     }
 }
@@ -301,6 +307,20 @@ void Scene::draw_air(Shapes& shapes, const View& view, double step) {
     }
 }
 
+// The hand's height, dotted from its middle finger to the tube.
+void Scene::draw_level(Shapes& shapes, const View& view, float thinnest) const {
+    constexpr float DOT = 5, STEP = 9;
+    const float height = float(*view.hand);
+    const Vec from{TUBE + 1, height, 4}, to{HandShape::TIP.x - 6, height, HandShape::TIP.z};
+    const Vec way = to - from;
+    const float length = std::sqrt(m4::dot(way, way));
+    for (float at = 0; at + DOT <= length; at += STEP) {
+        shapes.line(from + way * (at / length), from + way * ((at + DOT) / length),
+                    std::max(2.0f, thinnest), LILAC, float(view.hand_cover),
+                    float(view.hand_cover));
+    }
+}
+
 void Scene::draw(const RigData& data, const View& view, double now, const Camera3D& camera,
                  double step, bool fine) {
     // Slowed down 20 times: at 50 turns a second nothing could be seen.
@@ -324,12 +344,23 @@ void Scene::draw(const RigData& data, const View& view, double now, const Camera
     const int width = GetRenderWidth() * (fine ? 2 : 1);
     const int height = GetRenderHeight() * (fine ? 2 : 1);
     Shapes shapes(moving_.data(), MOST_MOVING);
+    const bool has_hand = hand_.all() > 0 && view.hand && !view.no_data;
+    const float cover = float(view.hand_cover);
+    if (has_hand && cover >= 1)  // first: it is solid, as what add_moving() begins with
+        hand_.add_skin(shapes, float(*view.hand), 1);
     const Ranges ends = add_moving(shapes, parts_.data(), int(parts_.size()), moving);
     const Vector3 away = Vector3Subtract(camera.position, camera.target);
     const float seen = 2 * Vector3Length(away) * std::tan(camera.fovy / 2 * DEG2RAD);
     draw_ways(shapes, data, now, seen, 1.2f * seen / height);
+    if (has_hand)
+        draw_level(shapes, view, 1.2f * seen / height);
     const int ways_end = shapes.count;
     draw_flashes(shapes, data, now, seen);
+    if (has_hand) {
+        if (cover < 1)
+            hand_.add_skin(shapes, float(*view.hand), cover);
+        hand_.add_sleeve(shapes, float(*view.hand), cover);
+    }
     const int flashes_end = shapes.count;
     draw_air(shapes, view, step);
     const int air_end = shapes.count;
@@ -359,6 +390,7 @@ void Scene::draw(const RigData& data, const View& view, double now, const Camera
         MatrixPerspective(camera.fovy * DEG2RAD, double(width) / height, 100, 100000));
     const float ball[4] = {0, moving.ball, 0, moving.has_ball ? ball_radius_ : 0};
     const float dark_side = 0.36f * width;
+    const float hand[2] = {has_hand ? float(*view.hand) : 0, has_hand ? cover : 0};
     auto use = [&](unsigned program) {
         rlEnableShader(program);
         auto give = [&](const char* name, const void* value, int type) {
@@ -368,6 +400,7 @@ void Scene::draw(const RigData& data, const View& view, double now, const Camera
         rlSetUniformMatrix(rlGetLocationUniform(program, "to_screen"), to_screen);
         give("eye", &camera.position, RL_SHADER_UNIFORM_VEC3);
         give("ball", ball, RL_SHADER_UNIFORM_VEC4);
+        give("hand", hand, RL_SHADER_UNIFORM_VEC2);
         give("dark_side", &dark_side, RL_SHADER_UNIFORM_FLOAT);
         give("board_place", board_place_, RL_SHADER_UNIFORM_VEC4);
         give("paper", &paper, RL_SHADER_UNIFORM_INT);

@@ -10,8 +10,10 @@
 #include <thread>
 
 #include "programs.hpp"
+#include "hand.hpp"
 #include "remote.hpp"
 #include "rig.hpp"
+#include "shading.hpp"
 #include "simulation.hpp"
 #include "tcp_server.hpp"
 #include "uc_files.h"
@@ -1286,8 +1288,10 @@ void test_contract() {
         UT_CHECK(acks == 2 && live.program.accepted == 4 &&
                  live.program.refused == 2);  // answered twice, done once
 
-        // The files: session log with every kind of message, dataset and model file.
+        // The files: session log with every kind of message, dataset and model file. The hand's
+        // fields are not in the contract, but must not break it.
         Flight flight = load_scenario(MODULE_DIR / "demo" / "3_game.toml");
+        flight.hand = load_scenario(MODULE_DIR / "demo" / "5_hand.toml").hand;
         write_session(TEMP / "log.jsonl",
                       simulate(CONFIG, SYNTHETIC_RIG, SYNTHETIC_RIG, flight).session);
         uc_logcheck check;
@@ -1439,7 +1443,12 @@ void test_scenarios() {
             {"duration_s = = 3", "not valid TOML"},
             {"[[command]]\nat_s = 3\nmode = 'sine'\nfault_at_s = 10",
              "unknown setting 'fault_at_s'"},
-            {"duration_s = 20\nfault_at_s = 30", "fault_at_s 30 is outside the flight"}};
+            {"duration_s = 20\nfault_at_s = 30", "fault_at_s 30 is outside the flight"},
+            {"[[hand]]\nheight = 400", "hand 1 has no at_s"},
+            {"[[hand]]\nat_s = 99\nheight = 400", "outside the flight"},
+            {"[[hand]]\nat_s = 3\nheigth = 400", "unknown key 'heigth'"},
+            {"[[hand]]\nat_s = 3\nheight = 1200", "between 0 and 1000 mm"},
+            {"[[hand]]\nat_s = 9\nheight = 400\n[[hand]]\nat_s = 9", "order of their times"}};
         for (auto& [file, words] : mistakes) {
             write_file(TEMP / "scenario.toml", file);
             std::string error = error_of([] { load_scenario(TEMP / "scenario.toml"); });
@@ -1465,6 +1474,215 @@ void test_scenarios() {
         for (const std::string& line : lines_of(TEMP / "session.jsonl"))
             read.add_log_line(line);
         UT_CHECK(read.used == int(flight.session.size()) && read.unusable == 0);
+    }
+}
+
+// --- Hand tracking -------------------------------------------------------------------------------
+// M2 measures the hand and sends targets; M4 flies the ball there and the twin shows the hand.
+
+void test_hand_tracking() {
+    UT_CASE("the simulated hand sends its heights as M2 does") {
+        HandFollower follower;
+        std::vector<std::pair<double, double>> sent;  // time, height
+        for (int i = 0; i < 60 * 12; ++i) {
+            const double t = i / 60.0;
+            std::optional<double> hand;
+            if (t < 2)
+                hand = 400;
+            else if (t < 6)
+                hand = 400 + 200 * (t - 2);  // up to 1200 mm, far above the tube
+            else if (t >= 9)
+                hand = 20;
+            if (auto height = follower.step(t, hand))
+                sent.push_back({t, *height});
+        }
+        UT_CHECK(std::fabs(sent.front().first - 14 / 60.0) < 1e-9 && sent.front().second == 400);
+        double closest = 1e9, lowest = 1e9, highest = 0;
+        for (size_t i = 0; i < sent.size(); ++i) {
+            if (i)
+                closest = std::min(closest, sent[i].first - sent[i - 1].first);
+            lowest = std::min(lowest, sent[i].second);
+            highest = std::max(highest, sent[i].second);
+            UT_CHECK(sent[i].first < 6 || sent[i].first >= 9);  // without a hand nothing is sent
+        }
+        UT_CHECK(closest >= HandFollower::EVERY_S - 1e-9 && lowest == 100 && highest == 900);
+        UT_CHECK(!hand_at({}, 1) && !hand_at({{2, 300.0}}, 1) && *hand_at({{2, 300.0}}, 3) == 300);
+        UT_CHECK(std::fabs(*hand_at({{2, 300.0}, {4, 500.0}}, 3) - 400) < 1e-9 &&
+                 !hand_at({{2, 300.0}, {4, {}}}, 5));
+    }
+    UT_CASE("the ball goes to the hand and stays when it is taken away") {
+        const Flight flight = load_scenario(MODULE_DIR / "demo" / "5_hand.toml");
+        const Config config = stand_in_limits(load_config());
+        const FlightResult flown =
+            simulate(config, load_model(flight.model_file), SYNTHETIC_RIG, flight);
+        const auto behind = flown.behind_hand();
+        UT_CHECK(behind && flown.hand_refusals.empty() && flown.hand_commands > 100);
+        result("Hand", "the ball follows the hand at most 1 s later, at most 25 mm beside its way",
+               format("%.2f s later, %.1f mm RMS, %d commands, none refused", behind->first,
+                      behind->second, flown.hand_commands),
+               behind->first <= 1 && behind->second <= 25);
+
+        // From 28 to 34 s there is no hand; the last height was 480 mm.
+        double farthest = 0;
+        for (const Frame& f : flown.frames) {
+            if (f.time < 30 || f.time > 33.9)
+                continue;
+            UT_CHECK(!f.hand && std::fabs(f.target - 480) < 6);
+            farthest = std::max(farthest, std::fabs(f.height - 480));
+        }
+        result("Hand", "without a hand the ball stays within 20 mm of its last height",
+               format("at most %.1f mm away", farthest), farthest <= 20);
+
+        // The rig's own limits hold for the hand too: above 800 mm M4 refuses.
+        Flight high = flight;
+        high.hand = {{3, 780.0}, {6, 780.0}, {8, 880.0}, {12, 880.0}};
+        high.duration_s = 12;
+        const FlightResult refused =
+            simulate(load_config(), load_model(flight.model_file), SYNTHETIC_RIG, high);
+        UT_CHECK(!refused.hand_refusals.empty());
+        for (const Frame& f : refused.frames)
+            UT_CHECK(f.target <= 800);
+    }
+}
+
+void test_twin_hand() {
+    UT_CASE("the twin shows the hand that M2 sees") {
+        const Flight flight = load_scenario(MODULE_DIR / "demo" / "5_hand.toml");
+        const FlightResult flown =
+            simulate(stand_in_limits(load_config()), SYNTHETIC_RIG, SYNTHETIC_RIG, flight);
+        RigData data;
+        for (const SessionLine& line : flown.session)
+            data.add(double(line.received_ms), Json(line.message));
+        UT_CHECK(data.unusable == 0);
+        double worst = 0;
+        for (const Frame& f : flown.frames) {
+            const auto shown = data.heights_at(f.time * 1000 + 2).hand;
+            if (f.hand && shown)
+                worst = std::max(worst, std::fabs(*shown - *f.hand));
+        }
+        result("Hand", "the twin shows the hand within 1 mm of the measured height",
+               format("%.2f mm", worst), worst <= 1);
+
+        View view = data.at(12000, true);
+        UT_CHECK(view.hand_mode && view.hand && view.hand_cover == 1 && view.hand_note.empty());
+        UT_CHECK(data.at(5050, true).hand_cover < 0.5 && data.at(5300, true).hand_cover == 1);
+        view = data.at(28200, true);  // it fades where it was seen last
+        UT_CHECK(view.hand && std::fabs(*view.hand - 480) < 3 && view.hand_cover > 0 &&
+                 view.hand_cover < 1 && !data.heights_at(28200).hand);
+        view = data.at(30000, true);
+        UT_CHECK(view.hand_mode && !view.hand && view.hand_cover == 0 &&
+                 view.hand_note == "no hand" && view.ball);
+
+        // More than a hundred heights of the hand are a few movements, not a hundred commands.
+        int commands = 0, movements = 0;
+        for (const CommandLine& c : view.commands) {
+            ++commands;
+            movements += !c.goes_on;
+        }
+        UT_CHECKF(commands == flown.hand_commands && movements < 10, "%d of %d", movements,
+                  commands);
+    }
+    UT_CASE("a hand that cannot be read does no harm") {
+        RigData data;
+        auto height = [&](double rx, const HandReading& hand) {
+            return data.add(rx, Json(write_height(1, 0, 500, 0, 0, 60, hand)));
+        };
+        height(1000, {});
+        UT_CHECK(!data.at(1000, false).hand_mode && !data.at(1000, false).hand);
+        height(1010, {true, 640.0, ""});
+        height(1020, {true, 650.0, ""});
+        View view = data.at(1015, false);
+        UT_CHECK(view.hand_mode && view.hand == 645.0);
+        height(1030, {true, {}, "too thick: hold the hand flat, palm down"});
+        view = data.at(1035, false);  // missed in one picture: the number stays
+        UT_CHECK(view.hand == 650.0 && view.hand_note.empty());
+        height(1125, {true, {}, "too thick: hold the hand flat, palm down"});
+        UT_CHECK(data.at(1130, false).hand_note == "too thick: hold the hand flat, palm down");
+        height(1140, {});  // hand mode was switched off
+        UT_CHECK(!data.at(1145, false).hand_mode && !data.at(1400, false).hand);
+        for (const char* odd : {"\"hand_valid\":true,\"hand_mm\":null", "\"hand_valid\":3",
+                                "\"hand_valid\":true,\"hand_mm\":\"high\""}) {
+            std::string message = write_height(1, 0, 512, 0, 0, 60);
+            message.insert(message.size() - 1, std::string(",") + odd);
+            UT_CHECKF(data.add(1150, Json(message)), "%s", odd);
+        }
+        view = data.at(1150, false);
+        UT_CHECK(view.ball == 512.0 && !view.hand_mode && data.unusable == 0);
+
+        // M2 and M5 both number their commands from 1; the gateway shows only M4's answers to M2.
+        data = {};
+        data.add(2000, Json(write_command(1, 0, 3, "frequency", 0.1)));
+        auto answer = [](long long id, const char* setting, double value) {
+            return write_ack(1, 0, read_command(Json(write_command(2, 0, id, setting, value))),
+                             {true, value, ""});
+        };
+        data.add(2005, Json(answer(3, "frequency", 0.1)));
+        data.add(2100, Json(answer(3, "centre", 520)));
+        data.add(2200, Json(answer(4, "centre", 540)));
+        data.add(2205, Json(answer(4, "centre", 540)));  // the same answer once more
+        view = data.at(2300, false);
+        UT_CHECK(view.commands.size() == 3 && view.commands[0].text == "frequency = 0.1" &&
+                 view.commands[1].text == "centre = 520" && !view.commands[1].goes_on &&
+                 view.commands[2].goes_on);
+
+        // `param` is optional in an answer: without it the number tells which command it is.
+        data.add(2400, Json(write_command(1, 0, 9, "frequency", 0.3)));
+        std::string unnamed = write_ack(
+            1, 0, read_command(Json(write_command(1, 0, 9, "frequency", 0.3))), {true, 0.3, ""});
+        const std::string param = "\"param\":\"freq_hz\",";
+        UT_CHECK(contains(unnamed, param));
+        unnamed.erase(unnamed.find(param), param.size());
+        data.add(2405, Json(unnamed));
+        view = data.at(2410, false);
+        UT_CHECK(view.commands.size() == 4 && view.commands[3].text == "frequency = 0.3" &&
+                 view.commands[3].state == CommandLine::ACCEPTED);
+    }
+    UT_CASE("the drawn hand is where M2 measures it, and clear of the rig") {
+        std::vector<Vertex> space(60000);
+        HandShape hand;
+        hand.make(space.data(), int(space.size()), 3);
+        UT_CHECK(hand.skin() > 10000 && hand.skin() % 3 == 0 && hand.all() < int(space.size()));
+
+        const Sheet sheet = load_sheet();
+        const double tube = sheet.at("tube.outer_diameter") / 2;
+        const double front = sheet.at("column.depth") / 2 + 4;  // of the LEDs on the board
+        const double right = sheet.at("column.distance_beside_axis") + sheet.at("column.width");
+        double skin_error = 0, from_tube = 1e9, from_board = 1e9;
+        // M2 takes the 60 mm nearest to the tube and, in every column of its picture, the middle
+        // between the lower and the upper edge.
+        std::vector<std::pair<double, double>> edges(60, {1e9, -1e9});
+        for (int i = 0; i < hand.all(); ++i) {
+            const Vec p = space[i].place;
+            if (i < hand.skin() && HandShape::in_hand(p).x < HandShape::SLEEVE)
+                skin_error = std::max(
+                    skin_error, std::fabs(double(HandShape::distance(HandShape::in_hand(p)))));
+            from_tube = std::min(from_tube, std::hypot(p.x, p.z) - tube);
+            if (p.x < right)
+                from_board = std::min(from_board, p.z - front);
+            const int column = int(p.x - HandShape::TIP.x + 1);
+            if (column >= 0 && column < 60) {
+                edges[column].first = std::min(edges[column].first, double(p.y));
+                edges[column].second = std::max(edges[column].second, double(p.y));
+            }
+        }
+        std::vector<double> middles;
+        for (auto& [low, high] : edges)
+            if (low < high)
+                middles.push_back((low + high) / 2);
+        std::sort(middles.begin(), middles.end());
+        const double middle = middles[middles.size() / 2];
+        result("Hand", "the fingers' middle is drawn within 3 mm of the measured height",
+               format("%.1f mm; %.0f mm beside the tube, %.0f mm in front of the board", middle,
+                      from_tube, from_board),
+               std::fabs(middle) <= 3 && from_tube > 10 && from_board > 2);
+        UT_CHECKF(skin_error < 0.5, "%g", skin_error);
+
+        // The shadow's place is written into the text of the GPU program.
+        const std::string shader = SHADING;
+        UT_CHECK(contains(shader, format("vec2(%.1f, %.1f)", double(HandShape::TIP.x),
+                                         double(HandShape::TIP.z))) &&
+                 contains(shader, format("%.4f", std::cos(double(HandShape::TURNED)))) &&
+                 contains(shader, format("%.4f", std::sin(double(HandShape::TURNED)))));
     }
 }
 
@@ -1880,6 +2098,7 @@ int main(int count, char** values) {
     test_messages();
     test_contract();
     test_scenarios();
+    test_hand_tracking();
     test_formulas();
     test_setting_changes();
     test_dragged_centre();
@@ -1896,6 +2115,7 @@ int main(int count, char** values) {
     test_ghost_ball();
     test_rig_parts();
     test_twin_data();
+    test_twin_hand();
     test_live_link();
     test_remote();
     test_drawing_speed();

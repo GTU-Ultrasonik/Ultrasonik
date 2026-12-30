@@ -247,7 +247,7 @@ std::string centimetres(double mm) {
 class App {
 public:
     explicit App(const std::string& gateway)
-        : scene_(build_app_rig(load_sheet()), m4::Model{}), address_(gateway) {
+        : scene_(build_app_rig(load_sheet()), m4::Model{}, false), address_(gateway) {
         if (address_.empty())
             address_ = saved_address();
         if (!address_.empty())

@@ -3,10 +3,10 @@
 
 namespace m4 {
 
-// A black and white photograph; only what is wanted, what is computed and what is wrong has a
-// colour.
+// A black and white photograph; only what is wanted, what is computed, what a hand shows and what
+// is wrong has a colour. The hand's is violet, as in the window of M2.
 constexpr unsigned CHALK = 0xf3f2ef, GREY = 0x9c9b98, ORANGE_BALL = 0xff9326, SKY = 0x7fc4ff,
-                   ALARM = 0xff6157;
+                   LILAC = 0xc79bff, ALARM = 0xff6157;
 
 constexpr unsigned UNLIT_LED = 0x8c8a80;  // the pale cover of an LED
 constexpr unsigned DIM_LED = 0x3a414b;    // a strip that marks nothing at the moment
