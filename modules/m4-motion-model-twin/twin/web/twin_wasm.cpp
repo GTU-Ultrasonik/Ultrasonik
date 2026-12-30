@@ -10,6 +10,7 @@
 
 #include "bake.hpp"
 #include "colours.hpp"
+#include "hand.hpp"
 #include "shading.hpp"
 #include "shapes.hpp"
 #include "uc_json.h"
@@ -119,7 +120,8 @@ struct State {  // the newest status
     int phase = -1, zone = 0, score = 0;
 };
 
-KEPT Heights camera_heights{}, ghost_heights{};
+KEPT Heights camera_heights{}, ghost_heights{}, hand_heights{};
+double hand_mode_at = -1e9;  // the last message that M2 sent in hand mode
 KEPT State status;
 double last_rx = -1, last_arrival = -1e9;
 // Local time minus the gateway's time: the least of the last 5 to 10 s, from the message with the
@@ -148,7 +150,8 @@ void take(const uj_doc* d, double rx, int m, double now) {
     if (!height && !ghost && !state_of_m3)
         return;  // the gateway's own messages say nothing about the rig
     if (rx < last_rx - RESTART_BACKSTEP_MS) {  // the gateway started again, or a replay began anew
-        camera_heights.count = ghost_heights.count = 0;
+        camera_heights.count = ghost_heights.count = hand_heights.count = 0;
+        hand_mode_at = -1e9;
         status = {};
         offset_now = offset_before = 1e18;
         last_rx = -1;
@@ -166,6 +169,11 @@ void take(const uj_doc* d, double rx, int m, double now) {
     if (height) {
         if (yes("filt_valid") && number("filt_mm", mm))
             camera_heights.add(rx, mm);
+        // Not in the contract: M2 adds these fields in hand mode.
+        if (field("hand_valid") >= 0)
+            hand_mode_at = rx;
+        if (yes("hand_valid") && number("hand_mm", mm))
+            hand_heights.add(rx, mm);
     } else if (ghost) {
         if (yes("valid") && number("h_mm", mm))
             ghost_heights.add(rx, mm);
@@ -221,8 +229,9 @@ constexpr const char* COLOURS[PROGRAMS] = {
     "void main() { gl_FragColor = shade_solid(eye); }",
 };
 
-KEPT Vertex still[110000]{}, changing[60000]{};
+KEPT Vertex still[110000]{}, changing[110000]{}, hand_space[30000]{};
 int rig_end = 0, marks_end = 0, paper_end = 0, glass_end = 0;
+KEPT HandShape hand_shape{};
 
 float depth[256 * 256];
 constexpr int PICTURE = 96;  // the light on the paper
@@ -297,16 +306,17 @@ void look(Vec target, float seen, int w, int h, const float* ball) {
 // --- The picture ---------------------------------------------------------------------------------
 
 struct Picture {
-    bool has_ball, has_ghost, data;
-    float ball, ghost;
+    bool has_ball, has_ghost, data, has_hand, hand_mode;
+    float ball, ghost, hand;
+    float hand_cover;  // 0 to 1: a hand that comes or goes fades
 };
 
 constexpr float SPEED = 150;  // how far the earlier pictures of the ball move away (mm/s)
 constexpr float TUBE = 27;
 float bottom_angle = 0, followed = 500;
 
-// The flight of the last seconds: the way of the model as a line, and every 250 ms a picture of the
-// ball.
+// The flight of the last seconds: the ways of the model and of the hand as lines, and every 250 ms
+// a picture of the ball.
 int draw_flight(Shapes& shapes, double now, float length, float thinnest) {
     for (int mm = 0; mm <= 1000; mm += 100)
         shapes.line({-length, float(mm), 0}, {-TUBE, float(mm), 0}, thinnest, 0xffffff, 0, 0.14f);
@@ -323,6 +333,9 @@ int draw_flight(Shapes& shapes, double now, float length, float thinnest) {
         if (x(t + STEP) < -TUBE && ghost_heights.at(t, 100, a) &&
             ghost_heights.at(t + STEP, 100, b))
             shapes.line({x(t), a, 0}, {x(t + STEP), b, 0}, thinnest, SKY, cover(t),
+                        cover(t + STEP));
+        if (x(t + STEP) < -TUBE && hand_heights.at(t, 100, a) && hand_heights.at(t + STEP, 100, b))
+            shapes.line({x(t), a, 0}, {x(t + STEP), b, 0}, thinnest, LILAC, cover(t),
                         cover(t + STEP));
     }
     const int lines_end = shapes.count;
@@ -394,7 +407,7 @@ void draw_numbers(const Picture& picture) {
         Text number;
         write(number.centimetres(picture.ball) + " cm", LEFT - 1, 74, 36, CHALK);
     }
-    float y = 30;
+    float y = picture.hand_mode ? 24 : 30;  // four rows need more of the height
     auto row = [&](const char* name, const Text& value, uint32_t line) {
         if (line)
             js_bar(NAMES - 24, y - 6, 14, 2, line);
@@ -402,6 +415,11 @@ void draw_numbers(const Picture& picture) {
         write(value, VALUES, y, 14, CHALK);
         y += 22;
     };
+    if (picture.hand_mode) {
+        Text text;
+        row("Hand", picture.has_hand ? text.centimetres(picture.hand) + " cm" : text + "no hand",
+            LILAC);
+    }
     if (picture.data && status.has_target) {
         Text text;
         row("Target", text.centimetres(status.target) + " cm", ORANGE_BALL);
@@ -453,6 +471,7 @@ EXPORT void twin_start() {
     add_glass(shapes, PARTS, PART_COUNT);
     glass_end = shapes.count;
     js_fill(STILL, still, glass_end);
+    hand_shape.make(hand_space, sizeof hand_space / sizeof *hand_space, 4);
 }
 
 EXPORT char* twin_inbox(int length) {
@@ -501,6 +520,15 @@ EXPORT void twin_draw(int w, int h, double now) {
         picture.has_ball = camera_heights.at(t, NO_DATA_AFTER_MS, picture.ball);
         picture.has_ghost =
             status.flying && ghost_heights.at(t, GHOST_HIDE_AFTER_MS, picture.ghost);
+        constexpr int LOOKS = 12;
+        constexpr double FADES_MS = 240;
+        float mm = 0;
+        int seen = 0;
+        for (int i = 0; i < LOOKS; ++i)
+            seen += hand_heights.at(t - FADES_MS * i / LOOKS, DELAY_MS, mm);
+        picture.hand_mode = last_rx - hand_mode_at < 500;
+        picture.has_hand = hand_heights.at(t, DELAY_MS + FADES_MS, picture.hand) && seen > 0;
+        picture.hand_cover = float(seen) / LOOKS;
         // slowed down 20 times, as in the window: at 50 turns a second nothing could be seen
         bottom_angle -= status.rpm / 60 / 20 * dt * TURN;
     }
@@ -521,10 +549,18 @@ EXPORT void twin_draw(int w, int h, double now) {
     const float seen = larger(300.0f, smaller(620.0f, h * 1.6f));  // height of the picture (mm)
     const float pixel = seen / h;
     Shapes shapes(changing, sizeof changing / sizeof *changing);
+    const bool solid_hand = picture.has_hand && picture.hand_cover >= 1;
+    if (solid_hand)
+        hand_shape.add_skin(shapes, picture.hand, 1);
     const Ranges ends = add_moving(shapes, PARTS, PART_COUNT, now_shown);
     int lines_end = shapes.count;
     if (picture.data)  // before the first message there is no time to go back from
         lines_end = draw_flight(shapes, t, smaller(900.0f, pixel * w * 0.42f), pixel * 1.3f);
+    if (picture.has_hand) {
+        if (!solid_hand)
+            hand_shape.add_skin(shapes, picture.hand, picture.hand_cover);
+        hand_shape.add_sleeve(shapes, picture.hand, picture.hand_cover);
+    }
     js_fill(CHANGING, changing, shapes.count);
 
     // The tube stands right of the middle: the flight and the numbers need the space on its left.
