@@ -319,9 +319,9 @@ int main(int count, char** values) {
                          arguments.path("--out", config.model_file),
                          static_cast<int>(arguments.number("--holdout", 3)), config.camera_delay_s);
         } else if (command == "demo-data") {
-            make_demo_data(config);
+            make_demo_data(stand_in_limits(config));
         } else if (command == "scenario") {
-            return fly_scenario(config, arguments);
+            return fly_scenario(stand_in_limits(config), arguments);
         } else if (command == "send") {
             return send_command(config, arguments);
         } else if (command == "receive") {

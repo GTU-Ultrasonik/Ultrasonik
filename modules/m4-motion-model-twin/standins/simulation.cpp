@@ -80,6 +80,13 @@ struct Player {
 
 // --- The closed loop -----------------------------------------------------------------------------
 
+Config stand_in_limits(Config config) {
+    config.usable_min = 50;
+    config.usable_max = 950;
+    config.wave_speed_max = 0;
+    return config;
+}
+
 FlightResult simulate(const Config& config, const Model& believed, const Model& truth,
                       const Flight& flight) {
     constexpr double RATE = 60, DT = 1 / RATE;
@@ -110,7 +117,7 @@ FlightResult simulate(const Config& config, const Model& believed, const Model& 
         const long long t_ms = rounded(t * 1000);
 
         for (; next < flight.changes.size() && flight.changes[next].time <= t; ++next) {
-            // As a message, so a scenario is refused exactly what the dashboard would be refused.
+            // As a message, so a scenario goes through the same checks as the dashboard's commands.
             const Change& change = flight.changes[next];
             const std::string sent =
                 write_command(GATEWAY, t_ms, next + 1, change.parameter, change.value);
