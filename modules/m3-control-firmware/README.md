@@ -178,6 +178,28 @@ Flights at 80 cm, 30 December 2026, 120 s each, **one flight per row**, error ag
 The boards ran the Arduino IDE build (core 4.0.0) of these sources. That build accepted 1 s without `fan_state`, because
 M1 sent only 25 messages/s until its fix; the program here keeps the fixed limit of 100 ms and has not flown yet.
 
+### Fast sine
+`sinus T A MID` flies a sine around MID cm, A cm up and down, one turn in T s (`sinus 3 15 50`). `sinus` alone is still the
+slow one (35..65 cm, 15 s). `m3_sine` calculates the throttle that the movement needs and sends it 0.116 s ahead; the part of
+the error that repeats every turn corrects the next turns. The first 8 turns are for learning. `sinir A MID` gets 7 % faster
+step by step until the ball can no longer follow (mean error above 6 % of A), then stays at the last good speed.
+
+Flights with the cap, 30 December 2026, one flight each, error after learning (`sinus 3 15` and `sinus 2 10` flew with an
+earlier version that learned only the first harmonic):
+
+| Command | Range, turn | Mean | Largest |
+|---|---|---|---|
+| `sinus` | 35..65 cm, 15 s | 0.27 cm | 1.3 cm |
+| `sinus 3 15` | 35..65 cm, 3 s | 0.38 cm | 1.0 cm |
+| `sinus 2 10` | 40..60 cm, 2 s | 0.27 cm | 1.0 cm |
+| `sinir 30 50` | 20..80 cm, 2.10 s | 0.55 cm | 1.9 cm |
+| `sinir 30 50`, fastest | 20..80 cm, 1.96 s | 1.2 to 1.6 cm | 4.6 cm |
+| `sinir 15 45`, fastest | 30..60 cm, 1.36 s | 0.39 cm | 1.4 cm |
+
+The fall sets the limit: the ball hovers at about 1101 us and the motor stops near 1050 us, so a fast sine may go down to
+1056 us (1060 us otherwise). Going up, the cap setting's 1160 us was reached below 2 s. These flights used the Arduino IDE
+build (core 4.0.0), which accepts 1 s without `fan_state`; the program here keeps the fixed 100 ms and has not flown yet.
+
 ## Network messages (UDP 5005, JSON; provisional field names)
 - in: `command` (M5) → checked, applied, one `ack` per command to the sender; `target_points` (M4) → target buffer
 - out: `status` at 30 Hz to the gateway (5010) and M4 (5006), broadcast by default
