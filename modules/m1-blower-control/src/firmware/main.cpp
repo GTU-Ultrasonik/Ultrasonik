@@ -23,6 +23,9 @@
 #include <Arduino.h>
 #include <esp_random.h>
 #include <esp_timer.h>
+#ifdef M1_ESC
+#include <soc/ledc_struct.h>
+#endif
 
 extern "C" {
 #include "m1_blower_sim.h"
@@ -84,12 +87,23 @@ static void write_bottom_pwm(float pm)
 }
 
 #ifdef M1_ESC
+/* One new width per pulse, written in the last 2 ms before the pulse starts, so that it carries the newest command
+ * (a new width, also "off", takes effect with the next pulse in any case).
+ * ledcWrite() must not be called while the last change is pending: newer Arduino cores (seen with 4.0.0) then wait with
+ * interrupts off until it took effect, up to 20 ms at 50 Hz. Called every 1 ms, that slowed the control task down to
+ * 25 fan_state/s, two bad frames in a row looked like a lost M1, and commands reached the motor late. */
 static void write_esc(float pm)
 {
+    static uint32_t pulse;
+    const auto &ch = LEDC.channel_group[0].channel[PWM_CH_ESC];      /* channels 0..7: the high-speed group */
+    if (ch.conf1.duty_start) return;                                 /* written for this pulse already */
+    const uint32_t late = (1UL << ESC_BITS) / 10 * 9;
+    if (LEDC.timer_group[0].timer[ch.conf0.timer_sel].value.timer_cnt < late) return;
     float us = 1000.0f + pm * 0.3f;                 /* 0..1000 per mille = 1000..1300 us; 1000 us = off */
     /* top_level 3 asks for a steady pulse: the rig has no top blower */
-    if (pm > 0.0f && g_ctrl.top_level != 3) us += m1_dither_us((uint32_t)(esp_timer_get_time() / (1000000 / ESC_HZ)));
+    if (pm > 0.0f && g_ctrl.top_level != 3) us += m1_dither_us(pulse);
     ledcWrite(PWM_CH_ESC, (uint32_t)(us * (float)(1UL << ESC_BITS) * (float)ESC_HZ / 1e6f + 0.5f));
+    pulse++;
 }
 #endif
 

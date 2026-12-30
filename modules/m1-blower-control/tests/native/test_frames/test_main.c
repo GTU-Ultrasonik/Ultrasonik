@@ -78,10 +78,32 @@ void test_R1_7_wrong_length_and_garbage_never_acted_on(void)
     TEST_ASSERT_TRUE(dirty.ctrl.out.bottom_pm == 0.0f && !dirty.ctrl.out.bottom_enable);
 }
 
+void test_R1_7_noise_in_the_length_byte_does_not_swallow_good_frames(void)
+{
+    ct_decoder_t d;
+    ct_frame_t f;
+    uint8_t frame[CT_MAX_FRAME];
+    const uint8_t payload[CT_FAN_CMD_LEN] = {0x78, 0x06, 0, 1};
+    for (int len = 0; len < 256; len++) {
+        ct_decoder_init(&d);
+        uint32_t n = (uint32_t)ct_encode_frame(frame, CT_FAN_CMD, 7, 1, payload, CT_FAN_CMD_LEN);
+        frame[3] = (uint8_t)len; /* the length byte, changed on the wire */
+        for (uint32_t i = 0; i < n; i++) ct_decoder_feed(&d, frame[i], &f);
+        int first = 0;
+        for (int k = 1; k <= 9 && !first; k++) { /* nine frames at 100 Hz: still within the 98 ms link timeout */
+            n = (uint32_t)ct_encode_frame(frame, CT_FAN_CMD, 7, (uint32_t)(1 + k), payload, CT_FAN_CMD_LEN);
+            for (uint32_t i = 0; i < n; i++)
+                if (ct_decoder_feed(&d, frame[i], &f)) first = k;
+        }
+        TEST_ASSERT_TRUE_MESSAGE(first >= 1 && first <= 2, "a good frame was swallowed");
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_R1_7_ten_minutes_ten_percent_corrupted);
     RUN_TEST(test_R1_7_wrong_length_and_garbage_never_acted_on);
+    RUN_TEST(test_R1_7_noise_in_the_length_byte_does_not_swallow_good_frames);
     return UNITY_END();
 }
