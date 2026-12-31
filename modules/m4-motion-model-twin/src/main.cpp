@@ -21,9 +21,11 @@ Programs of a session (stop with Ctrl+C):
 Model:
   fit [--dataset FILE] [--out FILE] [--holdout N]
                            fits the model to a characterization dataset, writes the model file
+                           (default data/model_parameters.json)
   rig-log LOG... [--out FILE] [--run SECONDS]
                            turns the good flights of the rig's logs into a dataset (default
                            data/rig_dataset.csv), cut into runs of 5 s
+                           (then: fit --dataset data/rig_dataset.csv --out config/rig_model.json)
   demo-data                synthetic dataset -> fit -> synthetic session, all in data/
 
 Demo:
@@ -37,6 +39,10 @@ Stand-ins for the other modules:
 
 Options of every command:  --config FILE   --model-file FILE   --duration SECONDS
 )";
+
+// The programs of a session do not read this one: a fit of synthetic data must not take the place
+// of the rig's model (config/m4.toml, parameter_file).
+const fs::path FITTED_MODEL = MODULE_DIR / "data" / "model_parameters.json";
 
 std::atomic<bool> stop{false};
 
@@ -156,7 +162,7 @@ void convert_rig_logs(const Arguments& arguments) {
 void make_demo_data(const Config& config) {
     const fs::path data = MODULE_DIR / "data";
     write_dataset(data / "synthetic_dataset.csv", characterize(SYNTHETIC_RIG, config.rig));
-    const Model model = fit_and_save(data / "synthetic_dataset.csv", config.model_file, 3, 0);
+    const Model model = fit_and_save(data / "synthetic_dataset.csv", FITTED_MODEL, 3, 0);
     Flight flight;
     flight.duration_s = 75;
     flight.noise_mm = 1;
@@ -348,7 +354,7 @@ int main(int count, char** values) {
             run_program<ModelProgram>(config, arguments);
         } else if (command == "fit") {
             fit_and_save(arguments.path("--dataset", MODULE_DIR / "data" / "synthetic_dataset.csv"),
-                         arguments.path("--out", config.model_file),
+                         arguments.path("--out", FITTED_MODEL),
                          static_cast<int>(arguments.number("--holdout", 3)), config.camera_delay_s);
         } else if (command == "rig-log") {
             convert_rig_logs(arguments);

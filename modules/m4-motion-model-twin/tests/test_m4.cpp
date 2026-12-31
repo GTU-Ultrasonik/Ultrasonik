@@ -900,6 +900,22 @@ Run fast_sine(const Model& motor, int number, double period_s, double amplitude,
     return run;
 }
 
+// The flights of the real rig in reports/archive, as `m4 rig-log` cuts them into runs. The build
+// unpacks them.
+std::vector<Run> recorded_flights() {
+    std::vector<fs::path> logs;
+    for (auto& entry : fs::recursive_directory_iterator(fs::u8path(M4_RIG_FLIGHTS)))
+        if (entry.path().extension() == ".log")
+            logs.push_back(entry.path());
+    std::sort(logs.begin(), logs.end());
+    std::vector<Run> runs;
+    for (const fs::path& log : logs)
+        for (const RigFlight& flight : read_rig_log(log, 5))
+            if (flight.problem.empty())
+                runs.insert(runs.end(), flight.runs.begin(), flight.runs.end());
+    return runs;
+}
+
 void test_fit() {
     UT_CASE("R4.5 the fit recovers known coefficients") {
         double worst = worst_error(synthetic().fit.model);
@@ -982,19 +998,24 @@ void test_fit() {
     UT_CASE("R4.6 the fitted model predicts runs it has not seen") {
         const auto& s = synthetic();
         double error = prediction_error(s.fit.model, s.holdout);
-        result("R4.6", "50 mm RMS over 2 s",
-               format("%.1f mm (rehearsal on synthetic data, not the rig)", error), error <= 50);
+        result("R4.6", "50 mm RMS over 2 s", format("%.1f mm on synthetic data", error),
+               error <= 50);
         Model wrong = s.fit.model;
         wrong.hover_rpm *= 1.2;
         UT_CHECK(prediction_error(wrong, s.holdout) > 50);
-        if (const char* rig = std::getenv("M4_RIG_DATASET")) {
+        auto on_the_rig = [](const std::vector<Run>& runs, const char* source) {
             std::vector<Run> training, holdout;
-            split_holdout(read_dataset(rig), 3, training, holdout);
-            double measured = prediction_error(fit_model(training, CONFIG.camera_delay_s).model,
-                                               holdout, CONFIG.camera_delay_s);
-            result("R4.6", "50 mm RMS over 2 s", format("%.1f mm on the rig's dataset", measured),
+            split_holdout(runs, 3, training, holdout);
+            const Model fitted = fit_model(training, CONFIG.camera_delay_s).model;
+            const double measured = prediction_error(fitted, holdout, CONFIG.camera_delay_s);
+            result("R4.6", "50 mm RMS over 2 s",
+                   format("%.1f mm on %s: %d runs kept back of %d", measured, source,
+                          int(holdout.size()), int(runs.size())),
                    measured <= 50);
-        }
+        };
+        on_the_rig(recorded_flights(), "the rig's flights of 30 December 2026");
+        if (const char* dataset = std::getenv("M4_RIG_DATASET"))
+            on_the_rig(read_dataset(dataset), "the dataset M4_RIG_DATASET");
     }
     UT_CASE("the fit says how far it can be trusted") {
         const FitResult& good = synthetic().fit;
@@ -1496,6 +1517,8 @@ void test_files() {
         for (const auto& f : MODEL_FIELDS)
             UT_CHECK(again.*f.value == SYNTHETIC_RIG.*f.value);
         load_model(MODULE_DIR / "demo" / "model_parameters.json");
+        const Model rig = load_model(load_config().model_file);  // the one the programs use
+        UT_CHECK(rig.throttle_gain < 1 && rig.moving_loss > 0);
         for (const char* bad :
              {"{", "[]", "{\"model\":\"other\",\"version\":1}",
               "{\"model\":\"ultrasonik-plant\",\"version\":99}",

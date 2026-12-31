@@ -1,0 +1,25 @@
+{
+  "model": "ultrasonik-plant",
+  "version": 1,
+  "source": "fit of rig_dataset.csv",
+  "coefficients": {
+    "hover_rpm": 2003.7358211403846,
+    "terminal_velocity_mm_s": 6281.616100513952,
+    "tau_bottom_s": 0.1434574014009313,
+    "top_gain_rpm": 600.0,
+    "tau_top_s": 0.3,
+    "bottom_min_rpm": 1120.0,
+    "bottom_max_rpm": 3200.0,
+    "throttle_gain": 0.4271696139300053,
+    "moving_loss_at_1_m_s": 0.07001009973577058,
+    "top_power_1_pm": 400,
+    "top_power_2_pm": 700,
+    "top_power_3_pm": 1000
+  },
+  "fit": {
+    "height_rms_mm": 25.500,
+    "height_noise_mm": 1.816,
+    "relative_error": {"hover_rpm": 0.0001, "moving_loss_at_1_m_s": 0.0096, "tau_bottom_s": 0.0215, "terminal_velocity_mm_s": 0.0152, "throttle_gain": 0.0119},
+    "notes": ["the top blower is never on: its coefficients kept from the start values", "terminal_velocity_mm_s and throttle_gain are correlated (-0.97): the dataset hardly tells them apart; add a test that moves one of them alone", "height error 25.5 mm is 14.0 times the measurement noise (1.8 mm): the rig does not follow the model well"]
+  }
+}

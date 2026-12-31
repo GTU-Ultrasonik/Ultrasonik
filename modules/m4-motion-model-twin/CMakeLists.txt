@@ -139,6 +139,10 @@ endif()
 add_executable(test_m4 tests/test_m4.cpp app/remote.cpp)
 target_include_directories(test_m4 PRIVATE app)
 target_link_libraries(test_m4 PRIVATE m4_rig)
+# R4.6 is checked on the flights of the real rig.
+file(ARCHIVE_EXTRACT INPUT ${M4_DIR}/reports/archive/2026-12-30_rig_flights.tar.gz
+  DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/rig_flights)
+target_compile_definitions(test_m4 PRIVATE M4_RIG_FLIGHTS="${CMAKE_CURRENT_BINARY_DIR}/rig_flights")
 add_test(NAME m4 COMMAND test_m4)
 set_tests_properties(m4 PROPERTIES RUN_SERIAL TRUE)
 if(TARGET m4_twin)  # R4.11 starts the twin and measures its drawing speed
