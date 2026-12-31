@@ -1800,7 +1800,7 @@ void test_files() {
             {"send_rate_hz = 30", "send_rate_hz = 0", "send_rate_hz"},
             {"point_interval_ms = 20", "point_interval_ms = 30", "multiple"},
             {"usable_min_mm = 150.0", "usable_min_mm = 2000.0", "usable_min_mm"},
-            {"wave_speed_max_mm_s = 100.0", "wave_speed_max_mm_s = -1", "wave_speed_max_mm_s"},
+            {"wave_speed_max_mm_s = ", "wave_speed_max_mm_s = -", "wave_speed_max_mm_s"},
             {"steady_share = 0.80", "steady_share = 0.95", "shares"},
             {"reset_gap_mm = 100.0", "", "reset_gap_mm"},
             {"[ghost]", "[ghost]\nextra_key = 1", "unknown keys"},
