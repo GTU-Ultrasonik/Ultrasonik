@@ -29,6 +29,7 @@ std::optional<double> GhostBall::update(const Status& status) {
     if (!last_ || !in_flight(*last_) || !in_flight(status)) {
         ball.reset();
         recent_.clear();
+        drift_ = 0;
     }
     if (!in_flight(status)) {
         last_ = status;
@@ -47,6 +48,11 @@ std::optional<double> GhostBall::update(const Status& status) {
         recent_.pop_front();
 
     if (ball && !silence) {
+        // Both parts are needed: with the drift alone the ghost ball swings around the real one.
+        const double time = config_.correction_time_s;
+        const double gap = last_->height ? *last_->height - ball->height : 0;
+        drift_ += gap / (time * time) * dt;
+        ball->height += (drift_ + 2 * gap / time) * dt;
         const Blowers applied{status.bottom_rpm, last_->top_power};
         ball = advance_ball(model_, *ball, applied, applied, dt, config_.rig, config_.max_step_s);
         if (status.height && std::fabs(ball->height - *status.height) > config_.reset_gap)

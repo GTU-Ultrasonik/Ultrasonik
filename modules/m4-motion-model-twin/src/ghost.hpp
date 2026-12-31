@@ -4,8 +4,12 @@
 // the throttle of the new message for the whole time in between. M3 changes the throttle twice as
 // often as it reports it, so quick changes leave a gap of a few millimetres. The prediction starts
 // again from the measured height when the rig starts, after a long silence, after a restart of the
-// control board and when the gap grows above reset_gap. In between the model runs on its own, so
-// the gap to the real ball shows how good the model is. No ghost ball while idle or in fault.
+// control board and when the gap grows above reset_gap. No ghost ball while idle or in fault.
+//
+// The throttle that carries the ball drifts during a flight and the model takes it as constant. The
+// ball adds up even a small difference, so the ghost ball would drift away. It therefore learns the
+// drift from the gap and closes the gap itself, both with the time constant correction_time. That
+// is slow on purpose: what the ball does within a second is still the model's prediction.
 #pragma once
 #include <deque>
 #include <optional>
@@ -35,6 +39,7 @@ private:
     Model model_;
     std::optional<Status> last_;
     std::deque<HeightSample> recent_;  // heights of the last 150 ms: they give the velocity
+    double drift_ = 0;  // how much faster the real ball rises than the model's (mm/s)
 };
 
 }  // namespace m4

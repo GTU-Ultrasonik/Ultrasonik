@@ -93,6 +93,9 @@ camera_delay_ms = 0.0
 [ghost]
 # The ghost ball is reset to the measured height when the gap exceeds this value.
 reset_gap_mm = 100.0
+# Time constant of the slow correction towards the measured height. It takes out the drift of the
+# throttle that carries the ball. Shorter: closer to the real ball, but less of a prediction.
+correction_time_s = 3.0
 # Longest time step integrated in one piece; longer steps are split.
 max_step_s = 0.010
 # A longer silence between two `status` messages restarts the prediction.

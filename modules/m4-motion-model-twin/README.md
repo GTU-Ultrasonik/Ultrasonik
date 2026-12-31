@@ -162,7 +162,7 @@ style; its first line is the command that applies it.
 |---|---|
 | `src/model` | the plant model: blowers, air, ball |
 | `src/trajectory` | target heights, joining changes without a jump, feasibility check, feed-forward |
-| `src/ghost` | the ghost ball |
+| `src/ghost` | the ghost ball: the model's prediction with a slow correction towards the measured height |
 | `src/fitting` | dataset file and the least-squares fit |
 | `src/rig_log` | reads the flight logs of the rig |
 | `src/programs`, `src/net` | the two programs that run during a session, sockets |
