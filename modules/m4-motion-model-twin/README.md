@@ -41,6 +41,7 @@ The programs are `m4` and `m4_twin` in `build/`; `m4 help` lists every option.
 m4 demo-data                              synthetic dataset -> model fit -> synthetic session (data/)
 m4 trajectory                             the trajectory program (Ctrl+C stops it)
 m4 model                                  the model program, the ghost ball
+m4 rig-log LOG...                         flight logs of the rig -> data/rig_dataset.csv
 m4 fit --dataset FILE                     fits the model to a dataset
 m4 scenario demo/1_waves.toml --watch     flies a scenario file, again after every save
 m4 send frequency 0.2                     plays the gateway: one command, prints the answer
@@ -48,6 +49,12 @@ m4 receive                                plays the control board: prints the ta
 ```
 
 How to write scenarios: [demo/COMMANDS.md](demo/COMMANDS.md).
+
+### Dataset from the rig's flight logs
+
+`scripts/rig/start_rig.sh` saves every flight in `~/ucuslar`. `m4 rig-log ~/ucuslar/*.log` makes the
+dataset for `m4 fit` from them. It leaves out flights without the cap on the tube, flights in which M1
+was silent for a while and flights that a fault stopped, and prints the reason for each.
 
 ### Twin
 
@@ -151,6 +158,7 @@ style; its first line is the command that applies it.
 | `src/trajectory` | target heights, joining changes without a jump, feasibility check, feed-forward |
 | `src/ghost` | the ghost ball |
 | `src/fitting` | dataset file and the least-squares fit |
+| `src/rig_log` | reads the flight logs of the rig |
 | `src/programs`, `src/net` | the two programs that run during a session, sockets |
 | `standins/simulation` | stand-in rig, zone game, hand tracking, synthetic dataset, scenario files |
 | `src/messages`, `src/config`, `src/common.hpp` | JSON messages, TOML and model files, small tools |

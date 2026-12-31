@@ -10,6 +10,7 @@
 #include <thread>
 
 #include "programs.hpp"
+#include "rig_log.hpp"
 #include "hand.hpp"
 #include "remote.hpp"
 #include "rig.hpp"
@@ -982,6 +983,37 @@ void test_fit() {
         UT_CHECK(contains(error_of([&] { fit_model(no_ball); }), "no run with ball heights"));
         write_file(TEMP / "bad.csv", "run,test,t_ms\n1,speed_step,0\n");
         UT_CHECK(contains(error_of([] { read_dataset(TEMP / "bad.csv"); }), "missing the column"));
+    }
+}
+
+void test_rig_log() {
+    UT_CASE("flight logs of the rig become runs for the fit") {
+        // Not part of a flight: the line before the lift and the one damaged on the way.
+        const std::string start =
+            "1.0,500,22,1080.00,1080.00,1080.00\nTOP KALKTI, gaz 1105.30 us, ";
+        auto lines = [](double from, double to) {
+            std::string text;
+            for (double t = from; t < to - 0.05; t += 0.1)
+                text += format("%.1f,500,510,1100.50,1101.00,1100.00\r\n", t);
+            return text;
+        };
+        const std::string capped = start + "KAPAKLI ayari\n", open = start + "KAPAKSIZ ayari\n";
+        write_file(TEMP / "rig.log",
+                   capped + lines(10, 17) + "17.0,500,5101100.50,1101.00\nHEDEF 50 cm\n" +
+                       lines(17.1, 20) + "DURDU (dugme)\n" + lines(20, 30) +  // a normal flight
+                       open + lines(40, 50) + "DURDU (dugme)\n" + capped + lines(50, 60) +
+                       "HAT UYARISI: M1 120 ms sustu, ucus suruyor\nDURDU (dugme)\n" + capped +
+                       lines(60, 70) + "UCUS DURDU: M1'den ses kesildi\n");
+        const auto flights = read_rig_log(TEMP / "rig.log", 5);
+        UT_CHECK(flights.size() == 4);
+        UT_CHECK(flights[0].problem.empty() && flights[0].runs.size() == 2);
+        UT_CHECK(contains(flights[1].problem, "cap"));
+        UT_CHECK(contains(flights[2].problem, "silent"));
+        UT_CHECK(contains(flights[3].problem, "fault"));
+        const Run& run = flights[0].runs[0];
+        UT_CHECK(run.time.front() == 10 && run.height.front() == 510);
+        UT_CHECK(std::fabs(run.wanted_rpm.front() - 2010) < 1e-6 &&
+                 std::fabs(run.bottom_rpm.front() - 2020) < 1e-6);
     }
 }
 
@@ -2110,6 +2142,7 @@ int main(int count, char** values) {
     test_target_stream();
     test_board_address();
     test_fit();
+    test_rig_log();
     test_feed_forward();
     test_missing_model_file();
     test_ghost_ball();
