@@ -293,7 +293,7 @@ void Scene::draw_air(Shapes& shapes, const View& view, double step) {
         return;
     // The speed of the air as the model has it.
     const double rpm = view.status->bottom_rpm + model_.top_rpm(view.status->top_power);
-    const double speed = model_.terminal_velocity * rpm / model_.hover_rpm;
+    const double speed = model_.terminal_velocity * model_.air(rpm);
     air_ += speed * step;
     const float strength = float(std::min(1.0, speed / model_.terminal_velocity)) * 0.30f;
     if (strength < 0.02f)

@@ -33,6 +33,10 @@ void add_sample(std::vector<Run>& runs, const Sample& s, double run_s) {
         runs.back().test = "flight";
     }
     Run& run = runs.back();
+    // In a dataset a throttle holds until the next row. It changes many times between two lines of
+    // the log, so a row gets the mean of its own line and the next one.
+    if (!run.time.empty())
+        run.bottom_rpm.back() = (run.bottom_rpm.back() + throttle(s.applied_us)) / 2;
     run.time.push_back(s.time);
     run.wanted_rpm.push_back(throttle(s.wanted_us));
     run.bottom_rpm.push_back(throttle(s.applied_us));

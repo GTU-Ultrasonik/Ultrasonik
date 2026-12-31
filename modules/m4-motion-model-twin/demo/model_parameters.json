@@ -10,6 +10,8 @@
     "tau_top_s": 0.2604,
     "bottom_min_rpm": 897.7,
     "bottom_max_rpm": 4300.0,
+    "throttle_gain": 1.0,
+    "throttle_gain_per_m": 0.0,
     "top_power_1_pm": 400,
     "top_power_2_pm": 700,
     "top_power_3_pm": 1000

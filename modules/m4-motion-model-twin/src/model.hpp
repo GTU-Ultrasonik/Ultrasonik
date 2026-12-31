@@ -1,9 +1,15 @@
 // Plant model of the rig: blowers, air and ball (documentation, Section 7.3).
 //
 //   n_eff = bottom_effect + top_gain * top_effect / 1000   effective blower speed (rpm)
-//   x     = n_eff / hover_rpm - v / terminal_velocity   relative air speed (1 at hover)
-//   dv/dt = g * (x * |x| - 1)                           air pushes up, gravity pulls down
+//   air   = 1 + gain * (n_eff / hover_rpm - 1)             air speed, 1 carries the ball
+//   gain  = throttle_gain + throttle_gain_per_m * (h - 0.5 m)
+//   x     = air - v / terminal_velocity                    air speed the ball feels
+//   dv/dt = g * (x * |x| - 1)                              air pushes up, gravity pulls down
 //   dh/dt = v
+//
+// With gain 1 the air is proportional to the throttle (the textbook). On the rig 1 % more throttle
+// gives about 0.4 % more air, and the flights with fast sines are described best when the gain
+// grows with the height. Below bottom_min_rpm the air falls in a straight line to 0 at throttle 0.
 //
 // The brushless motor below the ball has no speed signal: M1 reports the throttle it applies, in
 // the contract's rpm field. Its effect on the air follows that throttle with a first-order lag
@@ -16,6 +22,7 @@
 namespace m4 {
 
 constexpr double GRAVITY = 9806.65;  // mm/s^2
+constexpr double MIDDLE = 500;       // height at which throttle_gain holds (mm)
 
 struct Model {
     // Textbook values, used until a model file fitted to the rig exists.
@@ -27,24 +34,42 @@ struct Model {
     double bottom_min_rpm = 1000;     // lowest steady bottom speed
     double bottom_max_rpm = 4500;     // highest bottom speed allowed
     std::array<int, 4> assist_duty{0, 400, 700, 1000};  // top power at levels 0-3 (per mille)
+    double throttle_gain = 1;        // change of the air / change of the throttle, both relative
+    double throttle_gain_per_m = 0;  // how much that grows per metre of height
 
     void check() const;  // throws Error when the numbers make no physical sense
 
     double top_rpm(double effect) const { return top_gain_rpm * effect / 1000.0; }
     double assist_rpm(int level) const { return top_rpm(assist_duty[level]); }
 
-    double acceleration(double rpm, double velocity) const {
-        double x = rpm / hover_rpm - velocity / terminal_velocity;
+    // The gain holds inside the tube; the replay of a wrong model may leave it.
+    double gain(double height) const {
+        return throttle_gain +
+               throttle_gain_per_m * (std::clamp(height, 0.0, 1000.0) - MIDDLE) / 1000.0;
+    }
+    // Air speed at the ball; 1 carries it.
+    double air(double rpm, double height = MIDDLE) const {
+        const double g = gain(height);
+        if (rpm >= bottom_min_rpm)
+            return 1.0 + g * (rpm / hover_rpm - 1.0);
+        return rpm / bottom_min_rpm * (1.0 + g * (bottom_min_rpm / hover_rpm - 1.0));
+    }
+    double acceleration(double rpm, double velocity, double height = MIDDLE) const {
+        double x = air(rpm, height) - velocity / terminal_velocity;
         return GRAVITY * (x * std::fabs(x) - 1.0);
     }
     // The model solved for the speed: this is the feed-forward.
-    double required_rpm(double acceleration, double velocity) const {
-        double ratio = 1.0 + acceleration / GRAVITY;
-        return hover_rpm *
-               (std::copysign(std::sqrt(std::fabs(ratio)), ratio) + velocity / terminal_velocity);
+    double required_rpm(double acceleration, double velocity, double height = MIDDLE) const {
+        const double ratio = 1.0 + acceleration / GRAVITY;
+        const double needed =
+            std::copysign(std::sqrt(std::fabs(ratio)), ratio) + velocity / terminal_velocity;
+        const double least = air(bottom_min_rpm, height);
+        if (needed >= least)
+            return hover_rpm * (1.0 + (needed - 1.0) / gain(height));
+        return bottom_min_rpm * needed / least;
     }
     // Velocity the ball settles at when the blowers hold this speed.
-    double steady_velocity(double rpm) const { return terminal_velocity * (rpm / hover_rpm - 1.0); }
+    double steady_velocity(double rpm) const { return terminal_velocity * (air(rpm) - 1.0); }
 };
 
 // The numbers of the model with their names in the model file.
@@ -60,6 +85,8 @@ inline constexpr ModelField MODEL_FIELDS[] = {
     {"tau_top_s", &Model::tau_top},
     {"bottom_min_rpm", &Model::bottom_min_rpm},
     {"bottom_max_rpm", &Model::bottom_max_rpm},
+    {"throttle_gain", &Model::throttle_gain},
+    {"throttle_gain_per_m", &Model::throttle_gain_per_m},
 };
 
 struct Ball {
@@ -78,21 +105,22 @@ inline Ball rk4_step(const Model& m, Ball ball, Blowers from, Blowers to, double
     struct Slope {
         double acceleration, top, bottom;
     };
-    auto slope = [&m](double velocity, double top, double bottom, Blowers b) {
-        return Slope{m.acceleration(bottom + m.top_rpm(top), velocity),
+    auto slope = [&m](double height, double velocity, double top, double bottom, Blowers b) {
+        return Slope{m.acceleration(bottom + m.top_rpm(top), velocity, height),
                      (b.top_power - top) / m.tau_top, (b.bottom_rpm - bottom) / m.tau_bottom};
     };
     const Blowers middle{0.5 * (from.bottom_rpm + to.bottom_rpm),
                          0.5 * (from.top_power + to.top_power)};
     const double half = 0.5 * dt, sixth = dt / 6.0;
-    const double v1 = ball.velocity, top = ball.top_effect, bottom = ball.bottom_effect;
-    Slope k1 = slope(v1, top, bottom, from);
+    const double h = ball.height, v1 = ball.velocity, top = ball.top_effect,
+                 bottom = ball.bottom_effect;
+    Slope k1 = slope(h, v1, top, bottom, from);
     double v2 = v1 + half * k1.acceleration;
-    Slope k2 = slope(v2, top + half * k1.top, bottom + half * k1.bottom, middle);
+    Slope k2 = slope(h + half * v1, v2, top + half * k1.top, bottom + half * k1.bottom, middle);
     double v3 = v1 + half * k2.acceleration;
-    Slope k3 = slope(v3, top + half * k2.top, bottom + half * k2.bottom, middle);
+    Slope k3 = slope(h + half * v2, v3, top + half * k2.top, bottom + half * k2.bottom, middle);
     double v4 = v1 + dt * k3.acceleration;
-    Slope k4 = slope(v4, top + dt * k3.top, bottom + dt * k3.bottom, to);
+    Slope k4 = slope(h + dt * v3, v4, top + dt * k3.top, bottom + dt * k3.bottom, to);
     ball.height += sixth * (v1 + 2 * v2 + 2 * v3 + v4);
     ball.velocity +=
         sixth * (k1.acceleration + 2 * k2.acceleration + 2 * k3.acceleration + k4.acceleration);

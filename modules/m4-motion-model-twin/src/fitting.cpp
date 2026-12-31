@@ -1,5 +1,6 @@
 #include "fitting.hpp"
 
+#include "ghost.hpp"
 #include "uc_files.h"
 
 #include <charconv>
@@ -170,7 +171,7 @@ namespace {
 using Vector = std::vector<double>;
 using Matrix = std::vector<Vector>;
 
-// Solves A x = b by Gauss elimination (A is at most 5 x 5).
+// Solves A x = b by Gauss elimination (A is at most 7 x 7).
 Vector solve(Matrix a, Vector b) {
     const size_t n = b.size();
     for (size_t i = 0; i < n; ++i) {
@@ -214,7 +215,7 @@ struct Solution {
 
 // Levenberg-Marquardt. The start velocity of a run changes only that run's residuals, so the normal
 // equations are almost empty: a small block A for the shared unknowns, a diagonal D for the runs'
-// own ones and a border B between them. Eliminating D leaves a system of at most 5 x 5:
+// own ones and a border B between them. Eliminating D leaves a system of at most 7 x 7:
 //     S = A - B D^-1 B^T
 // `scale` is the typical size of each shared unknown, `low` and `high` are its limits.
 // A shared unknown that changes nothing at the moment (the top blower's lag while its strength is
@@ -359,10 +360,15 @@ Vector steady_speeds(const std::vector<Run>& runs) {
     return speeds;
 }
 
-// Height of the model minus the measured height, for samples begin..end. The model starts at height
-// 0; the unknown start height is removed by the caller.
-Vector height_difference(const Model& model, const Run& run, double start_velocity, size_t begin,
-                         size_t end) {
+double first_height(const Run& run, size_t i = 0) {
+    while (!std::isfinite(run.height[i]))
+        ++i;
+    return run.height[i];
+}
+
+// Height of the model minus the measured height, for samples begin..end.
+Vector height_difference(const Model& model, const Run& run, double start_height,
+                         double start_velocity, size_t begin, size_t end) {
     Vector out;
     out.reserve(end - begin);
     double bottom_effect = run.bottom_rpm[0];
@@ -371,7 +377,7 @@ Vector height_difference(const Model& model, const Run& run, double start_veloci
         bottom_effect = rpm + (bottom_effect - rpm) *
                                   std::exp((run.time[i - 1] - run.time[i]) / model.tau_bottom);
     }
-    Ball ball{0, start_velocity, run.top_power[begin], bottom_effect};
+    Ball ball{start_height, start_velocity, run.top_power[begin], bottom_effect};
     for (size_t i = begin; i < end; ++i) {
         if (i > begin) {
             const Blowers applied{run.bottom_rpm[i - 1], run.top_power[i - 1]};
@@ -408,13 +414,32 @@ double height_noise(const std::vector<Run>& runs) {
 
 }  // namespace
 
+// Lowest to highest throttle of the flights, as a share of the hover throttle.
+constexpr double WHOLE_RANGE = 0.6;
+
 FitResult fit_model(const std::vector<Run>& measured, double camera_delay_s, const Model& start) {
     FitResult fit;
     Model& model = fit.model = start;
     fit.height_noise = height_noise(measured);
 
     // 1. speed limits
-    Vector speeds = steady_speeds(measured);
+    Vector speeds = steady_speeds(measured), flown;
+    for (const Run& run : measured)
+        if (run.test == "flight")
+            flown.insert(flown.end(), run.bottom_rpm.begin(), run.bottom_rpm.end());
+    // Flights that only hold the ball or move it slowly fit almost any gain. A fast sine uses the
+    // whole range of the throttle: there the gain and the limits show.
+    bool whole_range = false;
+    if (!flown.empty()) {
+        const auto [least, most] = std::minmax_element(flown.begin(), flown.end());
+        whole_range = *most - *least > WHOLE_RANGE * median(flown);
+        if (whole_range)
+            speeds = {*least, *most};
+        else
+            fit.notes.push_back(
+                "no flight uses the whole throttle: throttle_gain kept; fly a fast sine "
+                "(sinir 30 50)");
+    }
     if (speeds.size() >= 2) {
         model.bottom_min_rpm = *std::min_element(speeds.begin(), speeds.end());
         model.bottom_max_rpm = *std::max_element(speeds.begin(), speeds.end());
@@ -436,10 +461,15 @@ FitResult fit_model(const std::vector<Run>& measured, double camera_delay_s, con
         double Model::*value;
         const char* name;
         double low, high;
+        double guess = 0;  // where the search starts; 0: at the start value
     };
     std::vector<Wanted> wanted{{&Model::hover_rpm, "hover_rpm", 100, 50000},
                                {&Model::terminal_velocity, "terminal_velocity_mm_s", 300, 30000},
                                {&Model::tau_bottom, "tau_bottom_s", 0.02, 1}};
+    if (whole_range) {
+        wanted.push_back({&Model::throttle_gain, "throttle_gain", 0.1, 3, 0.5});
+        wanted.push_back({&Model::throttle_gain_per_m, "throttle_gain_per_m", -5, 5, 0.1});
+    }
     auto uses_top = [](const Run& r) {
         return *std::max_element(r.top_power.begin(), r.top_power.end()) > 0;
     };
@@ -465,14 +495,16 @@ FitResult fit_model(const std::vector<Run>& measured, double camera_delay_s, con
         throttles.insert(throttles.end(), run.bottom_rpm.begin(), run.bottom_rpm.end());
     const double usual = median(throttles);
     for (const Wanted& w : wanted) {
-        x.shared.push_back(std::max(w.value == &Model::hover_rpm ? usual : start.*w.value, 1e-3));
+        const double guess = w.value == &Model::hover_rpm ? usual : w.guess;
+        x.shared.push_back(std::max(guess > 0 ? guess : start.*w.value, 1e-3));
         low.push_back(w.low);
         high.push_back(w.high);
     }
     for (const Run& run : balls)
         x.own.push_back(std::clamp(first_velocity(start, run), -3000.0, 3000.0));
     auto difference = [&](size_t k, const Vector& shared, double velocity) {
-        Vector out = height_difference(trial(shared), balls[k], velocity, 0, balls[k].time.size());
+        Vector out = height_difference(trial(shared), balls[k], first_height(balls[k]), velocity, 0,
+                                       balls[k].time.size());
         double offset = std::accumulate(out.begin(), out.end(), 0.0) / out.size();
         for (double& r : out)
             r -= offset;  // the unknown start height
@@ -534,28 +566,42 @@ FitResult fit_model(const std::vector<Run>& measured, double camera_delay_s, con
 
 double prediction_error(const Model& model, const std::vector<Run>& runs, double camera_delay_s,
                         double window_s) {
+    constexpr double START_S = 0.2;
     double sum = 0;
     size_t count = 0;
     for (const Run& original : runs) {
         if (!original.has_ball())
             continue;
         const Run run = undo_delay(original, camera_delay_s);
-        for (size_t begin = 0, end; begin + 5 < run.time.size(); begin = end) {
-            end = std::upper_bound(run.time.begin(), run.time.end(), run.time[begin] + window_s) -
-                  run.time.begin();
-            // The window starts from the mean of its first three heights.
-            double start_height = 0, known = 0;
-            for (size_t i = begin; i < std::min(begin + 3, end); ++i) {
-                if (std::isfinite(run.height[i])) {
-                    start_height += run.height[i];
-                    ++known;
-                }
-            }
-            if (end - begin < 5 || known == 0)
+        auto index_after = [&](size_t begin, double seconds) -> size_t {
+            return std::upper_bound(run.time.begin(), run.time.end(), run.time[begin] + seconds) -
+                   run.time.begin();
+        };
+        // What the motor did before the run is not known: wait until that no longer matters.
+        for (size_t begin = index_after(0, 3 * model.tau_bottom), end; begin + 5 < run.time.size();
+             begin = end) {
+            end = index_after(begin, window_s);
+            const size_t start_end = index_after(begin, START_S + 1e-6);
+            std::deque<HeightSample> start;  // where and how fast the ball is at first
+            for (size_t i = begin; i < start_end; ++i)
+                if (std::isfinite(run.height[i]))
+                    start.push_back({rounded(1000 * (run.time[i] - run.time[begin])), 0});
+            if (end - begin < 5 || start.empty())
                 continue;
-            for (double r :
-                 height_difference(model, run, first_velocity(model, run, begin), begin, end)) {
-                double error = r + start_height / known;
+            // The model flies the first moment from a guess; the straight line through what it is
+            // off by corrects the guess.
+            double height = first_height(run, begin), velocity = first_velocity(model, run, begin);
+            const Vector off = height_difference(model, run, height, velocity, begin, start_end);
+            double mean_off = 0, mean_t = 0;
+            for (size_t i = 0; i < off.size(); ++i) {
+                start[i].second = off[i];
+                mean_off += off[i] / off.size();
+                mean_t += start[i].first / 1000.0 / off.size();
+            }
+            const double velocity_off = velocity_from_heights(start);
+            height -= mean_off - velocity_off * mean_t;
+            velocity -= velocity_off;
+            for (double error : height_difference(model, run, height, velocity, begin, end)) {
                 sum += error * error;
                 ++count;
             }

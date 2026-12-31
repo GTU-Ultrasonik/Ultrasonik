@@ -859,6 +859,36 @@ Run recorded_flight(const Model& motor, int number, Random& random) {
     return run;
 }
 
+// 20 s of a fast sine as the control board flies it: the throttle the movement needs, sent ahead by
+// the motor's lag, and a weak controller against the noise.
+Run fast_sine(const Model& motor, int number, double period_s, double amplitude, Random& random) {
+    constexpr double DT = 0.01;
+    const double w = 2 * PI / period_s;
+    auto needed = [&](double t) {
+        const double s = std::sin(w * t);
+        return motor.required_rpm(-amplitude * w * w * s, amplitude * w * std::cos(w * t),
+                                  500 + amplitude * s);
+    };
+    Run run;
+    run.number = number;
+    run.test = "flight";
+    Plant plant{motor, CONFIG.rig, {500, amplitude * w, 0, needed(0)}, needed(0)};
+    for (int i = 0; i < 2000; ++i) {
+        const double t = i * DT;
+        const double measured = plant.ball.height + random.normal(1);
+        const double throttle = std::clamp(
+            needed(t + motor.tau_bottom) + 0.5 * (500 + amplitude * std::sin(w * t) - measured),
+            motor.bottom_min_rpm, motor.bottom_max_rpm);
+        run.time.push_back(t);
+        run.wanted_rpm.push_back(throttle);
+        run.bottom_rpm.push_back(throttle);
+        run.top_power.push_back(0);
+        run.height.push_back(measured);
+        plant.step(throttle, 0, DT);
+    }
+    return run;
+}
+
 void test_fit() {
     UT_CASE("R4.5 the fit recovers known coefficients") {
         double worst = worst_error(synthetic().fit.model);
@@ -919,6 +949,31 @@ void test_fit() {
             UT_CHECKF(std::fabs(m.hover_rpm / 1656 - 1) < 0.02, "%.1f", m.hover_rpm);
             const double error = prediction_error(m, holdout);
             UT_CHECKF(error <= 50, "%.1f mm", error);
+        }
+    }
+    UT_CASE("fast sines show how strongly the throttle acts on the air") {
+        // The numbers of the rig, from its flights of 30 December.
+        Model rig;
+        rig.hover_rpm = 2003;
+        rig.terminal_velocity = 6700;
+        rig.tau_bottom = 0.13;
+        rig.throttle_gain = 0.41;
+        rig.throttle_gain_per_m = 0.55;
+        rig.bottom_min_rpm = 1120;
+        rig.bottom_max_rpm = 3200;
+        for (unsigned seed : {1u, 2u, 3u}) {
+            Random random(seed);
+            std::vector<Run> flights{recorded_flight(rig, 1, random),
+                                     recorded_flight(rig, 2, random)};
+            const Model slow = fit_model(flights).model;
+            UT_CHECK(slow.throttle_gain == 1 && slow.throttle_gain_per_m == 0);
+            flights = {fast_sine(rig, 1, 2, 300, random), fast_sine(rig, 2, 1.5, 150, random),
+                       fast_sine(rig, 3, 3, 250, random)};
+            const Model m = fit_model(flights).model;
+            for (auto value : {&Model::hover_rpm, &Model::terminal_velocity, &Model::tau_bottom,
+                               &Model::throttle_gain, &Model::throttle_gain_per_m})
+                UT_CHECKF(std::fabs(m.*value / (rig.*value) - 1) < 0.1, "%.4f instead of %.4f",
+                          m.*value, rig.*value);
         }
     }
     UT_CASE("R4.6 the fitted model predicts runs it has not seen") {
@@ -1231,6 +1286,20 @@ void test_model() {
                  m.acceleration(0, 0) == -GRAVITY);
         for (double a : {-12000.0, -500.0, 0.0, 800.0})
             UT_CHECK(std::fabs(m.acceleration(m.required_rpm(a, 120), 120) - a) < 1e-6);
+        // The same at every height when the throttle does not act in proportion, also below the
+        // lowest throttle; without throttle there is no air.
+        Model weak = m;
+        weak.throttle_gain = 0.4;
+        weak.throttle_gain_per_m = 0.5;
+        weak.check();
+        for (double height : {50.0, 500.0, 950.0}) {
+            UT_CHECK(weak.acceleration(0, 0, height) == -GRAVITY);
+            UT_CHECK(std::fabs(weak.acceleration(m.hover_rpm, 0, height)) < 1e-9);
+            for (double a : {-9000.0, -500.0, 0.0, 800.0}) {
+                const double rpm = weak.required_rpm(a, 120, height);
+                UT_CHECK(std::fabs(weak.acceleration(rpm, 120, height) - a) < 1e-6);
+            }
+        }
         // The motor's effect follows the throttle with the lag: 63 % of a change after tau_bottom.
         const Ball after = advance_ball(m, {500, 0, 0, 2800}, {2900, 0}, {2900, 0}, m.tau_bottom,
                                         CONFIG.rig, 0.01);
@@ -1252,7 +1321,8 @@ void test_model() {
                  [](Model& x) { x.hover_rpm = 0; }, [](Model& x) { x.hover_rpm = std::nan(""); },
                  [](Model& x) { x.terminal_velocity = -1; }, [](Model& x) { x.tau_bottom = 0; },
                  [](Model& x) { x.top_gain_rpm = -5; }, [](Model& x) { x.bottom_min_rpm = 3500; },
-                 [](Model& x) { x.bottom_max_rpm = 2000; },
+                 [](Model& x) { x.bottom_max_rpm = 2000; }, [](Model& x) { x.throttle_gain = 0; },
+                 [](Model& x) { x.throttle_gain_per_m = 2.5; },
                  [](Model& x) { x.assist_duty = {0, 700, 400, 1000}; },
                  [](Model& x) { x.assist_duty = {100, 400, 700, 1000}; },
                  [](Model& x) {

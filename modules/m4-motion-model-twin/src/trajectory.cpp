@@ -103,7 +103,8 @@ struct Limits {
 Limits gentle_limits(const Model& m, double share) {
     double range =
         std::min(m.bottom_max_rpm - m.hover_rpm, m.hover_rpm - m.bottom_min_rpm) / m.hover_rpm;
-    return {m.terminal_velocity * share * range / 2, GRAVITY * share * range};
+    const double air = m.throttle_gain * share * range;
+    return {m.terminal_velocity * air / 2, GRAVITY * air};
 }
 
 // --- Settings ------------------------------------------------------------------------------------
@@ -215,7 +216,7 @@ Motion Trajectory::planned(double t) const {
 
 double Trajectory::needed_rpm(double t) const {
     Motion m = planned(t);
-    return model_.required_rpm(m.acceleration, m.velocity);
+    return model_.required_rpm(m.acceleration, m.velocity, m.position);
 }
 
 // The feed-forward is read ahead by the blower's lag, so the blower speed arrives on time. Only the

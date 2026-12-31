@@ -56,6 +56,12 @@ How to write scenarios: [demo/COMMANDS.md](demo/COMMANDS.md).
 dataset for `m4 fit` from them. It leaves out flights without the cap on the tube, flights in which M1
 was silent for a while and flights that a fault stopped, and prints the reason for each.
 
+The logs must include a fast sine (`sinir 30 50` on the board): it uses the whole throttle, and only
+that shows how strongly the throttle acts on the air (`throttle_gain`, `throttle_gain_per_m`). Without
+one the fit takes the air as proportional to the throttle, which is good enough for slow flights only.
+M3's simulator reads only `hover_rpm`, `terminal_velocity_mm_s` and `tau_bottom_s` of the model file: a
+file with a `throttle_gain` other than 1 gives it a ball that answers too strongly.
+
 ### Twin
 
 ```
