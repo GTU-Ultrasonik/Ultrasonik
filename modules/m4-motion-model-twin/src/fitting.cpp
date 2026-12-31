@@ -596,18 +596,23 @@ double prediction_error(const Model& model, const std::vector<Run>& runs, double
             if (end - begin < 5 || start.empty())
                 continue;
             // The model flies the first moment from a guess; the straight line through what it is
-            // off by corrects the guess.
+            // off by corrects the guess. The air slows a wrong velocity down within that moment, so
+            // one line corrects only a part of it: again until nothing changes.
             double height = first_height(run, begin), velocity = first_velocity(model, run, begin);
-            const Vector off = height_difference(model, run, height, velocity, begin, start_end);
-            double mean_off = 0, mean_t = 0;
-            for (size_t i = 0; i < off.size(); ++i) {
-                start[i].second = off[i];
-                mean_off += off[i] / off.size();
-                mean_t += start[i].first / 1000.0 / off.size();
+            double velocity_off = 1e9;
+            for (int round = 0; round < 20 && std::fabs(velocity_off) > 1; ++round) {
+                const Vector off =
+                    height_difference(model, run, height, velocity, begin, start_end);
+                double mean_off = 0, mean_t = 0;
+                for (size_t i = 0; i < off.size(); ++i) {
+                    start[i].second = off[i];
+                    mean_off += off[i] / off.size();
+                    mean_t += start[i].first / 1000.0 / off.size();
+                }
+                velocity_off = velocity_from_heights(start);
+                height -= mean_off - velocity_off * mean_t;
+                velocity -= velocity_off;
             }
-            const double velocity_off = velocity_from_heights(start);
-            height -= mean_off - velocity_off * mean_t;
-            velocity -= velocity_off;
             for (double error : height_difference(model, run, height, velocity, begin, end)) {
                 sum += error * error;
                 ++count;
