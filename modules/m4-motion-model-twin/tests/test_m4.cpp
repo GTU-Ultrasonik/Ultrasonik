@@ -37,6 +37,18 @@ const Config CONFIG = [] {
     return c;
 }();
 const bool LONG = std::getenv("M4_LONG") != nullptr;
+// A simulated rig with the brushless motor: about the numbers that the flights of 30 December gave.
+const Model RIG_LIKE = [] {
+    Model m;
+    m.hover_rpm = 2004;
+    m.terminal_velocity = 6250;
+    m.tau_bottom = 0.145;
+    m.throttle_gain = 0.43;
+    m.moving_loss = 0.07;
+    m.bottom_min_rpm = 1120;
+    m.bottom_max_rpm = 3200;
+    return m;
+}();
 
 Value text(const char* s) {
     return std::string(s);
@@ -866,8 +878,7 @@ Run fast_sine(const Model& motor, int number, double period_s, double amplitude,
     const double w = 2 * PI / period_s;
     auto needed = [&](double t) {
         const double s = std::sin(w * t);
-        return motor.required_rpm(-amplitude * w * w * s, amplitude * w * std::cos(w * t),
-                                  500 + amplitude * s);
+        return motor.required_rpm(-amplitude * w * w * s, amplitude * w * std::cos(w * t));
     };
     Run run;
     run.number = number;
@@ -887,6 +898,22 @@ Run fast_sine(const Model& motor, int number, double period_s, double amplitude,
         plant.step(throttle, 0, DT);
     }
     return run;
+}
+
+// The flights of the real rig in reports/archive, as `m4 rig-log` cuts them into runs. The build
+// unpacks them.
+std::vector<Run> recorded_flights() {
+    std::vector<fs::path> logs;
+    for (auto& entry : fs::recursive_directory_iterator(fs::u8path(M4_RIG_FLIGHTS)))
+        if (entry.path().extension() == ".log")
+            logs.push_back(entry.path());
+    std::sort(logs.begin(), logs.end());
+    std::vector<Run> runs;
+    for (const fs::path& log : logs)
+        for (const RigFlight& flight : read_rig_log(log, 5))
+            if (flight.problem.empty())
+                runs.insert(runs.end(), flight.runs.begin(), flight.runs.end());
+    return runs;
 }
 
 void test_fit() {
@@ -951,27 +978,19 @@ void test_fit() {
             UT_CHECKF(error <= 50, "%.1f mm", error);
         }
     }
-    UT_CASE("fast sines show how strongly the throttle acts on the air") {
-        // The numbers of the rig, from its flights of 30 December.
-        Model rig;
-        rig.hover_rpm = 2003;
-        rig.terminal_velocity = 6700;
-        rig.tau_bottom = 0.13;
-        rig.throttle_gain = 0.41;
-        rig.throttle_gain_per_m = 0.55;
-        rig.bottom_min_rpm = 1120;
-        rig.bottom_max_rpm = 3200;
+    UT_CASE("fast sines show how the throttle acts on the air and what a moving ball loses") {
+        const Model& rig = RIG_LIKE;
         for (unsigned seed : {1u, 2u, 3u}) {
             Random random(seed);
             std::vector<Run> flights{recorded_flight(rig, 1, random),
                                      recorded_flight(rig, 2, random)};
             const Model slow = fit_model(flights).model;
-            UT_CHECK(slow.throttle_gain == 1 && slow.throttle_gain_per_m == 0);
+            UT_CHECK(slow.throttle_gain == 1 && slow.moving_loss == 0);
             flights = {fast_sine(rig, 1, 2, 300, random), fast_sine(rig, 2, 1.5, 150, random),
                        fast_sine(rig, 3, 3, 250, random)};
             const Model m = fit_model(flights).model;
             for (auto value : {&Model::hover_rpm, &Model::terminal_velocity, &Model::tau_bottom,
-                               &Model::throttle_gain, &Model::throttle_gain_per_m})
+                               &Model::throttle_gain, &Model::moving_loss})
                 UT_CHECKF(std::fabs(m.*value / (rig.*value) - 1) < 0.1, "%.4f instead of %.4f",
                           m.*value, rig.*value);
         }
@@ -979,19 +998,24 @@ void test_fit() {
     UT_CASE("R4.6 the fitted model predicts runs it has not seen") {
         const auto& s = synthetic();
         double error = prediction_error(s.fit.model, s.holdout);
-        result("R4.6", "50 mm RMS over 2 s",
-               format("%.1f mm (rehearsal on synthetic data, not the rig)", error), error <= 50);
+        result("R4.6", "50 mm RMS over 2 s", format("%.1f mm on synthetic data", error),
+               error <= 50);
         Model wrong = s.fit.model;
         wrong.hover_rpm *= 1.2;
         UT_CHECK(prediction_error(wrong, s.holdout) > 50);
-        if (const char* rig = std::getenv("M4_RIG_DATASET")) {
+        auto on_the_rig = [](const std::vector<Run>& runs, const char* source) {
             std::vector<Run> training, holdout;
-            split_holdout(read_dataset(rig), 3, training, holdout);
-            double measured = prediction_error(fit_model(training, CONFIG.camera_delay_s).model,
-                                               holdout, CONFIG.camera_delay_s);
-            result("R4.6", "50 mm RMS over 2 s", format("%.1f mm on the rig's dataset", measured),
+            split_holdout(runs, 3, training, holdout);
+            const Model fitted = fit_model(training, CONFIG.camera_delay_s).model;
+            const double measured = prediction_error(fitted, holdout, CONFIG.camera_delay_s);
+            result("R4.6", "50 mm RMS over 2 s",
+                   format("%.1f mm on %s: %d runs kept back of %d", measured, source,
+                          int(holdout.size()), int(runs.size())),
                    measured <= 50);
-        }
+        };
+        on_the_rig(recorded_flights(), "the rig's flights of 30 December 2026");
+        if (const char* dataset = std::getenv("M4_RIG_DATASET"))
+            on_the_rig(read_dataset(dataset), "the dataset M4_RIG_DATASET");
     }
     UT_CASE("the fit says how far it can be trusted") {
         const FitResult& good = synthetic().fit;
@@ -1069,6 +1093,16 @@ void test_rig_log() {
         UT_CHECK(run.time.front() == 10 && run.height.front() == 510);
         UT_CHECK(std::fabs(run.wanted_rpm.front() - 2010) < 1e-6 &&
                  std::fabs(run.bottom_rpm.front() - 2020) < 1e-6);
+
+        // The rounded time stands still for a line now and then; the lines are 0.1 s apart anyway.
+        std::string rounded_times = capped + lines(10, 14);
+        rounded_times.replace(rounded_times.find("12.2,"), 5, "12.1,");
+        write_file(TEMP / "rig.log", rounded_times);
+        const Run whole = read_rig_log(TEMP / "rig.log", 5)[0].runs.at(0);
+        UT_CHECK(whole.time.size() == 40);
+        for (size_t i = 1; i < whole.time.size(); ++i)
+            UT_CHECKF(std::fabs(whole.time[i] - whole.time[i - 1] - 0.1) < 1e-6,
+                      "%.3f s then %.3f s", whole.time[i - 1], whole.time[i]);
     }
 }
 
@@ -1243,6 +1277,27 @@ void test_ghost_ball() {
                format("%.2f mm; %.2f mm", worst, after_restart),
                worst <= 15 && after_restart <= 5 && ghost.restarts > 10);
     }
+    UT_CASE("R4.9 the ghost ball follows a fast sine that is reported ten times a second") {
+        Random random(1);
+        const Run run = fast_sine(RIG_LIKE, 1, 2, 300, random);
+        GhostBall ghost(CONFIG, RIG_LIKE);
+        double sum = 0;
+        int count = 0;
+        for (size_t i = 0; i < run.time.size(); i += 10) {
+            Status s;
+            s.header = {"status", "m3", 1, rounded(1000 * run.time[i])};
+            s.height = run.height[i];
+            s.bottom_rpm = run.bottom_rpm[i];
+            const double height = *ghost.update(s);
+            if (run.time[i] >= 5) {  // the first height comes without a velocity
+                sum += (height - run.height[i]) * (height - run.height[i]);
+                ++count;
+            }
+        }
+        // 34 mm when the new throttle counts for the whole time between two reports.
+        const double error = std::sqrt(sum / count);
+        UT_CHECKF(error < 20, "%.1f mm", error);
+    }
     UT_CASE("rules of the ghost ball") {
         const Model model = SYNTHETIC_RIG;
         GhostBall ghost(CONFIG, model);
@@ -1330,20 +1385,23 @@ void test_model() {
                  m.acceleration(0, 0) == -GRAVITY);
         for (double a : {-12000.0, -500.0, 0.0, 800.0})
             UT_CHECK(std::fabs(m.acceleration(m.required_rpm(a, 120), 120) - a) < 1e-6);
-        // The same at every height when the throttle does not act in proportion, also below the
-        // lowest throttle; without throttle there is no air.
-        Model weak = m;
-        weak.throttle_gain = 0.4;
-        weak.throttle_gain_per_m = 0.5;
-        weak.check();
-        for (double height : {50.0, 500.0, 950.0}) {
-            UT_CHECK(weak.acceleration(0, 0, height) == -GRAVITY);
-            UT_CHECK(std::fabs(weak.acceleration(m.hover_rpm, 0, height)) < 1e-9);
-            for (double a : {-9000.0, -500.0, 0.0, 800.0}) {
-                const double rpm = weak.required_rpm(a, 120, height);
-                UT_CHECK(std::fabs(weak.acceleration(rpm, 120, height) - a) < 1e-6);
-            }
-        }
+        // The same when the throttle does not act in proportion and a moving ball loses air, also
+        // below the lowest throttle; without throttle there is no air.
+        Model rig = m;
+        rig.throttle_gain = 0.4;
+        rig.moving_loss = 0.07;
+        rig.check();
+        UT_CHECK(rig.acceleration(0, 0) == -GRAVITY);
+        UT_CHECK(std::fabs(rig.acceleration(m.hover_rpm, 0)) < 1e-9);
+        for (double v : {-1500.0, -700.0, 120.0, 900.0, 1500.0})
+            for (double a : {-9000.0, -500.0, 0.0, 800.0})
+                UT_CHECK(std::fabs(rig.acceleration(rig.required_rpm(a, v), v) - a) < 1e-6);
+        UT_CHECK(rig.loss(-700) == rig.loss(700) && rig.loss(5000) == rig.loss(1000));
+        for (const Model& x : {m, rig, RIG_LIKE})
+            for (double throttle : {0.4, 0.7, 0.97, 1.0, 1.03, 1.3, 2.5})
+                UT_CHECK(std::fabs(x.acceleration(throttle * x.hover_rpm,
+                                                  x.steady_velocity(throttle * x.hover_rpm))) <
+                         1e-6);
         // The motor's effect follows the throttle with the lag: 63 % of a change after tau_bottom.
         const Ball after = advance_ball(m, {500, 0, 0, 2800}, {2900, 0}, {2900, 0}, m.tau_bottom,
                                         CONFIG.rig, 0.01);
@@ -1366,7 +1424,7 @@ void test_model() {
                  [](Model& x) { x.terminal_velocity = -1; }, [](Model& x) { x.tau_bottom = 0; },
                  [](Model& x) { x.top_gain_rpm = -5; }, [](Model& x) { x.bottom_min_rpm = 3500; },
                  [](Model& x) { x.bottom_max_rpm = 2000; }, [](Model& x) { x.throttle_gain = 0; },
-                 [](Model& x) { x.throttle_gain_per_m = 2.5; },
+                 [](Model& x) { x.moving_loss = -0.1; },
                  [](Model& x) { x.assist_duty = {0, 700, 400, 1000}; },
                  [](Model& x) { x.assist_duty = {100, 400, 700, 1000}; },
                  [](Model& x) {
@@ -1459,6 +1517,8 @@ void test_files() {
         for (const auto& f : MODEL_FIELDS)
             UT_CHECK(again.*f.value == SYNTHETIC_RIG.*f.value);
         load_model(MODULE_DIR / "demo" / "model_parameters.json");
+        const Model rig = load_model(load_config().model_file);  // the one the programs use
+        UT_CHECK(rig.throttle_gain < 1 && rig.moving_loss > 0);
         for (const char* bad :
              {"{", "[]", "{\"model\":\"other\",\"version\":1}",
               "{\"model\":\"ultrasonik-plant\",\"version\":99}",

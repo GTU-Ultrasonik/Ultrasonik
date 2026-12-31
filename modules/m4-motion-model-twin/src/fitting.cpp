@@ -377,11 +377,18 @@ Vector height_difference(const Model& model, const Run& run, double start_height
         bottom_effect = rpm + (bottom_effect - rpm) *
                                   std::exp((run.time[i - 1] - run.time[i]) / model.tau_bottom);
     }
+    // The rig's logs have ten samples a second. A ball or a blower that answers faster than that
+    // needs smaller steps, or the replay swings up instead of settling.
+    const double fastest =
+        std::min({model.terminal_velocity / (2 * GRAVITY), model.tau_bottom, model.tau_top});
     Ball ball{start_height, start_velocity, run.top_power[begin], bottom_effect};
     for (size_t i = begin; i < end; ++i) {
         if (i > begin) {
             const Blowers applied{run.bottom_rpm[i - 1], run.top_power[i - 1]};
-            ball = rk4_step(model, ball, applied, applied, run.time[i] - run.time[i - 1]);
+            const double dt = run.time[i] - run.time[i - 1];
+            const int steps = std::max(1, static_cast<int>(std::ceil(dt / fastest)));
+            for (int step = 0; step < steps; ++step)
+                ball = rk4_step(model, ball, applied, applied, dt / steps);
         }
         if (std::isfinite(run.height[i]))
             out.push_back(ball.height - run.height[i]);
@@ -428,7 +435,7 @@ FitResult fit_model(const std::vector<Run>& measured, double camera_delay_s, con
         if (run.test == "flight")
             flown.insert(flown.end(), run.bottom_rpm.begin(), run.bottom_rpm.end());
     // Flights that only hold the ball or move it slowly fit almost any gain. A fast sine uses the
-    // whole range of the throttle: there the gain and the limits show.
+    // whole range of the throttle: there the gain, the loss of a moving ball and the limits show.
     bool whole_range = false;
     if (!flown.empty()) {
         const auto [least, most] = std::minmax_element(flown.begin(), flown.end());
@@ -468,7 +475,7 @@ FitResult fit_model(const std::vector<Run>& measured, double camera_delay_s, con
                                {&Model::tau_bottom, "tau_bottom_s", 0.02, 1}};
     if (whole_range) {
         wanted.push_back({&Model::throttle_gain, "throttle_gain", 0.1, 3, 0.5});
-        wanted.push_back({&Model::throttle_gain_per_m, "throttle_gain_per_m", -5, 5, 0.1});
+        wanted.push_back({&Model::moving_loss, "moving_loss_at_1_m_s", 0, 1, 0.05});
     }
     auto uses_top = [](const Run& r) {
         return *std::max_element(r.top_power.begin(), r.top_power.end()) > 0;
@@ -589,18 +596,23 @@ double prediction_error(const Model& model, const std::vector<Run>& runs, double
             if (end - begin < 5 || start.empty())
                 continue;
             // The model flies the first moment from a guess; the straight line through what it is
-            // off by corrects the guess.
+            // off by corrects the guess. The air slows a wrong velocity down within that moment, so
+            // one line corrects only a part of it: again until nothing changes.
             double height = first_height(run, begin), velocity = first_velocity(model, run, begin);
-            const Vector off = height_difference(model, run, height, velocity, begin, start_end);
-            double mean_off = 0, mean_t = 0;
-            for (size_t i = 0; i < off.size(); ++i) {
-                start[i].second = off[i];
-                mean_off += off[i] / off.size();
-                mean_t += start[i].first / 1000.0 / off.size();
+            double velocity_off = 1e9;
+            for (int round = 0; round < 20 && std::fabs(velocity_off) > 1; ++round) {
+                const Vector off =
+                    height_difference(model, run, height, velocity, begin, start_end);
+                double mean_off = 0, mean_t = 0;
+                for (size_t i = 0; i < off.size(); ++i) {
+                    start[i].second = off[i];
+                    mean_off += off[i] / off.size();
+                    mean_t += start[i].first / 1000.0 / off.size();
+                }
+                velocity_off = velocity_from_heights(start);
+                height -= mean_off - velocity_off * mean_t;
+                velocity -= velocity_off;
             }
-            const double velocity_off = velocity_from_heights(start);
-            height -= mean_off - velocity_off * mean_t;
-            velocity -= velocity_off;
             for (double error : height_difference(model, run, height, velocity, begin, end)) {
                 sum += error * error;
                 ++count;

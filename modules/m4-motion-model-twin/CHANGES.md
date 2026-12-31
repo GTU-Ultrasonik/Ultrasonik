@@ -1,3 +1,25 @@
+# Changes: the model of the real rig (December 2026)
+
+Until now the model was fitted to synthetic data. Now it comes from the flights of the rig with the
+brushless motor and the cap on the tube. No message and no other module is changed.
+
+- **`m4 rig-log`** turns the logs that `scripts/rig/start_rig.sh` saves into the dataset for `m4 fit`.
+- **Two new numbers in the model.** `throttle_gain`: 1 % more throttle gives about 0.4 % more air on the
+  rig, not 1 %. `moving_loss_at_1_m_s`: a moving ball gets less air, 7 % at 1 m/s; it fills most of the
+  tube and probably pushes the air like a piston. For one day the model had a gain that grew with the
+  height instead (`throttle_gain_per_m`); it described the flights less well.
+- **R4.6 is measured on the real rig:** 20.9 mm where 50 mm are allowed, on 84 runs kept back of 253
+  (`reports/archive/2026-12-31_rig_model`). The test flies these runs again in every CI run.
+- **`config/rig_model.json`** is the model that `m4 trajectory` and `m4 model` use. `m4 fit` writes to
+  `data/model_parameters.json` as before, so a fit of synthetic data no longer takes its place.
+- **The ghost ball** learns the slow drift of the throttle that carries the ball, and takes the throttle
+  between two messages as a straight line. On the six recorded flights it is 14.6 mm off and never has
+  to start again; with the model and the steps of the day before it was 28.8 mm.
+- **Two errors of the measurement repaired:** the start velocity of a prediction was corrected only once
+  and not until it settles, and two lines of a log with the same rounded time moved the ones after them.
+
+---
+
 # Changes: the hand in the twin (December 2026)
 
 Hand mode (M2) moves the ball to the height of a hand beside the tube. So far only M2's own window

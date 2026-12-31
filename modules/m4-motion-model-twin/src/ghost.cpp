@@ -53,8 +53,9 @@ std::optional<double> GhostBall::update(const Status& status) {
         const double gap = last_->height ? *last_->height - ball->height : 0;
         drift_ += gap / (time * time) * dt;
         ball->height += (drift_ + 2 * gap / time) * dt;
-        const Blowers applied{status.bottom_rpm, last_->top_power};
-        ball = advance_ball(model_, *ball, applied, applied, dt, config_.rig, config_.max_step_s);
+        const Blowers from{last_->bottom_rpm, last_->top_power};
+        const Blowers to{status.bottom_rpm, last_->top_power};
+        ball = advance_ball(model_, *ball, from, to, dt, config_.rig, config_.max_step_s);
         if (status.height && std::fabs(ball->height - *status.height) > config_.reset_gap)
             restart(status);
     } else {

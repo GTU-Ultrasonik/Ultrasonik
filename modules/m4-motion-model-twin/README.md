@@ -30,7 +30,7 @@ The tests take about a minute (the target stream and the ghost ball run in real 
 `reports/test_report.md` with the measured value of every requirement.
 
 - `M4_LONG=1` uses the durations of the documentation (10 minutes of targets).
-- `M4_RIG_DATASET=FILE` also checks R4.6 on the dataset measured on the rig.
+- `M4_RIG_DATASET=FILE` also checks R4.6 on another dataset of the rig (`m4 rig-log`).
 - R4.11 opens the twin's window for 10 s; on a computer without a screen it is reported as UNDECIDED.
 
 ## Run
@@ -50,17 +50,30 @@ m4 receive                                plays the control board: prints the ta
 
 How to write scenarios: [demo/COMMANDS.md](demo/COMMANDS.md).
 
-### Dataset from the rig's flight logs
+### The rig's model
 
-`scripts/rig/start_rig.sh` saves every flight in `~/ucuslar`. `m4 rig-log ~/ucuslar/*.log` makes the
-dataset for `m4 fit` from them. It leaves out flights without the cap on the tube, flights in which M1
-was silent for a while and flights that a fault stopped, and prints the reason for each.
+`config/rig_model.json` is the model of the real rig: the trajectory program plans with it and the model
+program flies the ghost ball with it. It was fitted to the flights of 30 December 2026
+(`reports/archive`) and predicts flights it has not seen 21 mm RMS off over 2 s, where R4.6 allows
+50 mm: [the numbers and a picture](reports/archive/2026-12-31_rig_model/README.md).
 
-The logs must include a fast sine (`sinir 30 50` on the board): it uses the whole throttle, and only
-that shows how strongly the throttle acts on the air (`throttle_gain`, `throttle_gain_per_m`). Without
-one the fit takes the air as proportional to the throttle, which is good enough for slow flights only.
-M3's simulator reads only `hover_rpm`, `terminal_velocity_mm_s` and `tau_bottom_s` of the model file: a
-file with a `throttle_gain` other than 1 gives it a ball that answers too strongly.
+After a change of the rig (motor, cap, tube, ball) fit a new one. `scripts/rig/start_rig.sh` saves every
+flight in `~/ucuslar`:
+
+```
+m4 rig-log ~/ucuslar/*.log
+m4 fit --dataset data/rig_dataset.csv --out config/rig_model.json
+```
+
+`m4 rig-log` leaves out flights without the cap on the tube, flights in which M1 was silent for a while
+and flights that a fault stopped, and prints the reason for each. The logs must include a fast sine
+(`sinir 30 50` on the board): it uses the whole throttle, and only that shows how strongly the throttle
+acts on the air (`throttle_gain`) and what a moving ball loses (`moving_loss_at_1_m_s`). Without one the
+fit takes the air as proportional to the throttle, which is good enough for slow flights only.
+
+M3's simulator reads only `hover_rpm`, `terminal_velocity_mm_s` and `tau_bottom_s` of a model file. Give
+it the file of the synthetic rig (`m4 demo-data` writes `data/model_parameters.json`): with the rig's
+numbers alone its ball would answer too strongly.
 
 ### Twin
 
@@ -95,8 +108,9 @@ code that sends a command.
 
 ### Twin for a web page
 
-The same twin, also in C++, compiled to WebAssembly for a box of a page such as the dashboard's. The
-build needs clang (as M5's dashboard does) and writes one folder:
+The same twin, also in C++, compiled to WebAssembly for a box of a page. M5's dashboard shows it:
+`cmake --build build --target studio` in the repository's root folder builds both and puts them together.
+On its own (needs clang, as M5's dashboard does):
 
 ```
 cmake --build --preset default --target m4_twin_web
@@ -105,9 +119,7 @@ build/web/twin/twin.wasm    the twin
 build/web/twin/*.otf        its font (Helvetica)
 ```
 
-It shows the hand as well, without its shadow on the board. M4 does not put the files anywhere. To show them in M5's dashboard, copy the folder `twin` into the folder the
-gateway serves (`src/dashboard/dist/`, after `npm run build`); the dashboard looks for `twin/twin.js`
-there and needs no change. Any other page can use them like this:
+It shows the hand as well, without its shadow on the board. Any other page can use the folder like this:
 
 ```js
 const { mount } = await import("./twin/twin.js");
@@ -228,7 +240,8 @@ address works too.
 | R4.13 | runs alone on Windows and Linux | CI |
 | Hand (no ID yet) | the ball follows the simulated hand; the twin shows the hand at the measured height | `tests/test_m4.cpp` |
 
-R4.6 is a rig-level requirement: until the rig's dataset exists it is only rehearsed on synthetic data.
+R4.6 is measured on the real rig's flights of 30 December 2026: every third run is kept back from the
+fit and predicted.
 
 ## Compared with the Python version
 

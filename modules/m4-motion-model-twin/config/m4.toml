@@ -81,10 +81,11 @@ centre_step_share = 0.10
 frequency_ramp_share = 0.05
 
 [model]
-# Model parameter file written by the fitting program and read by the trajectory and
-# model programs. Without it the trajectory program runs on built-in values and the
-# model program sends no ghost ball.
-parameter_file = "data/model_parameters.json"
+# The model of the rig that the trajectory and model programs use: `m4 fit` made it from the
+# flights of the rig. After a change of the rig (motor, cap, tube) fit a new one, see README.
+# Without the file the trajectory program runs on built-in values and the model program sends no
+# ghost ball.
+parameter_file = "config/rig_model.json"
 # How late the camera height arrives (camera + filter of M2, measured by M2 in R2.1/R2.10).
 # The fit moves the heights back by this much; left at 0 the delay would end up hidden in the
 # fitted coefficients. 0 until M2 has measured it.

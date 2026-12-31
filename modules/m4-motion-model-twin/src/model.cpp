@@ -5,17 +5,10 @@ namespace m4 {
 void Model::check() const {
     for (const auto& field : MODEL_FIELDS) {
         double value = this->*field.value;
-        if (field.value == &Model::throttle_gain_per_m)
-            continue;  // checked below, may be negative
-        bool may_be_zero = field.value == &Model::top_gain_rpm;
+        bool may_be_zero =
+            field.value == &Model::top_gain_rpm || field.value == &Model::moving_loss;
         if (!std::isfinite(value) || value < 0 || (value == 0 && !may_be_zero))
             throw Error(format("%s must be a positive number, got %g", field.name, value));
-    }
-    if (!(gain(0) > 0 && gain(1000) > 0)) {
-        throw Error(
-            format("more throttle must give more air at every height, got throttle_gain %g "
-                   "and throttle_gain_per_m %g",
-                   throttle_gain, throttle_gain_per_m));
     }
     if (!(bottom_min_rpm < hover_rpm && hover_rpm < bottom_max_rpm)) {
         throw Error(
