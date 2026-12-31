@@ -92,14 +92,14 @@ struct Heights {  // the last samples, oldest first
     }
     // On the line between two samples that are close together; otherwise the last one is held, so
     // the twin never shows motion that was not measured.
-    bool at(double t, double max_age, float& mm) const {
+    bool at(double t, double max_age, float& mm, double close = DELAY_MS) const {
         int i = count - 1;
         while (i >= 0 && sample[i].time > t)
             --i;
         if (i < 0 || t - sample[i].time > max_age)
             return false;
         mm = float(sample[i].mm);
-        if (i + 1 < count && sample[i + 1].time - sample[i].time <= DELAY_MS) {
+        if (i + 1 < count && sample[i + 1].time - sample[i].time <= close) {
             mm += float((sample[i + 1].mm - sample[i].mm) * (t - sample[i].time) /
                         (sample[i + 1].time - sample[i].time));
         }
@@ -116,11 +116,11 @@ struct State {  // the newest status
     bool game = false;
     bool in_zone = false;
     char state[16] = "", mode[16] = "", reason[24] = "";
-    float target = 0, rpm = 0, top_power = 0;
+    float rpm = 0, power = 0, top_power = 0;
     int phase = -1, zone = 0, score = 0;
 };
 
-KEPT Heights camera_heights{}, ghost_heights{}, hand_heights{};
+KEPT Heights camera_heights{}, ghost_heights{}, hand_heights{}, targets{};
 double hand_mode_at = -1e9;  // the last message that M2 sent in hand mode
 KEPT State status;
 double last_rx = -1, last_arrival = -1e9;
@@ -150,7 +150,7 @@ void take(const uj_doc* d, double rx, int m, double now) {
     if (!height && !ghost && !state_of_m3)
         return;  // the gateway's own messages say nothing about the rig
     if (rx < last_rx - RESTART_BACKSTEP_MS) {  // the gateway started again, or a replay began anew
-        camera_heights.count = ghost_heights.count = hand_heights.count = 0;
+        camera_heights.count = ghost_heights.count = hand_heights.count = targets.count = 0;
         hand_mode_at = -1e9;
         status = {};
         offset_now = offset_before = 1e18;
@@ -188,8 +188,11 @@ void take(const uj_doc* d, double rx, int m, double now) {
             s.reason[0] = 0;
         if (uj_str(d, field("mode"), s.mode, sizeof s.mode) < 0)
             s.mode[0] = 0;
-        s.has_target = yes("target_valid") && number("target_mm", s.target);
+        s.has_target = yes("target_valid") && number("target_mm", mm);
+        if (s.has_target)
+            targets.add(rx, mm);
         number("rpm", s.rpm);
+        number("bottom_power_pm", s.power);
         number("top_power_pm", s.top_power);
         s.game = uj_str_eq(d, field("mode"), "game");
         if (s.game) {
@@ -306,8 +309,8 @@ void look(Vec target, float seen, int w, int h, const float* ball) {
 // --- The picture ---------------------------------------------------------------------------------
 
 struct Picture {
-    bool has_ball, has_ghost, data, has_hand, hand_mode;
-    float ball, ghost, hand;
+    bool has_ball, has_ghost, has_target, data, has_hand, hand_mode;
+    float ball, ghost, target, hand;
     float hand_cover;  // 0 to 1: a hand that comes or goes fades
 };
 
@@ -420,9 +423,9 @@ void draw_numbers(const Picture& picture) {
         row("Hand", picture.has_hand ? text.centimetres(picture.hand) + " cm" : text + "no hand",
             LILAC);
     }
-    if (picture.data && status.has_target) {
+    if (picture.has_target) {
         Text text;
-        row("Target", text.centimetres(status.target) + " cm", ORANGE_BALL);
+        row("Target", text.centimetres(picture.target) + " cm", ORANGE_BALL);
     }
     if (picture.has_ghost) {
         Text text;
@@ -430,7 +433,7 @@ void draw_numbers(const Picture& picture) {
     }
     if (!picture.data || !status.known)
         return;
-    row("Bottom blower", Text{} + int(status.rpm) + " rpm", 0);
+    row("Bottom blower", Text{} + int(status.power / 10 + 0.5f) + " %", 0);
 }
 
 uj_tok tokens[16384];
@@ -520,6 +523,8 @@ EXPORT void twin_draw(int w, int h, double now) {
         picture.has_ball = camera_heights.at(t, NO_DATA_AFTER_MS, picture.ball);
         picture.has_ghost =
             status.flying && ghost_heights.at(t, GHOST_HIDE_AFTER_MS, picture.ghost);
+        // Over USB the board reports ten times a second, over Wi-Fi thirty times.
+        picture.has_target = status.has_target && targets.at(t, NO_DATA_AFTER_MS, picture.target, 200);
         constexpr int LOOKS = 12;
         constexpr double FADES_MS = 240;
         float mm = 0;
@@ -538,10 +543,10 @@ EXPORT void twin_draw(int w, int h, double now) {
     Moving now_shown{};
     now_shown.has_ball = picture.has_ball;
     now_shown.has_ghost = picture.has_ghost;
-    now_shown.has_target = picture.data && !status.fault && status.has_target;
+    now_shown.has_target = picture.has_target && !status.fault;
     now_shown.ball = picture.ball;
     now_shown.ghost = picture.ghost;
-    now_shown.target = status.target;
+    now_shown.target = picture.target;
     now_shown.bottom_angle = bottom_angle;
     now_shown.phase = status.phase;
     now_shown.zone = status.zone;
