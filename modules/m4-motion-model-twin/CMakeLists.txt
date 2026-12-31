@@ -50,7 +50,8 @@ endif()
 # ---- the m4 program
 
 add_library(m4_core STATIC src/model.cpp src/config.cpp src/messages.cpp src/trajectory.cpp
-  src/ghost.cpp src/fitting.cpp src/rig_log.cpp src/programs.cpp src/net.cpp standins/simulation.cpp)
+  src/ghost.cpp src/fitting.cpp src/rig_log.cpp src/programs.cpp src/board.cpp
+  src/net.cpp standins/simulation.cpp)
 target_include_directories(m4_core PUBLIC src standins)
 target_compile_features(m4_core PUBLIC cxx_std_17)
 target_compile_definitions(m4_core PUBLIC M4_MODULE_DIR="${M4_DIR}")

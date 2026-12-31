@@ -62,11 +62,12 @@ usable_max_mm = 800.0
 # Frequency range offered. The highest value is replaced by the measured limit of the rig.
 frequency_min_hz = 0.02
 frequency_max_hz = 0.5
-# Fastest wave. M3 moves its target at most this fast on the rig (esp32_rig, target_rate_mm_s): a
-# faster wave would be accepted here and cut off there, and the ball would not follow it. 0 = no
-# limit. A step of the centre may be faster: M3 then takes a little longer to arrive. At 0.1 Hz a
-# sine of 150 mm needs 94 mm/s; at 0.2 Hz (the start value) it needs 188 mm/s and is refused.
-wave_speed_max_mm_s = 100.0
+# Fastest wave; 0 = no limit. With the cap on the tube M3 moves its target at up to 400 mm/s and with
+# 1 m/s^2 (esp32_rig, m3_move). Up to 300 mm/s the ball of the simulated rig keeps at least 85 % of a
+# wave's height. A sine of 150 mm needs 188 mm/s at 0.2 Hz, the start values. Without the cap, or
+# after `hizli 0` on the board, M3 moves its target at 100 mm/s: write 100 here then. A step of the
+# centre may be faster: M3 takes a little longer to arrive.
+wave_speed_max_mm_s = 300.0
 # Rise time divided by fall time of the asymmetric wave.
 rise_fall_ratio_min = 0.1
 rise_fall_ratio_max = 10.0

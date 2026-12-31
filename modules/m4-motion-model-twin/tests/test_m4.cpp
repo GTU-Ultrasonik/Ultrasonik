@@ -9,7 +9,7 @@
 #include <sstream>
 #include <thread>
 
-#include "programs.hpp"
+#include "board.hpp"
 #include "rig_log.hpp"
 #include "hand.hpp"
 #include "remote.hpp"
@@ -106,6 +106,27 @@ double time_of_phase(const Trajectory& trajectory, double cycles, double low, do
         (trajectory.phase(middle) < cycles ? low : high) = middle;
     }
     return (low + high) / 2;
+}
+
+std::vector<std::string> lines_of(const fs::path& path) {
+    std::istringstream file(read_file(path));
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(file, line);)
+        lines.push_back(line);
+    return lines;
+}
+
+// What the contract's validator finds wrong with a message.
+int problems_in(const std::string& message) {
+    static uj_tok tokens[4096];
+    uj_doc doc;
+    uc_problem found[4];
+    if (uj_parse(&doc, message.data(), message.size(), tokens, 4096) != UJ_OK)
+        return 1;
+    const int count = uc_validate(&doc, 0, found, 4);
+    if (count)
+        printf("    %s: %s\n", message.c_str(), found[0].text);
+    return count;
 }
 
 // Runs one of the two programs on free ports; the test plays the other modules on `gateway` and
@@ -900,16 +921,19 @@ Run fast_sine(const Model& motor, int number, double period_s, double amplitude,
     return run;
 }
 
-// The flights of the real rig in reports/archive, as `m4 rig-log` cuts them into runs. The build
-// unpacks them.
-std::vector<Run> recorded_flights() {
+// The logs of the real rig in reports/archive. The build unpacks them.
+std::vector<fs::path> rig_logs() {
     std::vector<fs::path> logs;
     for (auto& entry : fs::recursive_directory_iterator(fs::u8path(M4_RIG_FLIGHTS)))
         if (entry.path().extension() == ".log")
             logs.push_back(entry.path());
     std::sort(logs.begin(), logs.end());
+    return logs;
+}
+
+std::vector<Run> recorded_flights() {  // as `m4 rig-log` cuts them into runs
     std::vector<Run> runs;
-    for (const fs::path& log : logs)
+    for (const fs::path& log : rig_logs())
         for (const RigFlight& flight : read_rig_log(log, 5))
             if (flight.problem.empty())
                 runs.insert(runs.end(), flight.runs.begin(), flight.runs.end());
@@ -1298,6 +1322,60 @@ void test_ghost_ball() {
         const double error = std::sqrt(sum / count);
         UT_CHECKF(error < 20, "%.1f mm", error);
     }
+    UT_CASE("R4.9 the ghost ball stays with the ball of the rig's recorded flights") {
+        const Model model = load_model(load_config().model_file);
+        double sum = 0;
+        int count = 0, jumps = 0;
+        for (const fs::path& log : rig_logs()) {
+            BoardText board;
+            GhostBall ghost(CONFIG, model);
+            for (const std::string& line : lines_of(log)) {
+                if (!board.read(line, 0))
+                    continue;
+                const int before = ghost.restarts;
+                const auto height = ghost.update(board.status);
+                if (!height || board.status.state != "run")
+                    continue;
+                sum += std::pow(*height - *board.status.height, 2);
+                ++count;
+                jumps += ghost.restarts - before;
+            }
+        }
+        const double error = std::sqrt(sum / count);
+        result("R4.9", "25 mm on the recorded flights, no jump",
+               format("%.1f mm RMS in %d s, %d jumps", error, count / 10, jumps),
+               error <= 25 && jumps == 0);
+    }
+    UT_CASE("R4.9 thirty heights a second when the board reports only ten times") {
+        Random random(2);
+        const Run run = fast_sine(RIG_LIKE, 1, 4, 200, random);
+        save_model(TEMP / "rig_like.json", RIG_LIKE, "test");
+        Running<ModelProgram> live(TEMP / "rig_like.json");
+        GhostBall offline(CONFIG, RIG_LIKE);
+        std::vector<Arrival> arrivals;
+        double worst = 0;
+        const auto start = Clock::now();
+        for (size_t i = 0; i < 400; i += 10) {
+            Status s;
+            s.header = {"status", "m3", 1, rounded(1000 * run.time[i])};
+            s.height = run.height[i];
+            s.bottom_rpm = run.bottom_rpm[i];
+            live.board.send(write_status(s), "127.0.0.1", live.program.port());
+            collect(live.gateway, arrivals,
+                    10 * i + 100 -
+                        std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+            if (i == 10)
+                arrivals.clear();  // two reports tell how often the board reports
+            // The way of the ball in the next 70 ms.
+            const double now = *offline.update(s), way = run.height[i + 7] - run.height[i];
+            if (i >= 200)
+                worst = std::max(worst, std::fabs(*offline.ahead(0.07) - now - way));
+        }
+        const Stream stream = stream_of(arrivals);
+        UT_CHECKF(std::fabs(stream.rate - 30) < 0.5 && stream.largest_gap < 50,
+                  "%.1f per second, largest gap %.0f ms", stream.rate, stream.largest_gap);
+        UT_CHECKF(worst < 8, "%.1f mm", worst);
+    }
     UT_CASE("rules of the ghost ball") {
         const Model model = SYNTHETIC_RIG;
         GhostBall ghost(CONFIG, model);
@@ -1311,8 +1389,10 @@ void test_ghost_ball() {
             return ghost.update(s);
         };
         const double hover = model.hover_rpm;
-        UT_CHECK(!update(0, "idle", 20, 0));
-        UT_CHECK(update(33, "launch", 20, hover) == 20.0);
+        UT_CHECK(!update(-990, "idle", 20, 0));
+        // Until the ball lifts the ghost ball lies on the grille with it, at any throttle.
+        for (int i = 1; i <= 30; ++i)
+            UT_CHECK(update(33 * i - 990, "launch", 20, 1.1 * hover) == 20.0);
         UT_CHECK(!update(66, "fault", 500, hover));
         UT_CHECK(update(100, "run", 500, hover) == 500.0);
         UT_CHECK(std::fabs(*update(133, "run", 590, hover) - 500) <
@@ -1437,28 +1517,215 @@ void test_model() {
     }
 }
 
-std::vector<std::string> lines_of(const fs::path& path) {
-    std::istringstream file(read_file(path));
-    std::vector<std::string> lines;
-    for (std::string line; std::getline(file, line);)
-        lines.push_back(line);
-    return lines;
+// --- The rig's board over USB --------------------------------------------------------------------
+
+// What the board prints every 3 s on the ground.
+std::string ground_line(const char* state, int with_ball = 60, const char* mode = "el") {
+    return format(
+        "KAMERA: saniyede 60 yukseklik, %d tanesinde top var, top 2.1 cm, bozuk 0 | M1: hazir | "
+        "M3: %s | denge 1082.80 us | kapak oto | M1 saniyede 100 mesaj, bozuk 0 | mod %s, dugme 38 "
+        "cm",
+        with_ball, state, mode);
+}
+const char* const LIFTED = "TOP KALKTI, gaz 1104.50 us, denge 1102.00 us alindi, KAPAKLI ayari";
+
+void test_board_text() {
+    UT_CASE("what the rig's board prints becomes the contract's status") {
+        BoardText board;
+        const Status& s = board.status;
+        UT_CHECK(board.read("M3 FIRCASIZ MOTOR, SURUM 22 SINIR. Komutlar: basla, dur", 0));
+        const long long session = s.header.session;
+        UT_CHECK(board.read(ground_line("fault"), 10));
+        UT_CHECK(s.state == "fault" && s.fault == "power_up" && s.height == 21.0);
+        UT_CHECK(board.read(ground_line("idle", 0), 3010));  // the camera does not see the ball
+        UT_CHECK(s.state == "idle" && s.fault == "none" && !s.height && !s.target);
+        UT_CHECK(s.header.t_ms == 3010 && board.may_be_silent());
+
+        UT_CHECK(board.read("KALKIS: fan hizlaniyor, top 2.1 cm'de duruyor.", 4000));
+        UT_CHECK(s.state == "launch" && !board.takes_targets());
+        UT_CHECK(board.read("13.1,500,19,1087.04,1087.05,1085.80", 6000));
+        UT_CHECK(s.state == "launch" && s.target == 500.0 && s.height == 19.0);
+        UT_CHECK(!board.may_be_silent());
+        UT_CHECK(board.read(LIFTED, 6010));
+        UT_CHECK(s.state == "run" && board.takes_targets());
+        UT_CHECK(board.read("13.2,120,23,1104.50,1104.40,1102.00\r", 6100));
+        UT_CHECK(std::fabs(*s.wanted_rpm - 2090) < 1e-6 && std::fabs(s.bottom_rpm - 2088) < 1e-6 &&
+                 std::fabs(s.bottom_power - 348) < 1e-6);
+        // The printed time stands still or jumps now and then; the lines are 100 ms apart anyway.
+        for (const char* time : {"13.3", "13.3", "13.5", "13.6"}) {
+            const long long before = s.header.t_ms;
+            UT_CHECK(board.read(std::string(time) + ",300,310,1100.00,1100.00,1102.00", 6200));
+            UT_CHECKF(std::llabs(s.header.t_ms - before - 100) <= 1, "%lld ms",
+                      s.header.t_ms - before);
+        }
+        UT_CHECK(!board.read("13.7,300,3101100.00,1100.00,1102.00", 6300));  // damaged on the way
+
+        const std::pair<const char*, const char*> ends[] = {
+            {"UCUS DURDU: kamera topu 0.2 saniye goremedi. M1: calisiyor", "no_height"},
+            {"UCUS DURDU: M1'den ses kesildi. M1: SES YOK", "fan_state_lost"},
+            {"UCUS DURDU: M1 ariza verdi. M1: ARIZA (ic kontrol)", "m1_fault"},
+            {"UCUS DURDU: acil durdurma. M1: E-STOP", "estop"},
+            {"UCUS DURDU: top 35 saniyede kalkmadi. M1: hazir", "launch_failed"},
+            {"UCUS DURDU: top tepede kaldi", "none"},
+            {"DURDU (dugme)", "none"},
+            {"DURDU", "none"}};
+        for (auto [line, fault] : ends) {
+            const int stops = board.stops;
+            const std::string state = std::string(fault) == "none" ? "idle" : "fault";
+            board.read(LIFTED, 7000);
+            board.read("14.0,300,310,1100.00,1100.00,1102.00", 7010);
+            UT_CHECK(board.read(line, 7020) && board.stops == stops + 1);
+            UT_CHECKF(s.state == state && s.fault == fault, "%s: %s", line, s.fault.c_str());
+            UT_CHECK(!s.target && s.bottom_rpm == 0 && !board.takes_targets());
+            board.read(ground_line(state.c_str()), 9000);
+            UT_CHECK(s.state == state && s.fault == fault);  // until the next flight
+        }
+        UT_CHECK(s.header.session == session);
+        board.read("2.0,500,20,1080.00,1080.00,1082.80", 9100);  // it has restarted
+        UT_CHECK(s.header.session != session && s.header.t_ms < 2100);
+    }
+    UT_CASE("the target is the dashboard's only when nobody at the rig moves the ball") {
+        BoardText board;
+        for (const char* own : {"MOD DUGME", "OLCUM BASLADI: 80 cm, 2 dakika 12 saniye surer",
+                                "KIYAS: sertlik 100", "SINUS: 35-65 cm, tur 3.00 s ile basliyor",
+                                "SINIR ARANIYOR: 20-80 cm, tur 3.02 s ile basliyor"}) {
+            board.read(LIFTED, 0);
+            board.read("HEDEF 50 cm", 0);
+            UT_CHECK(board.takes_targets() && board.target_cm == 50);
+            board.read(own, 0);
+            UT_CHECKF(!board.takes_targets(), "%s", own);
+            board.read("MOD EL", 0);
+            UT_CHECK(board.takes_targets() && board.target_cm == 0);  // it may be elsewhere now
+        }
+        board.read(ground_line("idle", 60, "dugme"), 0);
+        board.read(LIFTED, 0);
+        UT_CHECK(!board.takes_targets());
+    }
+}
+
+void test_board_program() {
+    UT_CASE("over USB the rig's board gets targets and Stop, and its own word is the answer") {
+        const fs::path log = TEMP / "board.log", port = TEMP / "board_port";
+        write_file(log, ground_line("fault") + "\n");
+        write_file(port, "");
+        UdpSocket gateway{"127.0.0.1", 0}, trajectory{"127.0.0.1", 0}, model{"127.0.0.1", 0};
+        Config config = CONFIG;
+        config.control_board_port = 0;
+        config.gateway_port = gateway.port();
+        config.trajectory_port = trajectory.port();
+        config.model_port = model.port();
+        BoardProgram program(config, log, port);
+        std::atomic<bool> stop{false};
+        std::thread thread([&] { program.run(stop); });
+
+        std::ofstream board(log, std::ios::app | std::ios::binary);
+        auto prints = [&](const std::string& line) {
+            board << line << "\r\n" << std::flush;
+        };
+        int bad = 0;
+        std::vector<Ack> acks;
+        std::optional<Status> status;
+        auto listen = [&](double ms) {
+            std::vector<Arrival> arrivals;
+            acks.clear();
+            collect(gateway, arrivals, ms);
+            for (auto& [when, datagram] : arrivals) {
+                bad += problems_in(datagram);
+                const Json message(datagram);
+                if (read_header(message).type == "ack")
+                    acks.push_back(read_ack(message));
+                else
+                    status = read_status(message);
+            }
+            return int(arrivals.size());
+        };
+        auto lines_typed = [&](const std::string& words) {
+            const auto lines = lines_of(port);
+            return std::count(lines.begin(), lines.end(), words);
+        };
+        auto target = [&](double height) {
+            gateway.send(write_target_points(1, 0, {{0, 500, 0, 0}, {200, height, 0, 0}}),
+                         "127.0.0.1", program.port());
+        };
+        int requests = 0;
+        auto answer_to = [&](const std::string& command) {
+            gateway.send(format("{\"type\":\"command\",\"src\":\"m5\",\"session\":1,\"t\":0,"
+                                "\"request_id\":%d,\"cmd\":%s}",
+                                ++requests, command.c_str()),
+                         "127.0.0.1", program.port());
+            listen(100);
+            return acks.size() == 1 && acks[0].request_id == requests ? acks[0].reason
+                                                                      : std::string("no answer");
+        };
+
+        UT_CHECK(listen(300) == 0);  // what it said before is not news
+        prints(ground_line("idle"));
+        const int repeated = listen(1200);
+        UT_CHECKF(repeated == 3, "%d", repeated);  // at once and every 0.5 s
+        UT_CHECK(status && status->state == "idle" && status->height == 21.0);
+        std::vector<Arrival> copies;
+        collect(trajectory, copies, 50);
+        collect(model, copies, 50);
+        UT_CHECK(copies.size() == 6);
+
+        target(604);
+        listen(100);
+        UT_CHECK(read_file(port).empty());  // not before the ball flies
+        prints("KALKIS: fan hizlaniyor, top 2.1 cm'de duruyor.");
+        prints(LIFTED);
+        prints("13.1,500,510,1100.50,1101.00,1100.00");
+        listen(600);
+        UT_CHECK(status->state == "run" && status->height == 510.0);
+        // Without an answer it is typed three times, then only once a second.
+        UT_CHECKF(lines_typed("hedef 60") == 3, "%d", int(lines_typed("hedef 60")));
+        prints("HEDEF 60 cm");
+        listen(1100);
+        UT_CHECK(lines_typed("hedef 60") == 3);
+        for (auto [height, words, confirmed] :
+             {std::tuple<double, const char*, const char*>{655, "hedef 66", "HEDEF 66 cm"},
+              {900, "hedef 80", "HEDEF 80 cm"},
+              {100, "hedef 15", "HEDEF 15 cm"}}) {
+            target(height);
+            listen(60);
+            prints(confirmed);
+            listen(200);
+            UT_CHECKF(lines_typed(words) == 1, "%s", words);
+        }
+
+        // The motor is started with the button at the rig, the gains are in the firmware.
+        UT_CHECK(answer_to("\"start\"") == "unknown_command");
+        UT_CHECK(answer_to("\"reset\"") == "unknown_command");
+        UT_CHECK(answer_to("\"set\",\"param\":\"kp\",\"value\":10") == "read_only");
+        UT_CHECK(answer_to("\"mode\",\"mode\":\"game\"") == "wrong_mode");
+        UT_CHECK(answer_to("\"mode\",\"mode\":\"wave\"") == "ok");
+        prints("13.2,500,510,1100.50,1101.00,1100.00");
+        listen(100);
+        UT_CHECK(status->mode == "wave");
+
+        UT_CHECK(answer_to("\"stop\"") == "no answer");  // the board has not said anything yet
+        UT_CHECK(lines_typed("dur") >= 1);
+        prints("DURDU");
+        listen(100);
+        UT_CHECK(acks.size() == 1 && acks[0].accepted && acks[0].request_id == requests);
+        UT_CHECK(status->state == "idle");
+        const auto asked = lines_typed("dur");
+        listen(300);
+        UT_CHECK(lines_typed("dur") == asked);
+        UT_CHECK(bad == 0);
+        stop = true;
+        thread.join();
+        UT_CHECK(contains(read_file(port), "\nhedef 60\n\nhedef 60\n"));
+        UT_CHECK(contains(error_of([&] { BoardProgram(config, log, TEMP / "no_port"); }),
+                          "cannot write to"));
+        UT_CHECK(!fs::exists(TEMP / "no_port"));
+        UT_CHECK(
+            contains(error_of([&] { BoardProgram(config, TEMP / "no.log", ""); }), "cannot read"));
+    }
 }
 
 // The shared validators of the contract look at everything M4 writes.
 void test_contract() {
     UT_CASE("messages and files follow the contract") {
-        auto problems_in = [](const std::string& message) {
-            static uj_tok tokens[4096];
-            uj_doc doc;
-            uc_problem found[4];
-            if (uj_parse(&doc, message.data(), message.size(), tokens, 4096) != UJ_OK)
-                return 1;
-            const int count = uc_validate(&doc, 0, found, 4);
-            if (count)
-                printf("    %s: %s\n", message.c_str(), found[0].text);
-            return count;
-        };
         auto complain = [](void*, const char* problem) {
             printf("    %s\n", problem);
         };
@@ -1533,7 +1800,7 @@ void test_files() {
             {"send_rate_hz = 30", "send_rate_hz = 0", "send_rate_hz"},
             {"point_interval_ms = 20", "point_interval_ms = 30", "multiple"},
             {"usable_min_mm = 150.0", "usable_min_mm = 2000.0", "usable_min_mm"},
-            {"wave_speed_max_mm_s = 100.0", "wave_speed_max_mm_s = -1", "wave_speed_max_mm_s"},
+            {"wave_speed_max_mm_s = ", "wave_speed_max_mm_s = -", "wave_speed_max_mm_s"},
             {"steady_share = 0.80", "steady_share = 0.95", "shares"},
             {"reset_gap_mm = 100.0", "", "reset_gap_mm"},
             {"[ghost]", "[ghost]\nextra_key = 1", "unknown keys"},
@@ -2302,6 +2569,8 @@ int main(int count, char** values) {
     test_model();
     test_files();
     test_messages();
+    test_board_text();
+    test_board_program();
     test_contract();
     test_scenarios();
     test_hand_tracking();

@@ -288,6 +288,8 @@ std::string write_status(const Status& s) {
         .add("rpm", rounded(s.bottom_rpm))
         .add("bottom_power_pm", rounded(s.bottom_power))
         .add("top_power_pm", rounded(s.top_power));
+    if (s.wanted_rpm)
+        message.add("n_wanted_rpm", rounded(*s.wanted_rpm));
     if (s.mode == "game" && s.game_phase) {
         for (int i = 0; i < 5; ++i)
             if (s.game_phase == uc_enum_name(UC_ENUM_GAME_PHASE, i))
@@ -297,6 +299,17 @@ std::string write_status(const Status& s) {
             .add("game_in_zone", s.game_in_zone.value_or(false));
     }
     return message.done();
+}
+
+std::string write_board_ack(long long session, long long t_ms, const Command& command,
+                            const std::string& reason) {
+    return Message("ack", "m3", session, t_ms)
+        .add("request_id", command.request_id)
+        .add("cmd", command.cmd)
+        .add("ok", reason == "ok")
+        .add("pending", false)
+        .add("reason", reason)
+        .done();
 }
 
 std::string write_height(long long session, long long t_ms, double height, double velocity,

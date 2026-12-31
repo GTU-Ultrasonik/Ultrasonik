@@ -89,6 +89,7 @@ struct Status {
     std::string fault = "none";
     std::optional<double> target, height;
     double bottom_rpm = 0, bottom_power = 0, top_power = 0;
+    std::optional<double> wanted_rpm;  // what M3 asks M1 for; only written, M4 does not use it
     // Zone game, only in game mode:
     std::optional<std::string> game_phase;  // waiting, countdown, playing, paused or over
     std::optional<long long> game_score, game_zone;
@@ -118,10 +119,14 @@ std::string write_target_points(long long session, long long t_ms,
 std::string write_ack(long long session, long long t_ms, const Command& command,
                       const Decision& decision);
 std::string write_model_height(long long session, long long t_ms, double height, bool restarted);
+// The control board's messages, for its stand-ins and for `m4 board`. `reason` is "ok" or one of
+// the contract's reasons for a refusal.
+std::string write_status(const Status& status);
+std::string write_board_ack(long long session, long long t_ms, const Command& command,
+                            const std::string& reason);
 // Sent by the stand-ins of the other modules only:
 std::string write_command(long long session, long long t_ms, long long request_id,
                           const std::string& setting, const Value& value);
-std::string write_status(const Status& status);
 std::string write_height(long long session, long long t_ms, double height, double velocity,
                          int frame, double fps, const HandReading& hand = {});
 

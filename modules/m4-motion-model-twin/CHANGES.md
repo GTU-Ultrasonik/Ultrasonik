@@ -1,3 +1,30 @@
+# Changes: the real rig in the dashboard and the twin (December 2026)
+
+The control board of the rig has no Wi-Fi. `scripts/rig/start_rig.sh telefon` lets the phone move the
+ball; the ghost ball, the names of the faults and fast waves were still missing on the rig. The board's
+firmware and the contract are unchanged.
+
+- **`m4 board`** takes the board's place in the network over its USB cable (README, "On the rig"). It
+  never starts the motor.
+- **`scripts/rig/start_rig.sh panel`** starts the camera, the recording, the gateway and M4 together and
+  opens the dashboard. The hand (no argument) and the phone (`telefon`) work as before.
+- **Waves on the rig may be three times as fast,** 300 mm/s, because M3 now moves its target that fast
+  with the cap on the tube. The contract's start values, 150 mm at 0.2 Hz, are accepted.
+- **The ghost ball** keeps its thirty heights a second although the board reports ten times over USB, and
+  it lies on the grille with the ball until the ball lifts. Before, it rose too early: with the cap the ball
+  lifts at a higher throttle than the one that carries it.
+- **Both twins show the motor's power** in per cent. The rig's motor has no speed signal; its `rpm` field
+  carries the throttle.
+
+Tested without the rig: M3's real firmware and M1's real controller, compiled for Linux behind a simulated
+USB cable, with a ball that follows the fitted model. From the real dashboard: hold, sine, asymmetric wave,
+Stop, a covered camera, the emergency stop, the control board switched off and on, M4 and the gateway
+stopped in flight, all of it started with `start_rig.sh panel`. A sine of 150 mm at 0.2 Hz moves the
+simulated ball by about 140 mm. The hand and the phone were flown there too. **Not flown yet:** the same on
+the real rig.
+
+---
+
 # Changes: the model of the real rig (December 2026)
 
 Until now the model was fitted to synthetic data. Now it comes from the flights of the rig with the

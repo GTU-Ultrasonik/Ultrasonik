@@ -8,6 +8,13 @@
 
 namespace m4 {
 
+// One of these lines.
+struct RigLine {
+    double time_s, target, ball, wanted_us, applied_us;
+};
+bool read_rig_line(const std::string& line, RigLine& out);  // false for text and damaged lines
+double throttle_of(double pulse_us);  // as M1 and M3 write it in the contract's rpm field
+
 // One flight, from the moment the ball lifts: a ball on the grille does not follow the model.
 struct RigFlight {
     std::string problem;    // why the fit must not use it, empty for a good flight
