@@ -48,14 +48,8 @@ std::optional<double> GhostBall::update(const Status& status) {
         recent_.pop_front();
 
     if (ball && !silence) {
-        // Both parts are needed: with the drift alone the ghost ball swings around the real one.
-        const double time = config_.correction_time_s;
-        const double gap = last_->height ? *last_->height - ball->height : 0;
-        drift_ += gap / (time * time) * dt;
-        ball->height += (drift_ + 2 * gap / time) * dt;
-        const Blowers from{last_->bottom_rpm, last_->top_power};
-        const Blowers to{status.bottom_rpm, last_->top_power};
-        ball = advance_ball(model_, *ball, from, to, dt, config_.rig, config_.max_step_s);
+        drift_ += gap() / (config_.correction_time_s * config_.correction_time_s) * dt;
+        ball = flown(status.bottom_rpm, dt);
         if (status.height && std::fabs(ball->height - *status.height) > config_.reset_gap)
             restart(status);
     } else {
@@ -65,6 +59,26 @@ std::optional<double> GhostBall::update(const Status& status) {
     if (!ball)
         return {};
     return ball->height;
+}
+
+std::optional<double> GhostBall::ahead(double dt) const {
+    if (!ball)
+        return {};
+    return flown(last_->bottom_rpm, dt).height;
+}
+
+// How far the real ball was above the model's at the last status.
+double GhostBall::gap() const {
+    return last_->height ? *last_->height - ball->height : 0;
+}
+
+// The model's ball a time dt after the last status; by then the throttle has changed to bottom_rpm.
+Ball GhostBall::flown(double bottom_rpm, double dt) const {
+    // Both parts are needed: with the drift alone the ghost ball swings around the real one.
+    Ball next = *ball;
+    next.height += (drift_ + 2 * gap() / config_.correction_time_s) * dt;
+    const Blowers from{last_->bottom_rpm, last_->top_power}, to{bottom_rpm, last_->top_power};
+    return advance_ball(model_, next, from, to, dt, config_.rig, config_.max_step_s);
 }
 
 void GhostBall::restart(const Status& status) {

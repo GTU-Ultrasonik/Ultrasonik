@@ -1319,6 +1319,36 @@ void test_ghost_ball() {
         const double error = std::sqrt(sum / count);
         UT_CHECKF(error < 20, "%.1f mm", error);
     }
+    UT_CASE("R4.9 thirty heights a second when the board reports only ten times") {
+        Random random(2);
+        const Run run = fast_sine(RIG_LIKE, 1, 4, 200, random);
+        save_model(TEMP / "rig_like.json", RIG_LIKE, "test");
+        Running<ModelProgram> live(TEMP / "rig_like.json");
+        GhostBall offline(CONFIG, RIG_LIKE);
+        std::vector<Arrival> arrivals;
+        double worst = 0;
+        const auto start = Clock::now();
+        for (size_t i = 0; i < 400; i += 10) {
+            Status s;
+            s.header = {"status", "m3", 1, rounded(1000 * run.time[i])};
+            s.height = run.height[i];
+            s.bottom_rpm = run.bottom_rpm[i];
+            live.board.send(write_status(s), "127.0.0.1", live.program.port());
+            collect(live.gateway, arrivals,
+                    10 * i + 100 -
+                        std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+            if (i == 10)
+                arrivals.clear();  // two reports tell how often the board reports
+            // The way of the ball in the next 70 ms.
+            const double now = *offline.update(s), way = run.height[i + 7] - run.height[i];
+            if (i >= 200)
+                worst = std::max(worst, std::fabs(*offline.ahead(0.07) - now - way));
+        }
+        const Stream stream = stream_of(arrivals);
+        UT_CHECKF(std::fabs(stream.rate - 30) < 0.5 && stream.largest_gap < 50,
+                  "%.1f per second, largest gap %.0f ms", stream.rate, stream.largest_gap);
+        UT_CHECKF(worst < 8, "%.1f mm", worst);
+    }
     UT_CASE("rules of the ghost ball") {
         const Model model = SYNTHETIC_RIG;
         GhostBall ghost(CONFIG, model);

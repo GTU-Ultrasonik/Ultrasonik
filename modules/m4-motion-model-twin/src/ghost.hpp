@@ -28,12 +28,16 @@ public:
     GhostBall(const Config& config, const Model& model) : config_(config), model_(model) {}
     // Takes one status; returns the predicted height (mm), or nothing when there is no ghost ball.
     std::optional<double> update(const Status& status);
+    // The height a moment (s) after the last status, if the throttle stays as it was.
+    std::optional<double> ahead(double dt) const;
 
     int restarts = 0;
     std::optional<Ball> ball;
 
 private:
     void restart(const Status& status);
+    double gap() const;
+    Ball flown(double bottom_rpm, double dt) const;
 
     Config config_;
     Model model_;

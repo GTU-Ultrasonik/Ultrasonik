@@ -117,10 +117,28 @@ ModelProgram::ModelProgram(const Config& config)
 void ModelProgram::run(const std::atomic<bool>& stop) {
     log("INFO", format("model program: listening on port %d, heights to %s:%d", port(),
                        config_.gateway_host.c_str(), config_.gateway_port));
+    // The contract wants 30 heights a second. A board that reports less often (over USB ten times)
+    // leaves gaps; the model flies on in between.
+    constexpr double PERIOD = 1000.0 / 30;
     const auto start = Clock::now();
+    double heard = 0;                  // when the last status came (ms)
+    double next = 0, last_before = 0;  // when to send a height in between, and the last such time
+    Header before;                     // of that status
     std::string datagram;
+    auto send = [&](double height, bool restarted) {
+        socket_.send(write_model_height(session_, static_cast<long long>(ms_since(start)), height,
+                                        restarted),
+                     config_.gateway_host, config_.gateway_port);
+        ++sent;
+    };
     while (!stop) {
-        if (!socket_.receive(datagram, 50))
+        const double now = ms_since(start);
+        if (next < last_before && now >= next) {
+            if (auto height = ghost_.ahead((now - heard) / 1000))
+                send(*height, false);
+            next += PERIOD;
+        }
+        if (!socket_.receive(datagram, next < last_before ? std::min(next - now, 50.0) : 50))
             continue;
         try {
             const Status status = read_status(Json(datagram));
@@ -128,12 +146,14 @@ void ModelProgram::run(const std::atomic<bool>& stop) {
             if (!model_found_)
                 continue;
             const int restarts = ghost_.restarts;
-            if (auto height = ghost_.update(status)) {
-                socket_.send(write_model_height(session_, static_cast<long long>(ms_since(start)),
-                                                *height, ghost_.restarts != restarts),
-                             config_.gateway_host, config_.gateway_port);
-                ++sent;
-            }
+            if (auto height = ghost_.update(status))
+                send(*height, ghost_.restarts != restarts);
+            // The next status is expected as long after this one as this one came after the last.
+            const double period = double(status.header.t_ms - before.t_ms);
+            before = status.header;
+            heard = ms_since(start);
+            next = heard + PERIOD;
+            last_before = period < 1000 * config_.restart_after_s ? heard + period - PERIOD / 2 : 0;
         } catch (const Error& error) {
             log("WARNING", std::string("dropped a datagram: ") + error.what());
         }
