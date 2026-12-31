@@ -8,31 +8,13 @@ namespace {
 const double LONGEST_GAP_S = 0.25;  // more than one missing line: a new run starts
 const double SHORTEST_RUN_S = 3;    // the rest of a flight that is too short to fit
 
-// The throttle in the contract's rpm field: ESC pulse = 1000 us + value / 20.
-double throttle(double pulse_us) {
-    return (pulse_us - 1000) * 20;
-}
-
-struct Sample {
-    double time, ball, wanted_us, applied_us;
-};
-
-// False for a line of text and for a line that was damaged on the way.
-bool read_sample(const std::string& line, Sample& s) {
-    double target, hover_us;
-    int used = 0;
-    return std::sscanf(line.c_str(), "%lf,%lf,%lf,%lf,%lf,%lf%n", &s.time, &target, &s.ball,
-                       &s.wanted_us, &s.applied_us, &hover_us, &used) == 6 &&
-           used == static_cast<int>(line.find_last_not_of("\r") + 1);
-}
-
-void add_sample(std::vector<Run>& runs, Sample s, double run_s) {
+void add_sample(std::vector<Run>& runs, RigLine s, double run_s) {
     // The board prints every 0.1 s and rounds the time to 0.1 s: now and then two lines get the
     // same time, and the one after them seems to come 0.2 s later.
-    if (!runs.empty() && s.time == runs.back().time.back())
-        s.time += 0.1;
-    if (runs.empty() || s.time - runs.back().time.back() > LONGEST_GAP_S ||
-        s.time - runs.back().time.front() >= run_s) {
+    if (!runs.empty() && s.time_s == runs.back().time.back())
+        s.time_s += 0.1;
+    if (runs.empty() || s.time_s - runs.back().time.back() > LONGEST_GAP_S ||
+        s.time_s - runs.back().time.front() >= run_s) {
         runs.emplace_back();
         runs.back().test = "flight";
     }
@@ -40,15 +22,27 @@ void add_sample(std::vector<Run>& runs, Sample s, double run_s) {
     // In a dataset a throttle holds until the next row. It changes many times between two lines of
     // the log, so a row gets the mean of its own line and the next one.
     if (!run.time.empty())
-        run.bottom_rpm.back() = (run.bottom_rpm.back() + throttle(s.applied_us)) / 2;
-    run.time.push_back(s.time);
-    run.wanted_rpm.push_back(throttle(s.wanted_us));
-    run.bottom_rpm.push_back(throttle(s.applied_us));
+        run.bottom_rpm.back() = (run.bottom_rpm.back() + throttle_of(s.applied_us)) / 2;
+    run.time.push_back(s.time_s);
+    run.wanted_rpm.push_back(throttle_of(s.wanted_us));
+    run.bottom_rpm.push_back(throttle_of(s.applied_us));
     run.top_power.push_back(0);
     run.height.push_back(s.ball);
 }
 
 }  // namespace
+
+bool read_rig_line(const std::string& line, RigLine& s) {
+    double hover_us;
+    int used = 0;
+    return std::sscanf(line.c_str(), "%lf,%lf,%lf,%lf,%lf,%lf%n", &s.time_s, &s.target, &s.ball,
+                       &s.wanted_us, &s.applied_us, &hover_us, &used) == 6 &&
+           used == static_cast<int>(line.find_last_not_of("\r") + 1);
+}
+
+double throttle_of(double pulse_us) {
+    return (pulse_us - 1000) * 20;
+}
 
 std::vector<RigFlight> read_rig_log(const fs::path& path, double run_s) {
     std::vector<RigFlight> flights;
@@ -60,7 +54,7 @@ std::vector<RigFlight> read_rig_log(const fs::path& path, double run_s) {
         return line.find(words) != std::string::npos;
     };
     while (std::getline(text, line)) {
-        Sample s;
+        RigLine s;
         if (says("TOP KALKTI")) {  // the ball has lifted
             flying = true;
             flights.emplace_back();
@@ -76,7 +70,7 @@ std::vector<RigFlight> read_rig_log(const fs::path& path, double run_s) {
             flying = false;
         } else if (says("DURDU")) {
             flying = false;
-        } else if (read_sample(line, s)) {
+        } else if (read_rig_line(line, s)) {
             add_sample(flights.back().runs, s, run_s);
         }
     }

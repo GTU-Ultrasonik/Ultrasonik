@@ -4,7 +4,7 @@
 #include <memory>
 #include <thread>
 
-#include "programs.hpp"
+#include "board.hpp"
 #include "rig_log.hpp"
 #include "simulation.hpp"
 
@@ -17,6 +17,9 @@ const char* const HELP = R"(m4 COMMAND [options]
 Programs of a session (stop with Ctrl+C):
   trajectory               receives commands, sends target_points 30 times a second
   model                    receives status, sends model_height (the ghost ball)
+  board LOG [--port PORT]  the rig's control board over USB instead of Wi-Fi: sends status from the log
+                           that scripts/rig/start_rig.sh records; with PORT (/dev/ttyUSB0) it also
+                           passes the targets and the dashboard's Stop on to the board
 
 Model:
   fit [--dataset FILE] [--out FILE] [--holdout N]
@@ -51,9 +54,9 @@ struct Arguments {
     std::map<std::string, std::string> options;
 
     Arguments(int count, char** values) {
-        const std::vector<std::string> known{"--config",  "--model-file", "--duration",
-                                             "--dataset", "--out",        "--holdout",
-                                             "--result",  "--log",        "--run"};
+        const std::vector<std::string> known{"--config", "--model-file", "--duration", "--dataset",
+                                             "--out",    "--holdout",    "--result",   "--log",
+                                             "--run",    "--port"};
         for (int i = 1; i < count; ++i) {
             std::string word = values[i];
             if (word == "--watch")
@@ -81,9 +84,9 @@ struct Arguments {
 };
 
 // Runs a program until Ctrl+C or until --duration has passed.
-template <class Program>
-void run_program(const Config& config, const Arguments& arguments) {
-    Program program(config);
+template <class Program, class... Inputs>
+void run_program(const Arguments& arguments, const Inputs&... inputs) {
+    Program program(inputs...);
     std::thread timer;
     if (arguments.has("--duration")) {
         timer = std::thread([seconds = arguments.number("--duration", 0)] {
@@ -349,9 +352,14 @@ int main(int count, char** values) {
         config.model_file = arguments.path("--model-file", config.model_file);
 
         if (command == "trajectory") {
-            run_program<TrajectoryProgram>(config, arguments);
+            run_program<TrajectoryProgram>(arguments, config);
         } else if (command == "model") {
-            run_program<ModelProgram>(config, arguments);
+            run_program<ModelProgram>(arguments, config);
+        } else if (command == "board") {
+            if (arguments.words.size() != 2)
+                throw Error("usage: m4 board LOG [--port PORT]");
+            run_program<BoardProgram>(arguments, config, fs::u8path(arguments.words[1]),
+                                      arguments.path("--port", ""));
         } else if (command == "fit") {
             fit_and_save(arguments.path("--dataset", MODULE_DIR / "data" / "synthetic_dataset.csv"),
                          arguments.path("--out", FITTED_MODEL),
