@@ -41,6 +41,7 @@ The programs are `m4` and `m4_twin` in `build/`; `m4 help` lists every option.
 m4 demo-data                              synthetic dataset -> model fit -> synthetic session (data/)
 m4 trajectory                             the trajectory program (Ctrl+C stops it)
 m4 model                                  the model program, the ghost ball
+m4 board LOG --port /dev/ttyUSB0          the rig's control board over USB (see below)
 m4 rig-log LOG...                         flight logs of the rig -> data/rig_dataset.csv
 m4 fit --dataset FILE                     fits the model to a dataset
 m4 scenario demo/1_waves.toml --watch     flies a scenario file, again after every save
@@ -49,6 +50,29 @@ m4 receive                                plays the control board: prints the ta
 ```
 
 How to write scenarios: [demo/COMMANDS.md](demo/COMMANDS.md).
+
+### On the rig
+
+The control board of the rig has no Wi-Fi. `m4 board` takes its place in the network over the USB cable:
+it follows the log of what the board prints, sends the contract's `status` for it, and types M4's targets
+and the dashboard's Stop for it. One command on the laptop at the rig starts all of it, M2 and M5
+included:
+
+```
+scripts/rig/install_rig.sh        once: builds everything, puts two icons on the desktop
+scripts/rig/start_rig.sh panel    camera, recording, gateway, M4; opens the dashboard
+```
+
+- **The motor starts only with the button at the rig.** The dashboard's Start and Reset are refused; Stop
+  works, and it is confirmed only when the board has said that the motor is off.
+- Hold, sine and asymmetric wave work from the dashboard and the phone app. The board takes whole
+  centimetres between 15 and 80; it gets the height of 200 ms ahead, which makes up for a part of the
+  way through the cable and the ball's own delay. M4's feed-forward does not reach the board this way.
+- When somebody at the rig turns to the knob or starts one of the board's own tests, no targets go out until
+  the board is told `mod el` (`panel` in the window of `start_rig.sh`).
+- Stop keeps the chosen shape: after a wave the next flight goes on with it. Choose Hold first when the ball
+  should stand still.
+- The game is not available: the rig's firmware has none.
 
 ### The rig's model
 
@@ -95,9 +119,8 @@ In hand mode (M2) the twin also shows the hand: palm down beside the tube, its f
 that M2 measured, with a dotted line to the tube and its way in violet behind the ball. When M2 loses
 the hand, it fades where it was seen last, and M2's reason stands in its place ("no hand", "too thick:
 hold the hand flat, palm down"). For this the twin needs only M2 and the gateway: it also shows the
-ball and the hand while M3 and M4 are not in the network, as on the rig started with
-`scripts/rig/start_rig.sh`. Start M5's gateway on the same computer and `m4_twin --live
-ws://127.0.0.1:8080/ws`; M2 sends its heights there by itself.
+ball and the hand while M3 and M4 are not in the network. On the rig it runs beside the dashboard:
+`m4_twin --live ws://127.0.0.1:8080/ws`.
 
 The line below is the whole flight, with a tick for every command (red: refused). Heights that come one
 after another, from the hand or from the phone, are one line instead of many ticks. Click or drag there to
@@ -178,6 +201,7 @@ style; its first line is the command that applies it.
 | `src/fitting` | dataset file and the least-squares fit |
 | `src/rig_log` | reads the flight logs of the rig |
 | `src/programs`, `src/net` | the two programs that run during a session, sockets |
+| `src/board` | the rig's control board over USB: its text becomes `status`, M4's targets become its text |
 | `standins/simulation` | stand-in rig, zone game, hand tracking, synthetic dataset, scenario files |
 | `src/messages`, `src/config`, `src/common.hpp` | JSON messages, TOML and model files, small tools |
 | `src/main` | the `m4` command |
@@ -207,10 +231,11 @@ datagram.
 | Direction | Message | From / to | Rate |
 |---|---|---|---|
 | in | `command`: `mode` (hold, sine, asym) or `set` of one of M4's seven parameters | M5 | on change |
-| in | `status`: state, mode, height used, blower speeds and power | M3 | 30 Hz |
+| in | `status`: state, mode, height used, blower speeds and power | M3 | 30 Hz, over USB 10 Hz |
 | out | `target_points`: targets up to 200 ms ahead, `ff` (extra rpm above hover), `top` (assist level) | M3, copy to M5 | 30 Hz |
 | out | `ack`: `ok`, the value in force, the contract's reason; M4 adds `detail`, the reason as a sentence | M5 | per command |
 | out | `model_height`: the ghost ball's height | M5 | 30 Hz |
+| out | `status` and `ack` in the name of the rig's board (`m4 board`) | M5, M4 | 10 Hz, per command |
 
 In hand mode M2 adds `hand_mm`, `hand_valid` and `hand_reason` to its `height` message. They are not in
 the contract, which lets a sender add fields; the twin reads them when they are there, and a hand that
@@ -222,10 +247,10 @@ place that translates. A command is checked against the contract's range first, 
 ball can follow (`infeasible`). The session log, the dataset and the model file are the contract's too; a
 test runs the contract's validators over everything M4 writes.
 
-On the rig a wave must not be faster than M3 moves its target (`wave_speed_max_mm_s`, 100 mm/s), and
-the heights stay between 150 and 800 mm; both are in `config/m4.toml`. The refusal names the highest
-frequency that the asked shape can be flown at. The start values are the contract's, so a sine is refused
-until the frequency is 0.1 Hz or lower. The demo scenarios fly a simulated rig without these two limits.
+On the rig a wave must not be faster than M3 moves its target: 300 mm/s with the cap on the tube
+(`wave_speed_max_mm_s`; without the cap M3 manages 100 mm/s). The heights stay between 150 and 800 mm.
+Both limits are in `config/m4.toml`, and a refusal names the highest frequency that the asked shape can be
+flown at: 0.31 Hz for a sine of 150 mm. The demo scenarios fly a simulated rig without these two limits.
 
 The board gets its address from the network, so `control_board_host = "auto"` in `config/m4.toml`
 sends the targets to the address its `status` comes from (the board sends it to M4's ports). Until the
@@ -238,6 +263,7 @@ address works too.
 |---|---|---|
 | R4.1 – R4.12 | targets, changes, refusals, stream, fit, prediction, feed-forward, missing file, ghost ball, twin | `tests/test_m4.cpp` |
 | R4.13 | runs alone on Windows and Linux | CI |
+| Board over USB (no ID yet) | the board's text becomes `status`; targets and Stop reach it, and only its own word confirms them | `tests/test_m4.cpp` |
 | Hand (no ID yet) | the ball follows the simulated hand; the twin shows the hand at the measured height | `tests/test_m4.cpp` |
 
 R4.6 is measured on the real rig's flights of 30 December 2026: every third run is kept back from the
