@@ -44,13 +44,16 @@ std::optional<double> GhostBall::update(const Status& status) {
         recent_.clear();
     if (status.height)
         recent_.push_back({now, *status.height});
-    while (!recent_.empty() && recent_.front().first < now - 150)
+    // A velocity needs three heights; over USB the board sends one every 100 ms.
+    while (!recent_.empty() && recent_.front().first < now - (recent_.size() > 3 ? 150 : 250))
         recent_.pop_front();
 
     if (ball && !silence) {
         drift_ += gap() / (config_.correction_time_s * config_.correction_time_s) * dt;
         ball = flown(status.bottom_rpm, dt);
-        if (status.height && std::fabs(ball->height - *status.height) > config_.reset_gap)
+        // Until the ball lifts it lies on the grille: what holds it there is not in the model.
+        if (status.height && (status.state == "launch" ||
+                              std::fabs(ball->height - *status.height) > config_.reset_gap))
             restart(status);
     } else {
         restart(status);

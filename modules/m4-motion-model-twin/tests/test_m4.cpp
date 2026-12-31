@@ -921,16 +921,19 @@ Run fast_sine(const Model& motor, int number, double period_s, double amplitude,
     return run;
 }
 
-// The flights of the real rig in reports/archive, as `m4 rig-log` cuts them into runs. The build
-// unpacks them.
-std::vector<Run> recorded_flights() {
+// The logs of the real rig in reports/archive. The build unpacks them.
+std::vector<fs::path> rig_logs() {
     std::vector<fs::path> logs;
     for (auto& entry : fs::recursive_directory_iterator(fs::u8path(M4_RIG_FLIGHTS)))
         if (entry.path().extension() == ".log")
             logs.push_back(entry.path());
     std::sort(logs.begin(), logs.end());
+    return logs;
+}
+
+std::vector<Run> recorded_flights() {  // as `m4 rig-log` cuts them into runs
     std::vector<Run> runs;
-    for (const fs::path& log : logs)
+    for (const fs::path& log : rig_logs())
         for (const RigFlight& flight : read_rig_log(log, 5))
             if (flight.problem.empty())
                 runs.insert(runs.end(), flight.runs.begin(), flight.runs.end());
@@ -1319,6 +1322,30 @@ void test_ghost_ball() {
         const double error = std::sqrt(sum / count);
         UT_CHECKF(error < 20, "%.1f mm", error);
     }
+    UT_CASE("R4.9 the ghost ball stays with the ball of the rig's recorded flights") {
+        const Model model = load_model(load_config().model_file);
+        double sum = 0;
+        int count = 0, jumps = 0;
+        for (const fs::path& log : rig_logs()) {
+            BoardText board;
+            GhostBall ghost(CONFIG, model);
+            for (const std::string& line : lines_of(log)) {
+                if (!board.read(line, 0))
+                    continue;
+                const int before = ghost.restarts;
+                const auto height = ghost.update(board.status);
+                if (!height || board.status.state != "run")
+                    continue;
+                sum += std::pow(*height - *board.status.height, 2);
+                ++count;
+                jumps += ghost.restarts - before;
+            }
+        }
+        const double error = std::sqrt(sum / count);
+        result("R4.9", "25 mm on the recorded flights, no jump",
+               format("%.1f mm RMS in %d s, %d jumps", error, count / 10, jumps),
+               error <= 25 && jumps == 0);
+    }
     UT_CASE("R4.9 thirty heights a second when the board reports only ten times") {
         Random random(2);
         const Run run = fast_sine(RIG_LIKE, 1, 4, 200, random);
@@ -1362,8 +1389,10 @@ void test_ghost_ball() {
             return ghost.update(s);
         };
         const double hover = model.hover_rpm;
-        UT_CHECK(!update(0, "idle", 20, 0));
-        UT_CHECK(update(33, "launch", 20, hover) == 20.0);
+        UT_CHECK(!update(-990, "idle", 20, 0));
+        // Until the ball lifts the ghost ball lies on the grille with it, at any throttle.
+        for (int i = 1; i <= 30; ++i)
+            UT_CHECK(update(33 * i - 990, "launch", 20, 1.1 * hover) == 20.0);
         UT_CHECK(!update(66, "fault", 500, hover));
         UT_CHECK(update(100, "run", 500, hover) == 500.0);
         UT_CHECK(std::fabs(*update(133, "run", 590, hover) - 500) <
