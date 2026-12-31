@@ -1644,7 +1644,7 @@ void test_board_program() {
             return std::count(lines.begin(), lines.end(), words);
         };
         auto target = [&](double height) {
-            gateway.send(write_target_points(1, 0, {{0, height, 0, 0}, {20, 500, 0, 0}}),
+            gateway.send(write_target_points(1, 0, {{0, 500, 0, 0}, {200, height, 0, 0}}),
                          "127.0.0.1", program.port());
         };
         int requests = 0;

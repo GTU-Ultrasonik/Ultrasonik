@@ -243,8 +243,11 @@ void BoardProgram::answer(const std::string& datagram, double now) {
     try {
         const Json message(datagram);
         if (read_header(message).type == "target_points") {
-            const double height = read_target_points(message).at(0).height;
-            wanted_cm_ = std::clamp(int(rounded(height / 10)), LOWEST_CM, HIGHEST_CM);
+            // The last one, 200 ms ahead: that makes up for a part of the board's delay.
+            const std::vector<TargetPoint> points = read_target_points(message);
+            if (!points.empty())
+                wanted_cm_ =
+                    std::clamp(int(rounded(points.back().height / 10)), LOWEST_CM, HIGHEST_CM);
             return;
         }
         const Command command = read_command(message);
@@ -258,7 +261,7 @@ void BoardProgram::answer(const std::string& datagram, double now) {
             const bool known = mode == "hold" || mode == "wave";
             if (known)
                 board_.status.mode = mode;
-            reply(command, known ? "ok" : "wrong_mode");  // there is no game board at the rig
+            reply(command, known ? "ok" : "wrong_mode");  // the rig's firmware has no game
         } else if (command.cmd == "set") {
             reply(command, "read_only");  // the rig's gains and limits are set in the firmware
         } else {
