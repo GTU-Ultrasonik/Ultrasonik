@@ -1262,9 +1262,9 @@ void test_ghost_ball() {
         UT_CHECK(update(100, "run", 500, hover) == 500.0);
         UT_CHECK(std::fabs(*update(133, "run", 590, hover) - 500) <
                  1);                                        // a gap below 100 mm is shown
-        UT_CHECK(update(166, "run", 601, hover) == 601.0);  // above it the ghost ball jumps
-        UT_CHECK(!update(166, "run", 601, hover) &&
-                 !update(90, "run", 601, hover));            // repeated, old
+        UT_CHECK(update(166, "run", 610, hover) == 610.0);  // above it the ghost ball jumps
+        UT_CHECK(!update(166, "run", 610, hover) &&
+                 !update(90, "run", 610, hover));            // repeated, old
         UT_CHECK(update(900, "run", 480, hover) == 480.0);   // after a silence
         UT_CHECK(update(5, "run", 450, hover, 2) == 450.0);  // the board restarted
         std::optional<double> height;
@@ -1274,6 +1274,50 @@ void test_ghost_ball() {
         UT_CHECK(velocity_from_heights({{0, 500}, {33, 510}}) == 0);
         UT_CHECK(std::fabs(velocity_from_heights({{0, 500}, {33, 506.6}, {66, 513.2}}) - 200) <
                  1e-9);
+    }
+}
+
+void test_ghost_correction() {
+    const Model model = SYNTHETIC_RIG;
+    // The real throttle that carries the ball is 1 % above the model's: the ball stands still and
+    // the model alone would rise.
+    const double throttle = 1.01 * model.hover_rpm;
+    const double rise = model.steady_velocity(throttle);  // mm/s
+    GhostBall ghost(CONFIG, model);
+    long long t = 0;
+    auto update = [&](const char* state, std::optional<double> height) {
+        Status s;
+        s.header = {"status", "m3", 1, t += 33};
+        s.state = state;
+        s.height = height;
+        s.bottom_rpm = throttle;
+        return ghost.update(s);
+    };
+    auto fly = [&](double seconds, std::optional<double> height) {
+        double last = 0;
+        for (int i = 0; i < seconds * 30; ++i)
+            last = *update("run", height);
+        return last;
+    };
+    UT_CASE("the ghost ball learns the drift of the throttle") {
+        UT_CHECK(std::fabs(fly(40, 500) - 500) < 1);
+        UT_CHECK(ghost.restarts == 1);
+        // Without a height it goes on with what it has learned.
+        UT_CHECK(std::fabs(fly(2, {}) - 500) < 2);
+    }
+    UT_CASE("the ghost ball does not copy a sudden move of the ball") {
+        fly(20, 500);
+        const double after = fly(0.3, 580);  // moved by hand, the throttle stays the same
+        UT_CHECK(after > 500 && after < 520);
+        fly(40, 500);
+    }
+    UT_CASE("a jump keeps the learned drift, a new flight forgets it") {
+        ghost.ball->height += 150;
+        UT_CHECK(update("run", 500) == 500.0);
+        UT_CHECK(std::fabs(fly(2, {}) - 500) < 0.2 * 2 * rise);
+        update("idle", 500);
+        update("run", 500);
+        UT_CHECK(fly(2, {}) - 500 > 0.8 * 2 * rise);
     }
 }
 
@@ -2216,6 +2260,7 @@ int main(int count, char** values) {
     test_feed_forward();
     test_missing_model_file();
     test_ghost_ball();
+    test_ghost_correction();
     test_rig_parts();
     test_twin_data();
     test_twin_hand();
