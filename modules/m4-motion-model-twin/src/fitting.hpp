@@ -1,9 +1,12 @@
 // Characterization dataset and the fit of the plant model to it.
 //
 // The fit has two steps, each on the runs that determine it:
-//  1. speed limits:  lowest and highest speed of the speed sweeps;
+//  1. speed limits:  lowest and highest speed of the speed sweeps, or of flights that use
+//                   the whole range;
 //  2. ball:          replay every run with a ball through the model, compare the heights
 //                    (nonlinear least squares, Levenberg-Marquardt).
+// How strongly the throttle acts on the air is fitted only when recorded flights use the whole
+// range of the throttle: other tests do not show it.
 // The motor has no speed signal, so its lag shows only in the ball's motion and is fitted there.
 #pragma once
 #include <map>
@@ -51,8 +54,8 @@ struct FitResult {
 FitResult fit_model(const std::vector<Run>& runs, double camera_delay_s = 0,
                     const Model& start = {});
 
-// RMS error (mm) when the model predicts each window of 2 s from its first height and the blower
-// speeds alone (R4.6).
+// RMS error (mm) when the model predicts each window of 2 s from the ball's height and velocity at
+// its start and the blower speeds alone (R4.6). Height and velocity come from the first 0.2 s.
 double prediction_error(const Model& model, const std::vector<Run>& runs, double camera_delay_s = 0,
                         double window_s = 2.0);
 

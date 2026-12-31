@@ -264,6 +264,7 @@ Config load_config(const fs::path& path) {
         .finish();
     Section(tables, "ghost")
         .read("reset_gap_mm", c.reset_gap)
+        .read("correction_time_s", c.correction_time_s)
         .read("max_step_s", c.max_step_s)
         .read("restart_after_s", c.restart_after_s)
         .finish();
@@ -296,6 +297,7 @@ Config load_config(const fs::path& path) {
                 c.steady_share + c.centre_step_share + c.frequency_ramp_share <= 1.0 + 1e-12,
             "[feasibility] shares must be positive and add up to at most 1");
     require(delay_ms >= 0 && delay_ms <= 500, "[model] camera_delay_ms must be between 0 and 500");
+    require(c.correction_time_s > 0, "[ghost] correction_time_s must be positive");
     require(c.max_step_s > 0, "[ghost] max_step_s must be positive");
     require(c.rig.floor < c.rig.ceiling, "[rig] ball_floor_mm must be below ball_ceiling_mm");
     return c;

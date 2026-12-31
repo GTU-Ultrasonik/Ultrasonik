@@ -67,7 +67,7 @@ struct Config {
     fs::path model_file;
     double camera_delay_s = 0;
     // [ghost]
-    double reset_gap = 0, max_step_s = 0, restart_after_s = 0;
+    double reset_gap = 0, correction_time_s = 0, max_step_s = 0, restart_after_s = 0;
     Rig rig;  // [rig]
 };
 

@@ -10,6 +10,7 @@
 #include <thread>
 
 #include "programs.hpp"
+#include "rig_log.hpp"
 #include "hand.hpp"
 #include "remote.hpp"
 #include "rig.hpp"
@@ -858,6 +859,36 @@ Run recorded_flight(const Model& motor, int number, Random& random) {
     return run;
 }
 
+// 20 s of a fast sine as the control board flies it: the throttle the movement needs, sent ahead by
+// the motor's lag, and a weak controller against the noise.
+Run fast_sine(const Model& motor, int number, double period_s, double amplitude, Random& random) {
+    constexpr double DT = 0.01;
+    const double w = 2 * PI / period_s;
+    auto needed = [&](double t) {
+        const double s = std::sin(w * t);
+        return motor.required_rpm(-amplitude * w * w * s, amplitude * w * std::cos(w * t),
+                                  500 + amplitude * s);
+    };
+    Run run;
+    run.number = number;
+    run.test = "flight";
+    Plant plant{motor, CONFIG.rig, {500, amplitude * w, 0, needed(0)}, needed(0)};
+    for (int i = 0; i < 2000; ++i) {
+        const double t = i * DT;
+        const double measured = plant.ball.height + random.normal(1);
+        const double throttle = std::clamp(
+            needed(t + motor.tau_bottom) + 0.5 * (500 + amplitude * std::sin(w * t) - measured),
+            motor.bottom_min_rpm, motor.bottom_max_rpm);
+        run.time.push_back(t);
+        run.wanted_rpm.push_back(throttle);
+        run.bottom_rpm.push_back(throttle);
+        run.top_power.push_back(0);
+        run.height.push_back(measured);
+        plant.step(throttle, 0, DT);
+    }
+    return run;
+}
+
 void test_fit() {
     UT_CASE("R4.5 the fit recovers known coefficients") {
         double worst = worst_error(synthetic().fit.model);
@@ -918,6 +949,31 @@ void test_fit() {
             UT_CHECKF(std::fabs(m.hover_rpm / 1656 - 1) < 0.02, "%.1f", m.hover_rpm);
             const double error = prediction_error(m, holdout);
             UT_CHECKF(error <= 50, "%.1f mm", error);
+        }
+    }
+    UT_CASE("fast sines show how strongly the throttle acts on the air") {
+        // The numbers of the rig, from its flights of 30 December.
+        Model rig;
+        rig.hover_rpm = 2003;
+        rig.terminal_velocity = 6700;
+        rig.tau_bottom = 0.13;
+        rig.throttle_gain = 0.41;
+        rig.throttle_gain_per_m = 0.55;
+        rig.bottom_min_rpm = 1120;
+        rig.bottom_max_rpm = 3200;
+        for (unsigned seed : {1u, 2u, 3u}) {
+            Random random(seed);
+            std::vector<Run> flights{recorded_flight(rig, 1, random),
+                                     recorded_flight(rig, 2, random)};
+            const Model slow = fit_model(flights).model;
+            UT_CHECK(slow.throttle_gain == 1 && slow.throttle_gain_per_m == 0);
+            flights = {fast_sine(rig, 1, 2, 300, random), fast_sine(rig, 2, 1.5, 150, random),
+                       fast_sine(rig, 3, 3, 250, random)};
+            const Model m = fit_model(flights).model;
+            for (auto value : {&Model::hover_rpm, &Model::terminal_velocity, &Model::tau_bottom,
+                               &Model::throttle_gain, &Model::throttle_gain_per_m})
+                UT_CHECKF(std::fabs(m.*value / (rig.*value) - 1) < 0.1, "%.4f instead of %.4f",
+                          m.*value, rig.*value);
         }
     }
     UT_CASE("R4.6 the fitted model predicts runs it has not seen") {
@@ -982,6 +1038,37 @@ void test_fit() {
         UT_CHECK(contains(error_of([&] { fit_model(no_ball); }), "no run with ball heights"));
         write_file(TEMP / "bad.csv", "run,test,t_ms\n1,speed_step,0\n");
         UT_CHECK(contains(error_of([] { read_dataset(TEMP / "bad.csv"); }), "missing the column"));
+    }
+}
+
+void test_rig_log() {
+    UT_CASE("flight logs of the rig become runs for the fit") {
+        // Not part of a flight: the line before the lift and the one damaged on the way.
+        const std::string start =
+            "1.0,500,22,1080.00,1080.00,1080.00\nTOP KALKTI, gaz 1105.30 us, ";
+        auto lines = [](double from, double to) {
+            std::string text;
+            for (double t = from; t < to - 0.05; t += 0.1)
+                text += format("%.1f,500,510,1100.50,1101.00,1100.00\r\n", t);
+            return text;
+        };
+        const std::string capped = start + "KAPAKLI ayari\n", open = start + "KAPAKSIZ ayari\n";
+        write_file(TEMP / "rig.log",
+                   capped + lines(10, 17) + "17.0,500,5101100.50,1101.00\nHEDEF 50 cm\n" +
+                       lines(17.1, 20) + "DURDU (dugme)\n" + lines(20, 30) +  // a normal flight
+                       open + lines(40, 50) + "DURDU (dugme)\n" + capped + lines(50, 60) +
+                       "HAT UYARISI: M1 120 ms sustu, ucus suruyor\nDURDU (dugme)\n" + capped +
+                       lines(60, 70) + "UCUS DURDU: M1'den ses kesildi\n");
+        const auto flights = read_rig_log(TEMP / "rig.log", 5);
+        UT_CHECK(flights.size() == 4);
+        UT_CHECK(flights[0].problem.empty() && flights[0].runs.size() == 2);
+        UT_CHECK(contains(flights[1].problem, "cap"));
+        UT_CHECK(contains(flights[2].problem, "silent"));
+        UT_CHECK(contains(flights[3].problem, "fault"));
+        const Run& run = flights[0].runs[0];
+        UT_CHECK(run.time.front() == 10 && run.height.front() == 510);
+        UT_CHECK(std::fabs(run.wanted_rpm.front() - 2010) < 1e-6 &&
+                 std::fabs(run.bottom_rpm.front() - 2020) < 1e-6);
     }
 }
 
@@ -1175,9 +1262,9 @@ void test_ghost_ball() {
         UT_CHECK(update(100, "run", 500, hover) == 500.0);
         UT_CHECK(std::fabs(*update(133, "run", 590, hover) - 500) <
                  1);                                        // a gap below 100 mm is shown
-        UT_CHECK(update(166, "run", 601, hover) == 601.0);  // above it the ghost ball jumps
-        UT_CHECK(!update(166, "run", 601, hover) &&
-                 !update(90, "run", 601, hover));            // repeated, old
+        UT_CHECK(update(166, "run", 610, hover) == 610.0);  // above it the ghost ball jumps
+        UT_CHECK(!update(166, "run", 610, hover) &&
+                 !update(90, "run", 610, hover));            // repeated, old
         UT_CHECK(update(900, "run", 480, hover) == 480.0);   // after a silence
         UT_CHECK(update(5, "run", 450, hover, 2) == 450.0);  // the board restarted
         std::optional<double> height;
@@ -1190,6 +1277,50 @@ void test_ghost_ball() {
     }
 }
 
+void test_ghost_correction() {
+    const Model model = SYNTHETIC_RIG;
+    // The real throttle that carries the ball is 1 % above the model's: the ball stands still and
+    // the model alone would rise.
+    const double throttle = 1.01 * model.hover_rpm;
+    const double rise = model.steady_velocity(throttle);  // mm/s
+    GhostBall ghost(CONFIG, model);
+    long long t = 0;
+    auto update = [&](const char* state, std::optional<double> height) {
+        Status s;
+        s.header = {"status", "m3", 1, t += 33};
+        s.state = state;
+        s.height = height;
+        s.bottom_rpm = throttle;
+        return ghost.update(s);
+    };
+    auto fly = [&](double seconds, std::optional<double> height) {
+        double last = 0;
+        for (int i = 0; i < seconds * 30; ++i)
+            last = *update("run", height);
+        return last;
+    };
+    UT_CASE("the ghost ball learns the drift of the throttle") {
+        UT_CHECK(std::fabs(fly(40, 500) - 500) < 1);
+        UT_CHECK(ghost.restarts == 1);
+        // Without a height it goes on with what it has learned.
+        UT_CHECK(std::fabs(fly(2, {}) - 500) < 2);
+    }
+    UT_CASE("the ghost ball does not copy a sudden move of the ball") {
+        fly(20, 500);
+        const double after = fly(0.3, 580);  // moved by hand, the throttle stays the same
+        UT_CHECK(after > 500 && after < 520);
+        fly(40, 500);
+    }
+    UT_CASE("a jump keeps the learned drift, a new flight forgets it") {
+        ghost.ball->height += 150;
+        UT_CHECK(update("run", 500) == 500.0);
+        UT_CHECK(std::fabs(fly(2, {}) - 500) < 0.2 * 2 * rise);
+        update("idle", 500);
+        update("run", 500);
+        UT_CHECK(fly(2, {}) - 500 > 0.8 * 2 * rise);
+    }
+}
+
 // --- Model, files, messages, scenarios -----------------------------------------------------------
 
 void test_model() {
@@ -1199,6 +1330,20 @@ void test_model() {
                  m.acceleration(0, 0) == -GRAVITY);
         for (double a : {-12000.0, -500.0, 0.0, 800.0})
             UT_CHECK(std::fabs(m.acceleration(m.required_rpm(a, 120), 120) - a) < 1e-6);
+        // The same at every height when the throttle does not act in proportion, also below the
+        // lowest throttle; without throttle there is no air.
+        Model weak = m;
+        weak.throttle_gain = 0.4;
+        weak.throttle_gain_per_m = 0.5;
+        weak.check();
+        for (double height : {50.0, 500.0, 950.0}) {
+            UT_CHECK(weak.acceleration(0, 0, height) == -GRAVITY);
+            UT_CHECK(std::fabs(weak.acceleration(m.hover_rpm, 0, height)) < 1e-9);
+            for (double a : {-9000.0, -500.0, 0.0, 800.0}) {
+                const double rpm = weak.required_rpm(a, 120, height);
+                UT_CHECK(std::fabs(weak.acceleration(rpm, 120, height) - a) < 1e-6);
+            }
+        }
         // The motor's effect follows the throttle with the lag: 63 % of a change after tau_bottom.
         const Ball after = advance_ball(m, {500, 0, 0, 2800}, {2900, 0}, {2900, 0}, m.tau_bottom,
                                         CONFIG.rig, 0.01);
@@ -1220,7 +1365,8 @@ void test_model() {
                  [](Model& x) { x.hover_rpm = 0; }, [](Model& x) { x.hover_rpm = std::nan(""); },
                  [](Model& x) { x.terminal_velocity = -1; }, [](Model& x) { x.tau_bottom = 0; },
                  [](Model& x) { x.top_gain_rpm = -5; }, [](Model& x) { x.bottom_min_rpm = 3500; },
-                 [](Model& x) { x.bottom_max_rpm = 2000; },
+                 [](Model& x) { x.bottom_max_rpm = 2000; }, [](Model& x) { x.throttle_gain = 0; },
+                 [](Model& x) { x.throttle_gain_per_m = 2.5; },
                  [](Model& x) { x.assist_duty = {0, 700, 400, 1000}; },
                  [](Model& x) { x.assist_duty = {100, 400, 700, 1000}; },
                  [](Model& x) {
@@ -2110,9 +2256,11 @@ int main(int count, char** values) {
     test_target_stream();
     test_board_address();
     test_fit();
+    test_rig_log();
     test_feed_forward();
     test_missing_model_file();
     test_ghost_ball();
+    test_ghost_correction();
     test_rig_parts();
     test_twin_data();
     test_twin_hand();

@@ -5,6 +5,7 @@
 #include <thread>
 
 #include "programs.hpp"
+#include "rig_log.hpp"
 #include "simulation.hpp"
 
 using namespace m4;
@@ -20,6 +21,9 @@ Programs of a session (stop with Ctrl+C):
 Model:
   fit [--dataset FILE] [--out FILE] [--holdout N]
                            fits the model to a characterization dataset, writes the model file
+  rig-log LOG... [--out FILE] [--run SECONDS]
+                           turns the good flights of the rig's logs into a dataset (default
+                           data/rig_dataset.csv), cut into runs of 5 s
   demo-data                synthetic dataset -> fit -> synthetic session, all in data/
 
 Demo:
@@ -41,8 +45,9 @@ struct Arguments {
     std::map<std::string, std::string> options;
 
     Arguments(int count, char** values) {
-        const std::vector<std::string> known{"--config", "--model-file", "--duration", "--dataset",
-                                             "--out",    "--holdout",    "--result",   "--log"};
+        const std::vector<std::string> known{"--config",  "--model-file", "--duration",
+                                             "--dataset", "--out",        "--holdout",
+                                             "--result",  "--log",        "--run"};
         for (int i = 1; i < count; ++i) {
             std::string word = values[i];
             if (word == "--watch")
@@ -119,6 +124,33 @@ Model fit_and_save(const fs::path& dataset, const fs::path& out, int every, doub
     save_model(out, fit.model, "fit of " + dataset.filename().u8string(), fit.json());
     std::cout << "wrote " << out.u8string() << '\n';
     return fit.model;
+}
+
+void convert_rig_logs(const Arguments& arguments) {
+    std::vector<Run> runs;
+    for (size_t i = 1; i < arguments.words.size(); ++i) {
+        const fs::path log = fs::u8path(arguments.words[i]);
+        const std::string name = log.filename().u8string();
+        const auto flights = read_rig_log(log, arguments.number("--run", 5));
+        if (flights.empty())
+            std::cout << name << ": no flight\n";
+        for (const RigFlight& flight : flights) {
+            if (!flight.problem.empty()) {
+                std::cout << name << ": left out, " << flight.problem << '\n';
+                continue;
+            }
+            std::cout << name << ": " << flight.runs.size() << " runs\n";
+            for (const Run& run : flight.runs) {
+                runs.push_back(run);
+                runs.back().number = static_cast<int>(runs.size());
+            }
+        }
+    }
+    if (runs.empty())
+        throw Error("no usable flight; usage: m4 rig-log LOG... [--out FILE] [--run SECONDS]");
+    const fs::path out = arguments.path("--out", MODULE_DIR / "data" / "rig_dataset.csv");
+    write_dataset(out, runs);
+    std::cout << "wrote " << out.u8string() << " (" << runs.size() << " runs)\n";
 }
 
 void make_demo_data(const Config& config) {
@@ -318,6 +350,8 @@ int main(int count, char** values) {
             fit_and_save(arguments.path("--dataset", MODULE_DIR / "data" / "synthetic_dataset.csv"),
                          arguments.path("--out", config.model_file),
                          static_cast<int>(arguments.number("--holdout", 3)), config.camera_delay_s);
+        } else if (command == "rig-log") {
+            convert_rig_logs(arguments);
         } else if (command == "demo-data") {
             make_demo_data(stand_in_limits(config));
         } else if (command == "scenario") {
