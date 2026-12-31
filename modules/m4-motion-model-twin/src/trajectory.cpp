@@ -216,7 +216,7 @@ Motion Trajectory::planned(double t) const {
 
 double Trajectory::needed_rpm(double t) const {
     Motion m = planned(t);
-    return model_.required_rpm(m.acceleration, m.velocity, m.position);
+    return model_.required_rpm(m.acceleration, m.velocity);
 }
 
 // The feed-forward is read ahead by the blower's lag, so the blower speed arrives on time. Only the

@@ -435,7 +435,7 @@ FitResult fit_model(const std::vector<Run>& measured, double camera_delay_s, con
         if (run.test == "flight")
             flown.insert(flown.end(), run.bottom_rpm.begin(), run.bottom_rpm.end());
     // Flights that only hold the ball or move it slowly fit almost any gain. A fast sine uses the
-    // whole range of the throttle: there the gain and the limits show.
+    // whole range of the throttle: there the gain, the loss of a moving ball and the limits show.
     bool whole_range = false;
     if (!flown.empty()) {
         const auto [least, most] = std::minmax_element(flown.begin(), flown.end());
@@ -475,7 +475,7 @@ FitResult fit_model(const std::vector<Run>& measured, double camera_delay_s, con
                                {&Model::tau_bottom, "tau_bottom_s", 0.02, 1}};
     if (whole_range) {
         wanted.push_back({&Model::throttle_gain, "throttle_gain", 0.1, 3, 0.5});
-        wanted.push_back({&Model::throttle_gain_per_m, "throttle_gain_per_m", -5, 5, 0.1});
+        wanted.push_back({&Model::moving_loss, "moving_loss_at_1_m_s", 0, 1, 0.05});
     }
     auto uses_top = [](const Run& r) {
         return *std::max_element(r.top_power.begin(), r.top_power.end()) > 0;
