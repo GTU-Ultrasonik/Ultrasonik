@@ -377,11 +377,18 @@ Vector height_difference(const Model& model, const Run& run, double start_height
         bottom_effect = rpm + (bottom_effect - rpm) *
                                   std::exp((run.time[i - 1] - run.time[i]) / model.tau_bottom);
     }
+    // The rig's logs have ten samples a second. A ball or a blower that answers faster than that
+    // needs smaller steps, or the replay swings up instead of settling.
+    const double fastest =
+        std::min({model.terminal_velocity / (2 * GRAVITY), model.tau_bottom, model.tau_top});
     Ball ball{start_height, start_velocity, run.top_power[begin], bottom_effect};
     for (size_t i = begin; i < end; ++i) {
         if (i > begin) {
             const Blowers applied{run.bottom_rpm[i - 1], run.top_power[i - 1]};
-            ball = rk4_step(model, ball, applied, applied, run.time[i] - run.time[i - 1]);
+            const double dt = run.time[i] - run.time[i - 1];
+            const int steps = std::max(1, static_cast<int>(std::ceil(dt / fastest)));
+            for (int step = 0; step < steps; ++step)
+                ball = rk4_step(model, ball, applied, applied, dt / steps);
         }
         if (std::isfinite(run.height[i]))
             out.push_back(ball.height - run.height[i]);
