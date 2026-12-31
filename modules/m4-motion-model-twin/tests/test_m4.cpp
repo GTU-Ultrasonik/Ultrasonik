@@ -1069,6 +1069,16 @@ void test_rig_log() {
         UT_CHECK(run.time.front() == 10 && run.height.front() == 510);
         UT_CHECK(std::fabs(run.wanted_rpm.front() - 2010) < 1e-6 &&
                  std::fabs(run.bottom_rpm.front() - 2020) < 1e-6);
+
+        // The rounded time stands still for a line now and then; the lines are 0.1 s apart anyway.
+        std::string rounded_times = capped + lines(10, 14);
+        rounded_times.replace(rounded_times.find("12.2,"), 5, "12.1,");
+        write_file(TEMP / "rig.log", rounded_times);
+        const Run whole = read_rig_log(TEMP / "rig.log", 5)[0].runs.at(0);
+        UT_CHECK(whole.time.size() == 40);
+        for (size_t i = 1; i < whole.time.size(); ++i)
+            UT_CHECKF(std::fabs(whole.time[i] - whole.time[i - 1] - 0.1) < 1e-6,
+                      "%.3f s then %.3f s", whole.time[i - 1], whole.time[i]);
     }
 }
 

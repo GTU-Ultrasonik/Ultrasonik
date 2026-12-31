@@ -26,7 +26,11 @@ bool read_sample(const std::string& line, Sample& s) {
            used == static_cast<int>(line.find_last_not_of("\r") + 1);
 }
 
-void add_sample(std::vector<Run>& runs, const Sample& s, double run_s) {
+void add_sample(std::vector<Run>& runs, Sample s, double run_s) {
+    // The board prints every 0.1 s and rounds the time to 0.1 s: now and then two lines get the
+    // same time, and the one after them seems to come 0.2 s later.
+    if (!runs.empty() && s.time == runs.back().time.back())
+        s.time += 0.1;
     if (runs.empty() || s.time - runs.back().time.back() > LONGEST_GAP_S ||
         s.time - runs.back().time.front() >= run_s) {
         runs.emplace_back();
