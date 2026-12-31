@@ -1256,6 +1256,27 @@ void test_ghost_ball() {
                format("%.2f mm; %.2f mm", worst, after_restart),
                worst <= 15 && after_restart <= 5 && ghost.restarts > 10);
     }
+    UT_CASE("R4.9 the ghost ball follows a fast sine that is reported ten times a second") {
+        Random random(1);
+        const Run run = fast_sine(RIG_LIKE, 1, 2, 300, random);
+        GhostBall ghost(CONFIG, RIG_LIKE);
+        double sum = 0;
+        int count = 0;
+        for (size_t i = 0; i < run.time.size(); i += 10) {
+            Status s;
+            s.header = {"status", "m3", 1, rounded(1000 * run.time[i])};
+            s.height = run.height[i];
+            s.bottom_rpm = run.bottom_rpm[i];
+            const double height = *ghost.update(s);
+            if (run.time[i] >= 5) {  // the first height comes without a velocity
+                sum += (height - run.height[i]) * (height - run.height[i]);
+                ++count;
+            }
+        }
+        // 34 mm when the new throttle counts for the whole time between two reports.
+        const double error = std::sqrt(sum / count);
+        UT_CHECKF(error < 20, "%.1f mm", error);
+    }
     UT_CASE("rules of the ghost ball") {
         const Model model = SYNTHETIC_RIG;
         GhostBall ghost(CONFIG, model);
