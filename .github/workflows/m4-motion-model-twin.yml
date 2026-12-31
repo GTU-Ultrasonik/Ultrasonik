@@ -1,5 +1,5 @@
 # M4 module verification (R4.13): builds the C++ programs and runs every M4 test
-# on Windows and Linux. Stand-alone (S) tests only; R4.6 needs the rig's characterization dataset.
+# on Windows and Linux. Stand-alone (S) tests; R4.6 is checked on the recorded flights of the rig.
 name: M4 motion, model and twin
 
 on:
