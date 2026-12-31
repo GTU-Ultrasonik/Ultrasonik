@@ -200,6 +200,26 @@ The fall sets the limit: the ball hovers at about 1101 us and the motor stops ne
 1056 us (1060 us otherwise). Going up, the cap setting's 1160 us was reached below 2 s. These flights used the Arduino IDE
 build (core 4.0.0), which accepts 1 s without `fan_state`; the program here keeps the fixed 100 ms and has not flown yet.
 
+### Fast move
+With the cap, `hedef` (hand bridge, phone bridge) and the knob move the ball with up to 40 cm/s instead of 10 cm/s. Only
+raising the speed limit makes the ball shoot 8 to 16 cm past its target; `m3_move` speeds the target up and slows it down
+(1 m/s^2), so the throttle is known in advance and is sent 0.116 s ahead. It starts 6 s after the lift. The launch, the open
+tube, `olc`, `kiyas` and the sines are as before. `hizli 0` (motor off) switches it off.
+
+Simulated with the measured ball, 20 to 80 cm: within 2 cm after 1.9 s instead of 5.7 s, 1 cm overshoot instead of 4 cm.
+
+Flights with the cap, the target from the phone app. The times start when the slider starts to move and include its way:
+
+| | 30 December, 10 cm/s | 31 December, fast move |
+|---|---|---|
+| Moves of 30 to 46 cm, within 2 cm after | 3.0 to 4.6 s | 1.1 to 1.7 s |
+| Moves of 52 and 58 cm | not flown | 2.2 to 2.6 s |
+| Overshoot | 2.7 to 4.5 cm | mostly below 1 cm, largest 3.8 cm |
+| Mean error at rest | 0.33 cm | 0.33 and 0.36 cm |
+
+On 31 December this PlatformIO build flew twice (115 s and 95 s) with the fixed 100 ms `fan_state` limit. The first flight
+ended because a hand covered the camera for more than 0.2 s. Hand mode and the knob have not been flown with the fast move.
+
 ## Network messages (UDP 5005, JSON; provisional field names)
 - in: `command` (M5) → checked, applied, one `ack` per command to the sender; `target_points` (M4) → target buffer
 - out: `status` at 30 Hz to the gateway (5010) and M4 (5006), broadcast by default
